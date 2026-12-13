@@ -85,7 +85,7 @@ public sealed class ShellFullPathSecurityTests : IDisposable
             await File.WriteAllTextAsync(fakeCmd, "not a real executable", cancel);
             await File.WriteAllTextAsync(
                 Path.Combine(projectDir, "tazel_custom.txt"),
-                $"probe: s(\"echo ok > \\\"{marker}\\\"\");\n",
+                "probe: s(\"echo ok > real-shell.txt\");\n",
                 cancel);
             await File.WriteAllTextAsync(
                 Path.Combine(projectDir, "tazel_envs.txt"),
