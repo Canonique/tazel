@@ -307,8 +307,10 @@ internal sealed class Agent(IReadOnlyList<Share> shares, IGuestHost host)
                 process.Kill(entireProcessTree: true);
             }
         });
-        var output = Pump(process.StandardOutput.BaseStream, 1, stream);
-        var errors = Pump(process.StandardError.BaseStream, 2, stream);
+        // Output and errors are pumped by two tasks; their frames go out one at a time.
+        using var writing = new SemaphoreSlim(1, 1);
+        var output = Pump(process.StandardOutput.BaseStream, 1, stream, writing);
+        var errors = Pump(process.StandardError.BaseStream, 2, stream, writing);
         await Task.WhenAll(output, errors).ConfigureAwait(false);
         await process.WaitForExitAsync().ConfigureAwait(false);
         await MicroVMProtocol.WriteAsync(stream, MessageKind.Exit, MicroVMProtocol.EncodeStatus(process.ExitCode), CancellationToken.None)
@@ -350,7 +352,7 @@ internal sealed class Agent(IReadOnlyList<Share> shares, IGuestHost host)
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-    private static async Task Pump(Stream from, byte which, Stream to)
+    private static async Task Pump(Stream from, byte which, Stream to, SemaphoreSlim writing)
     {
         var buffer = new byte[65536];
         while (true)
@@ -362,8 +364,16 @@ internal sealed class Agent(IReadOnlyList<Share> shares, IGuestHost host)
             }
 
             buffer[0] = which;
-            await MicroVMProtocol.WriteAsync(to, MessageKind.Output, buffer.AsMemory(0, read + 1), CancellationToken.None)
-                .ConfigureAwait(false);
+            await writing.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await MicroVMProtocol.WriteAsync(to, MessageKind.Output, buffer.AsMemory(0, read + 1), CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                writing.Release();
+            }
         }
     }
 

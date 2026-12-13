@@ -75,6 +75,7 @@ internal sealed class Sandbox : IAsyncDisposable
         var runtime = Directory.CreateTempSubdirectory("tazel-microvm-").FullName;
         File.SetUnixFileMode(runtime, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var daemons = new List<Process>();
+        Process? started = null;
         try
         {
             // The guest's /usr is the host's, read-only, and its /etc a few files of Tazel's.
@@ -118,6 +119,7 @@ internal sealed class Sandbox : IAsyncDisposable
             }
 
             var monitor = Process.Start(start) ?? throw new MicroVMException($"{files.Monitor} could not be started");
+            started = monitor;
             monitor.StandardInput.Close();
             var sandbox = new Sandbox(runtime, monitor, vsock, console);
             sandbox._daemons.AddRange(daemons);
@@ -126,6 +128,13 @@ internal sealed class Sandbox : IAsyncDisposable
         }
         catch
         {
+            // A machine that did not become ready is stopped too, not only what shares its directories.
+            if (started is not null)
+            {
+                Kill(started);
+                started.Dispose();
+            }
+
             foreach (var daemon in daemons)
             {
                 Kill(daemon);
@@ -331,9 +340,10 @@ internal sealed class Sandbox : IAsyncDisposable
                     }
                 }
             }
-            catch (Exception error) when (error is MicroVMException or IOException or SocketException)
+            catch (Exception error) when (error is MicroVMException or IOException or SocketException ||
+                (error is OperationCanceledException && !cancel.IsCancellationRequested))
             {
-                // The agent is not listening yet.
+                // The agent is not listening yet, or one try took longer than its second; a slow start is not a stop.
             }
 
             await Task.Delay(100, cancel).ConfigureAwait(false);

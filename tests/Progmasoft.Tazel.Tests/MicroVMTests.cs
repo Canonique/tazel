@@ -35,6 +35,40 @@ public sealed class MicroVMProtocolTests
     }
 
     [Fact]
+    public async Task AFrameIsOneWrite()
+    {
+        // Two tasks write frames to the same stream; a frame written in two parts could let another frame in between.
+        var stream = new WriteCounter();
+        await MicroVMProtocol.WriteAsync(stream, MessageKind.Output, new byte[] { 1, 2, 3 }, TestContext.Current.CancellationToken);
+        await MicroVMProtocol.WriteAsync(stream, MessageKind.Hello, ReadOnlyMemory<byte>.Empty, TestContext.Current.CancellationToken);
+        Assert.Equal(2, stream.Writes);
+        stream.Position = 0;
+        var output = await MicroVMProtocol.ReadAsync(stream, TestContext.Current.CancellationToken);
+        Assert.Equal(MessageKind.Output, output!.Value.Kind);
+        Assert.Equal(new byte[] { 1, 2, 3 }, output.Value.Payload);
+        var hello = await MicroVMProtocol.ReadAsync(stream, TestContext.Current.CancellationToken);
+        Assert.Equal(MessageKind.Hello, hello!.Value.Kind);
+        Assert.Empty(hello.Value.Payload);
+    }
+
+    private sealed class WriteCounter : MemoryStream
+    {
+        public int Writes { get; private set; }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, System.Threading.CancellationToken cancellationToken = default)
+        {
+            Writes++;
+            return base.WriteAsync(buffer, cancellationToken);
+        }
+
+        public override System.Threading.Tasks.Task WriteAsync(byte[] buffer, int offset, int count, System.Threading.CancellationToken cancellationToken)
+        {
+            Writes++;
+            return base.WriteAsync(buffer, offset, count, cancellationToken);
+        }
+    }
+
+    [Fact]
     public void AStatusIsFourBytes()
     {
         Assert.Equal(-1, MicroVMProtocol.DecodeStatus(MicroVMProtocol.EncodeStatus(-1)));
