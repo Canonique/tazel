@@ -132,13 +132,19 @@ jobs:
       - name: Run the built Tazel
         run: dotnet src/Progmasoft.Tazel/bin/Release/net10.0/tazel.dll version
 
+      - name: Check coverage thresholds
+        if: runner.os == 'Linux'
+        run: >-
+          dotnet tools/Progmasoft.Tazel.DevelopmentTools/bin/Release/net10.0/Progmasoft.Tazel.DevelopmentTools.dll
+          check-coverage artifacts/coverage --min-line 93.0 --min-branch 89.5 --require-line-gte-branch
+
       - name: Upload coverage
         if: runner.os == 'Linux'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: true
           directory: artifacts/coverage
-          fail_ci_if_error: false
+          fail_ci_if_error: true
 
   reference:
     name: DocFX
