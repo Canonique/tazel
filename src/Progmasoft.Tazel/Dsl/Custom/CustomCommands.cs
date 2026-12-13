@@ -102,15 +102,8 @@ public abstract record CustomStep
             }
 
             var systemRoot = System.Environment.GetEnvironmentVariable("SystemRoot");
-            if (!string.IsNullOrWhiteSpace(systemRoot))
-            {
-                return Path.Combine(systemRoot, "System32", "cmd.exe");
-            }
-
-            var systemDirectory = System.Environment.GetFolderPath(System.Environment.SpecialFolder.System);
-            return string.IsNullOrWhiteSpace(systemDirectory)
-                ? @"C:\Windows\System32\cmd.exe"
-                : Path.Combine(systemDirectory, "cmd.exe");
+            var root = string.IsNullOrWhiteSpace(systemRoot) ? @"C:\Windows" : systemRoot;
+            return Path.Combine(root, "System32", "cmd.exe");
         }
 
         /// <summary>What to start on this machine; the line reaches the shell unchanged.</summary>
