@@ -120,7 +120,7 @@ public sealed class ExecCommandTests : IDisposable
             else
             {
                 var safeCode = await commands.RunAsync(
-                    CommandLine.Parse(["exec", "--", "cmd", "/c", "exit 0"]),
+                    CommandLine.Parse(["exec", "--", "where", "cmd.exe"]),
                     cancel);
                 Assert.Equal(0, safeCode);
             }
