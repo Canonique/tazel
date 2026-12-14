@@ -298,9 +298,7 @@ internal sealed class ModuleEnvironment : IEnvironmentValues
             case EnvValue.Text text:
                 return text.Value;
             case EnvValue.Shell shell:
-                command = OperatingSystem.IsWindows()
-                    ? [System.Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe", "/d", "/s", "/c", $"\"{shell.Line}\""]
-                    : ["/bin/sh", "-c", shell.Line];
+                command = new Custom.CustomStep.Shell(shell.Line).Started(OperatingSystem.IsWindows());
                 break;
             default:
                 var program = ((EnvValue.Program)entry.Value).Arguments;

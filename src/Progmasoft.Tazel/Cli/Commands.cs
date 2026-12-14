@@ -517,15 +517,23 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         var environment = Processes.Inherited();
         foreach (var step in command.Steps)
         {
-            var started = step switch
+            IReadOnlyList<string> invocation;
+            switch (step)
             {
-                CustomStep.Program program => program.Expanded(arguments),
-                CustomStep.Shell shell => shell.Started(OperatingSystem.IsWindows()),
-                _ => throw new InvalidOperationException("a step of no kind"),
-            };
-            var found = Host.Which(started[0]) ?? throw new CustomCommandsException(
-                $"'{command.Name}': the program '{started[0]}' is not found");
-            var status = Processes.RunAttached([found, .. started.Skip(1)], workingDirectory, environment);
+                case CustomStep.Program program:
+                    var expanded = program.Expanded(arguments);
+                    var found = Host.Which(expanded[0]) ?? throw new CustomCommandsException(
+                        $"'{command.Name}': the program '{expanded[0]}' is not found");
+                    invocation = [found, .. expanded.Skip(1)];
+                    break;
+                case CustomStep.Shell shell:
+                    invocation = shell.Started(OperatingSystem.IsWindows());
+                    break;
+                default:
+                    throw new InvalidOperationException("a step of no kind");
+            }
+
+            var status = Processes.RunAttached(invocation, workingDirectory, environment);
             if (status != 0)
             {
                 return status;
