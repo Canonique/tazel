@@ -161,6 +161,18 @@ internal sealed record CleanCommand(OutputOptions Output, bool Expunge, bool Dry
 
 internal sealed record PackageCommand(OutputOptions Output, bool List, bool AllowDirty, string? OutputDir) : Command(Output);
 
+internal sealed record DistCommand(
+    OutputOptions Output,
+    IReadOnlyList<string> Labels,
+    BuildFlags Flags,
+    string? OutputDir,
+    string? Bundle,
+    bool AllowPartial,
+    bool AllowMissingLicenseText,
+    bool KeepSymbols,
+    bool CheckReproducible,
+    string? SignKey) : Command(Output);
+
 internal sealed record CustomCommandLine(OutputOptions Output, IReadOnlyList<string> Words) : Command(Output);
 
 internal sealed record ExecCommand(OutputOptions Output, string? Line, IReadOnlyList<string> Arguments) : Command(Output);

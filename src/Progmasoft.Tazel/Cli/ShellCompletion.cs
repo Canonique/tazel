@@ -110,6 +110,7 @@ internal static class ShellCompletion
         ("clean", "Remove build outputs"),
         ("trash", "List, measure, restore or empty caches moved by clean --expunge"),
         ("trace", "Print the last build's critical path and export its timeline"),
+        ("dist", "Build reproducible release archives and SBOMs"),
         ("package", "Create a module archive"),
         ("custom", "Run a custom command from tazel_custom.txt"),
         ("exec", "Run a command through the platform shell"),

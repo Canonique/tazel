@@ -38,6 +38,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             BuildCommand build => ThenCollectTrash(BuildAsync(build.Labels, build.Flags, BuildKind.Build, null, cancel)),
             TestCommand test => ThenCollectTrash(BuildAsync(test.Labels, test.Flags, BuildKind.Test, null, cancel)),
             CoverageCommand coverage => ThenCollectTrash(BuildAsync(coverage.Labels, coverage.Flags, BuildKind.Coverage, null, cancel)),
+            DistCommand dist => ThenCollectTrash(WithStateLockAsync("dist", () => DistAsync(dist, cancel), cancel)),
             RunCommand run => ThenCollectTrash(BuildAsync(run.Label is null ? [] : [run.Label], run.Flags, BuildKind.Run, run.Arguments, cancel)),
             QueryCommand query => QueryAsync(query),
             FetchCommand fetch => ThenCollectTrash(WithStateLockAsync("fetch", () => FetchAsync(fetch), cancel)),

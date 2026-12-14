@@ -233,6 +233,23 @@ internal static class Help
             archives of tazel package and the compiled project files; --expunge removes all of .tazel, the unpacked
             dependencies and plugins too.
             """),
+        ["dist"] = new("tazel dist: builds release archives, checksums, and CycloneDX SBOMs.", """
+            tazel dist [<label>...] [options]
+
+            Builds the selected targets (or Release.Define in MODULE.csx) in release mode
+            across the requested platform matrix and writes reproducible distribution
+            archives (.tar.xz, or .zip on Windows) together with .sha256sums and CycloneDX
+            1.6 .cdx.json SBOMs.
+
+            Options:
+              --output-dir=<dir>            Directory to write archives to (default: .tazel/dist)
+              --bundle=<name>               Pack all targets into one archive per platform
+              --allow-partial               Write succeeded platforms and exit 1 on partial failure
+              --allow-missing-license-text  Allow modules with License set but no license file
+              --keep-symbols                Keep debug symbols in release binaries
+              --check-reproducible          Repackage and verify byte-identical archives
+              --sign=<key-file>             Sign each archive with a Tazel signing key (.sig)
+            """),
         ["package"] = new("tazel package: writes the archive of the module.", """
             tazel package
 
