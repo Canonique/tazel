@@ -125,10 +125,10 @@ public abstract record CustomStep
 
             return string.Join(' ', arguments.Select(static arg =>
             {
-                if (arg.IndexOfAny(['"', '%', '\r', '\n']) >= 0)
+                if (arg.IndexOfAny(['"', '%', '\r', '\n', '\0']) >= 0)
                 {
                     throw new Cli.CommandLineException(
-                        $"argument '{arg}' holds \", % or a line break, which cmd.exe cannot be given safely");
+                        $"argument '{arg}' holds \", %, NUL or a line break, which cmd.exe cannot be given safely");
                 }
 
                 return $"\"{arg}\"";

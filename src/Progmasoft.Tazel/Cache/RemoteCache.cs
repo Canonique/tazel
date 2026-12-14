@@ -44,7 +44,8 @@ internal sealed class RemoteCache : IRemoteStore
         Address = address;
         _base = address.ToString().TrimEnd('/');
         // More connections open only when a server's limit of concurrent streams is reached on the first one.
-        _http = new HttpClient(handler ?? new SocketsHttpHandler { EnableMultipleHttp2Connections = true })
+        // Redirects are disabled so custom headers and bearer tokens cannot be forwarded to another host.
+        _http = new HttpClient(handler ?? new SocketsHttpHandler { EnableMultipleHttp2Connections = true, AllowAutoRedirect = false })
         {
             Timeout = timeout ?? TimeSpan.FromMinutes(5),
             DefaultRequestVersion = HttpVersion.Version20,
@@ -65,10 +66,13 @@ internal sealed class RemoteCache : IRemoteStore
         }
     }
 
+    internal const long DefaultMaxActionBytes = 16L * 1024 * 1024;
+    internal const long DefaultMaxContentBytes = 2L * 1024 * 1024 * 1024;
+
     public Uri Address { get; }
 
     /// <summary>The action result stored under <paramref name="key"/>, or null when there is none.</summary>
-    public Task<byte[]?> GetActionAsync(string key, CancellationToken cancel) => GetAsync($"ac/{key}", cancel);
+    public Task<byte[]?> GetActionAsync(string key, CancellationToken cancel) => GetAsync($"ac/{key}", DefaultMaxActionBytes, cancel);
 
     /// <summary>Stores <paramref name="message"/> as the action result of <paramref name="key"/>.</summary>
     public Task PutActionAsync(string key, byte[] message, CancellationToken cancel) =>
@@ -93,7 +97,10 @@ internal sealed class RemoteCache : IRemoteStore
     }
 
     /// <summary>Writes the content <paramref name="hash"/> to <paramref name="destination"/>; false when there is none.</summary>
-    public async Task<bool> GetContentAsync(string hash, Stream destination, CancellationToken cancel)
+    public Task<bool> GetContentAsync(string hash, Stream destination, CancellationToken cancel) =>
+        GetContentAsync(hash, destination, DefaultMaxContentBytes, cancel);
+
+    internal async Task<bool> GetContentAsync(string hash, Stream destination, long maxBytes, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(destination);
         using var response = await _http.GetAsync($"{_base}/cas/{hash}", HttpCompletionOption.ResponseHeadersRead, cancel)
@@ -104,7 +111,17 @@ internal sealed class RemoteCache : IRemoteStore
         }
 
         Check(response, "GET", $"cas/{hash}");
-        await response.Content.CopyToAsync(destination, cancel).ConfigureAwait(false);
+        if (response.Content.Headers.ContentLength is { } declared && declared > maxBytes)
+        {
+            throw new RemoteCacheException($"{Address}: GET cas/{hash} exceeded {maxBytes} bytes");
+        }
+
+        var source = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+        await using (source.ConfigureAwait(false))
+        {
+            await CopyBoundedAsync(source, destination, maxBytes, $"GET cas/{hash}", cancel).ConfigureAwait(false);
+        }
+
         return true;
     }
 
@@ -123,7 +140,7 @@ internal sealed class RemoteCache : IRemoteStore
         PutAsync($"cas/{hash}", new ByteArrayContent(bytes), cancel);
 
     /// <summary>The content <paramref name="hash"/>, or null when there is none; for small contents only.</summary>
-    public Task<byte[]?> GetContentAsync(string hash, CancellationToken cancel) => GetAsync($"cas/{hash}", cancel);
+    public Task<byte[]?> GetContentAsync(string hash, CancellationToken cancel) => GetAsync($"cas/{hash}", DefaultMaxActionBytes, cancel);
 
     public void Dispose() => _http.Dispose();
 
@@ -138,7 +155,7 @@ internal sealed class RemoteCache : IRemoteStore
     Task<bool> IRemoteStore.HasContentAsync(Digest content, CancellationToken cancel) => HasContentAsync(content.Hash, cancel);
 
     Task<bool> IRemoteStore.GetContentAsync(Digest content, Stream destination, CancellationToken cancel) =>
-        GetContentAsync(content.Hash, destination, cancel);
+        GetContentAsync(content.Hash, destination, content.Size > 0 ? content.Size : DefaultMaxContentBytes, cancel);
 
     Task<byte[]?> IRemoteStore.GetContentAsync(Digest content, CancellationToken cancel) => GetContentAsync(content.Hash, cancel);
 
@@ -148,16 +165,49 @@ internal sealed class RemoteCache : IRemoteStore
     Task IRemoteStore.PutContentAsync(Digest content, byte[] bytes, CancellationToken cancel) =>
         PutContentAsync(content.Hash, bytes, cancel);
 
-    private async Task<byte[]?> GetAsync(string path, CancellationToken cancel)
+    private async Task<byte[]?> GetAsync(string path, long maxBytes, CancellationToken cancel)
     {
-        using var response = await _http.GetAsync($"{_base}/{path}", cancel).ConfigureAwait(false);
+        using var response = await _http.GetAsync($"{_base}/{path}", HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             return null;
         }
 
         Check(response, "GET", path);
-        return await response.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false);
+        if (response.Content.Headers.ContentLength is { } declared && declared > maxBytes)
+        {
+            throw new RemoteCacheException($"{Address}: GET {path} exceeded {maxBytes} bytes");
+        }
+
+        var source = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+        await using (source.ConfigureAwait(false))
+        {
+            using var buffer = new MemoryStream();
+            await CopyBoundedAsync(source, buffer, maxBytes, $"GET {path}", cancel).ConfigureAwait(false);
+            return buffer.ToArray();
+        }
+    }
+
+    private async Task CopyBoundedAsync(Stream source, Stream destination, long maxBytes, string operation, CancellationToken cancel)
+    {
+        var buffer = new byte[81920];
+        long total = 0;
+        while (true)
+        {
+            var read = await source.ReadAsync(buffer, cancel).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return;
+            }
+
+            total += read;
+            if (total > maxBytes)
+            {
+                throw new RemoteCacheException($"{Address}: {operation} exceeded {maxBytes} bytes");
+            }
+
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancel).ConfigureAwait(false);
+        }
     }
 
     private async Task PutAsync(string path, HttpContent content, CancellationToken cancel)

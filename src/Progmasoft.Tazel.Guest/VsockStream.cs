@@ -31,7 +31,12 @@ internal sealed class VsockStream(int socket) : Stream
 
     public override unsafe int Read(byte[] buffer, int offset, int count)
     {
-        ArgumentNullException.ThrowIfNull(buffer);
+        ValidateBufferArguments(buffer, offset, count);
+        if (count == 0)
+        {
+            return 0;
+        }
+
         fixed (byte* start = &buffer[offset])
         {
             while (true)
@@ -68,7 +73,12 @@ internal sealed class VsockStream(int socket) : Stream
 
     public override unsafe void Write(byte[] buffer, int offset, int count)
     {
-        ArgumentNullException.ThrowIfNull(buffer);
+        ValidateBufferArguments(buffer, offset, count);
+        if (count == 0)
+        {
+            return;
+        }
+
         lock (_writing)
         {
             fixed (byte* start = buffer)
@@ -113,6 +123,15 @@ internal sealed class VsockStream(int socket) : Stream
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
     public override void SetLength(long value) => throw new NotSupportedException();
+
+    public void ShutdownRead()
+    {
+        var fd = Volatile.Read(ref _fd);
+        if (fd >= 0)
+        {
+            _ = Libc.Shutdown(fd, Libc.ShutRd);
+        }
+    }
 
     protected override void Dispose(bool disposing)
     {
