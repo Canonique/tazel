@@ -71,46 +71,21 @@ internal static class DistArchive
             using (var tar = new TarWriter(xz, TarEntryFormat.Ustar, leaveOpen: false))
             {
                 var directories = DirectoriesOf(sorted);
-                var items = directories
-                    .Select(dir => (Path: dir, Entry: (DistEntry?)null))
-                    .Concat(sorted.Select(entry => (Path: entry.ArchivePath, Entry: (DistEntry?)entry)))
-                    .OrderBy(item => item.Path, StringComparer.Ordinal);
+                var items = new List<(string Path, DistEntry? Entry)>(directories.Count + sorted.Count);
+                foreach (var dir in directories)
+                {
+                    items.Add((dir, null));
+                }
 
+                foreach (var entry in sorted)
+                {
+                    items.Add((entry.ArchivePath, entry));
+                }
+
+                items.Sort((a, b) => StringComparer.Ordinal.Compare(a.Path, b.Path));
                 foreach (var (path, file) in items)
                 {
-                    var isDirectory = file is null;
-                    var fullName = path.Length == 0
-                        ? $"{baseName}/"
-                        : isDirectory
-                            ? $"{baseName}/{path}/"
-                            : $"{baseName}/{path}";
-                    var tarEntry = new UstarTarEntry(
-                        isDirectory ? TarEntryType.Directory : TarEntryType.RegularFile, fullName)
-                    {
-                        ModificationTime = timestamp,
-                        Uid = 0,
-                        Gid = 0,
-                        UserName = "",
-                        GroupName = "",
-                        Mode = isDirectory ? DirectoryMode : file!.IsExecutable ? ExecutableMode : FileMode,
-                    };
-
-                    if (isDirectory)
-                    {
-                        tar.WriteEntry(tarEntry);
-                    }
-                    else if (file!.Bytes is { } bytes)
-                    {
-                        using var memory = new MemoryStream(bytes, writable: false);
-                        tarEntry.DataStream = memory;
-                        tar.WriteEntry(tarEntry);
-                    }
-                    else
-                    {
-                        using var data = File.OpenRead(file.SourceFile!);
-                        tarEntry.DataStream = data;
-                        tar.WriteEntry(tarEntry);
-                    }
+                    WriteTarEntry(tar, baseName, path, file, timestamp);
                 }
             }
 
@@ -123,6 +98,45 @@ internal static class DistArchive
                 File.Delete(temporary);
             }
         }
+    }
+
+    private static void WriteTarEntry(
+        TarWriter tar, string baseName, string path, DistEntry? file, DateTimeOffset timestamp)
+    {
+        var isDirectory = file is null;
+        var fullName = path.Length == 0
+            ? $"{baseName}/"
+            : isDirectory
+                ? $"{baseName}/{path}/"
+                : $"{baseName}/{path}";
+        var tarEntry = new UstarTarEntry(
+            isDirectory ? TarEntryType.Directory : TarEntryType.RegularFile, fullName)
+        {
+            ModificationTime = timestamp,
+            Uid = 0,
+            Gid = 0,
+            UserName = "",
+            GroupName = "",
+            Mode = isDirectory ? DirectoryMode : file!.IsExecutable ? ExecutableMode : FileMode,
+        };
+
+        if (isDirectory)
+        {
+            tar.WriteEntry(tarEntry);
+            return;
+        }
+
+        if (file!.Bytes is { } bytes)
+        {
+            using var memory = new MemoryStream(bytes, writable: false);
+            tarEntry.DataStream = memory;
+            tar.WriteEntry(tarEntry);
+            return;
+        }
+
+        using var data = File.OpenRead(file.SourceFile!);
+        tarEntry.DataStream = data;
+        tar.WriteEntry(tarEntry);
     }
 
     /// <summary>Writes a reproducible <c>.zip</c> archive below <paramref name="baseName"/> atomically.</summary>
