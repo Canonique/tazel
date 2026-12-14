@@ -177,6 +177,6 @@ public static partial class Labels
         return name;
     }
 
-    [GeneratedRegex("^[A-Za-z0-9_+.-]+$")]
+    [GeneratedRegex("^[A-Za-z0-9_+.-]+$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex NamePattern();
 }

@@ -246,7 +246,8 @@ internal sealed partial class Planner
             Environment = ActionEnvironment,
             After = after,
             MissingOutputHints = outputs.Skip(1).ToDictionary(header => header, _ =>
-                "zig accepts -femit-h, and the zig compilers since 0.11 do not write the header; write it by hand and add it to Headers of a CC library"),
+                "zig accepts -femit-h, and the zig compilers since 0.11 do not write the header; write it by hand and add it to Headers of a CC library",
+                StringComparer.Ordinal),
         };
         action.Prerequisites.AddRange(libraryActions);
         foreach (var dependency in Closure(target))
@@ -354,7 +355,7 @@ internal sealed partial class Planner
     private static Dictionary<ProjectTarget, string> ModuleNames(List<ProjectTarget> modules)
     {
         var names = new Dictionary<ProjectTarget, string>();
-        var clashing = modules.GroupBy(module => module.Label.Name).Where(group => group.Count() > 1)
+        var clashing = modules.GroupBy(module => module.Label.Name, StringComparer.Ordinal).Where(group => group.Count() > 1)
             .SelectMany(group => group).ToHashSet();
         foreach (var module in modules)
         {

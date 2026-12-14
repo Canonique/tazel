@@ -104,8 +104,10 @@ internal static class PlatformWire
 
             return new ConstraintValue(setting, value.Name ?? "", value.Label);
         }).ToList();
-        return Platform.Rebuilt(wire.Name ?? "", os, cpu, abi, values,
-            new Dictionary<string, string>(wire.ExecProperties ?? [], StringComparer.Ordinal), wire.Label);
+        var execProperties = wire.ExecProperties is null
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : new Dictionary<string, string>(wire.ExecProperties, StringComparer.Ordinal);
+        return Platform.Rebuilt(wire.Name ?? "", os, cpu, abi, values, execProperties, wire.Label);
     }
 
     private static readonly JsonSerializerOptions Options = new()

@@ -610,6 +610,7 @@ internal sealed class Workspace
     // isolated, and the worker is a separate process for crashes and unloading, not a sandbox).
     private readonly Dictionary<string, PluginHost.IScriptWorker?> _workers = new(StringComparer.Ordinal);
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "ExecutionScope owns and disposes the PluginHostSession returned by SessionAsync.")]
     private async Task LoadPackagesAsync(
         LoadedModule module, BuildContext build, Action<string> status, IReadOnlyList<(string Path, string File)>? only = null)
     {

@@ -20,6 +20,7 @@ public sealed class ModulesCommandsTests
         return dir;
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks", Justification = "RunAsync completes synchronously via GetAwaiter().GetResult() before writer is disposed.")]
     private static (int Code, string Output) Run(string dir, params string[] args)
     {
         using var writer = new StringWriter();

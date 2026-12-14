@@ -571,7 +571,10 @@ public sealed class Toolchains
         var fetched = new List<ToolchainFetch>();
         foreach (var entry in entries)
         {
-            ArgumentNullException.ThrowIfNull(entry);
+            if (entry is null)
+            {
+                throw new ArgumentNullException(nameof(entries), "a toolchain entry cannot be null");
+            }
             if (entry.Label is not null)
             {
                 labels.Add(entry.Label);

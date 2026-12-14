@@ -68,7 +68,7 @@ public sealed class DriverExecutionScopeBranchCoverageTests : IDisposable
 
             if (mode == "delay")
             {
-                return Task.Delay(TimeSpan.FromSeconds(10), cancel).ContinueWith(_ => 0, cancel);
+                return Task.Delay(TimeSpan.FromSeconds(10), cancel).ContinueWith(_ => 0, cancel, TaskContinuationOptions.None, TaskScheduler.Default);
             }
 
             throw new MicroVMException($"boom {args[0]}");

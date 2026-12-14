@@ -174,7 +174,7 @@ public class CCExecutableSettings : CCSettings, IRunSettings
     public IReadOnlyList<string> Arguments { get; init; } = [];
 
     /// <inheritdoc/>
-    public Dictionary<string, string> EnvironmentVariables { get; init; } = new();
+    public Dictionary<string, string> EnvironmentVariables { get; init; } = new(StringComparer.Ordinal);
 
     /// <summary>Whether the label and the module version are compiled in as macros.</summary>
     public bool StampBuildInformation { get; init; }

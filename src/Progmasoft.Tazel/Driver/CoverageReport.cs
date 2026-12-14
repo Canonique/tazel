@@ -36,7 +36,7 @@ internal static class CoverageReport
         }
 
         var profiles = Directory.Exists(layout.Full(layout.TestLogs))
-            ? Directory.EnumerateFiles(layout.Full(layout.TestLogs), "coverage-*.profraw", SearchOption.AllDirectories).Order().ToList()
+            ? Directory.EnumerateFiles(layout.Full(layout.TestLogs), "coverage-*.profraw", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToList()
             : [];
         if (programs.Count == 0 || profiles.Count == 0)
         {

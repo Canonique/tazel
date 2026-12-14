@@ -15,15 +15,16 @@ internal static class Suggestions
     {
         ArgumentNullException.ThrowIfNull(a);
         ArgumentNullException.ThrowIfNull(b);
-        var d = new int[a.Length + 1, b.Length + 1];
+        var d = new int[a.Length + 1][];
         for (var i = 0; i <= a.Length; i++)
         {
-            d[i, 0] = i;
+            d[i] = new int[b.Length + 1];
+            d[i][0] = i;
         }
 
         for (var j = 0; j <= b.Length; j++)
         {
-            d[0, j] = j;
+            d[0][j] = j;
         }
 
         for (var i = 1; i <= a.Length; i++)
@@ -31,15 +32,15 @@ internal static class Suggestions
             for (var j = 1; j <= b.Length; j++)
             {
                 var cost = a[i - 1] == b[j - 1] ? 0 : 1;
-                d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + cost);
+                d[i][j] = Math.Min(Math.Min(d[i - 1][j] + 1, d[i][j - 1] + 1), d[i - 1][j - 1] + cost);
                 if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1])
                 {
-                    d[i, j] = Math.Min(d[i, j], d[i - 2, j - 2] + 1);
+                    d[i][j] = Math.Min(d[i][j], d[i - 2][j - 2] + 1);
                 }
             }
         }
 
-        return d[a.Length, b.Length];
+        return d[a.Length][b.Length];
     }
 
     /// <summary>The nearest of <paramref name="known"/> to <paramref name="written"/>, when it is near enough.</summary>

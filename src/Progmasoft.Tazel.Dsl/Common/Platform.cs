@@ -26,7 +26,7 @@ public sealed class PlatformSettings
     public IReadOnlyList<ConstraintValue> Constraints { get; init; } = [];
 
     /// <summary>Properties a remote executor reads to place the actions of this platform, such as a container image.</summary>
-    public Dictionary<string, string> ExecProperties { get; init; } = new();
+    public Dictionary<string, string> ExecProperties { get; init; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>
@@ -51,7 +51,7 @@ public sealed class Platform : TargetConstraint, IEquatable<Platform>
     }
 
     private Platform(string name, Os os, Cpu cpu, Abi abi)
-        : this(name, os, cpu, abi, [], new Dictionary<string, string>(), null)
+        : this(name, os, cpu, abi, [], new Dictionary<string, string>(StringComparer.Ordinal), null)
     {
     }
 
@@ -167,7 +167,9 @@ public sealed class Platform : TargetConstraint, IEquatable<Platform>
         }
 
         var constraints = Checked(name, settings, place);
-        var execProperties = new Dictionary<string, string>(settings.ExecProperties ?? [], StringComparer.Ordinal);
+        var execProperties = settings.ExecProperties is null
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : new Dictionary<string, string>(settings.ExecProperties, StringComparer.Ordinal);
         return Declarations.Define(name, line, label => new Platform(label, settings.Os, settings.Cpu,
             settings.Abi ?? Abi.DefaultFor(settings.Os), constraints, execProperties, label));
     }

@@ -146,7 +146,7 @@ internal static class PluginLoading
 
         foreach (var present in Directory.EnumerateFiles(root, "*", new EnumerationOptions
                  {
-                     RecurseSubdirectories = true, AttributesToSkip = 0, ReturnSpecialDirectories = false,
+                     RecurseSubdirectories = true, AttributesToSkip = FileAttributes.None, ReturnSpecialDirectories = false,
                  }))
         {
             var relative = Path.GetRelativePath(root, present).Replace(Path.DirectorySeparatorChar, '/');

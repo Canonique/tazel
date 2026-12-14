@@ -52,7 +52,7 @@ internal sealed record TestOutcome(string Label, TestStatus Status, TimeSpan Dur
 /// </summary>
 internal sealed class Reporter : IDisposable
 {
-    private readonly object _lock = new();
+    private readonly System.Threading.Lock _lock = new();
     private readonly bool _quiet;
     private readonly bool _counter;
     private readonly MessageWriter? _writer;
@@ -326,6 +326,7 @@ internal sealed class Reporter : IDisposable
     }
 
     /// <summary>How the tests of a summary ended, counted.</summary>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
     private readonly record struct TestCounts(int Total, int Failed, int NotTested, int NotRun)
     {
         public int Passed => Total - Failed - NotTested - NotRun;

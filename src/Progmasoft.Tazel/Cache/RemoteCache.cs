@@ -45,12 +45,23 @@ internal sealed class RemoteCache : IRemoteStore
         _base = address.ToString().TrimEnd('/');
         // More connections open only when a server's limit of concurrent streams is reached on the first one.
         // Redirects are disabled so custom headers and bearer tokens cannot be forwarded to another host.
-        _http = new HttpClient(handler ?? new SocketsHttpHandler { EnableMultipleHttp2Connections = true, AllowAutoRedirect = false })
+        SocketsHttpHandler? ownedHandler = handler is null
+            ? new SocketsHttpHandler { EnableMultipleHttp2Connections = true, AllowAutoRedirect = false }
+            : null;
+        try
         {
-            Timeout = timeout ?? TimeSpan.FromMinutes(5),
-            DefaultRequestVersion = HttpVersion.Version20,
-            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
-        };
+            _http = new HttpClient(ownedHandler ?? handler!)
+            {
+                Timeout = timeout ?? TimeSpan.FromMinutes(5),
+                DefaultRequestVersion = HttpVersion.Version20,
+                DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+            };
+            ownedHandler = null;
+        }
+        finally
+        {
+            ownedHandler?.Dispose();
+        }
         _http.DefaultRequestHeaders.UserAgent.ParseAdd($"tazel/{Cli.Commands.TazelVersion.ToString(3)}");
         foreach (var (name, value) in headers ?? [])
         {
@@ -75,8 +86,11 @@ internal sealed class RemoteCache : IRemoteStore
     public Task<byte[]?> GetActionAsync(string key, CancellationToken cancel) => GetAsync($"ac/{key}", DefaultMaxActionBytes, cancel);
 
     /// <summary>Stores <paramref name="message"/> as the action result of <paramref name="key"/>.</summary>
-    public Task PutActionAsync(string key, byte[] message, CancellationToken cancel) =>
-        PutAsync($"ac/{key}", new ByteArrayContent(message), cancel);
+    public async Task PutActionAsync(string key, byte[] message, CancellationToken cancel)
+    {
+        using var content = new ByteArrayContent(message);
+        await PutAsync($"ac/{key}", content, cancel).ConfigureAwait(false);
+    }
 
     /// <summary>Whether the cache holds the content <paramref name="hash"/>.</summary>
     public async Task<bool> HasContentAsync(string hash, CancellationToken cancel)
@@ -103,7 +117,7 @@ internal sealed class RemoteCache : IRemoteStore
     internal async Task<bool> GetContentAsync(string hash, Stream destination, long maxBytes, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(destination);
-        using var response = await _http.GetAsync($"{_base}/cas/{hash}", HttpCompletionOption.ResponseHeadersRead, cancel)
+        using var response = await _http.GetAsync(new Uri($"{_base}/cas/{hash}"), HttpCompletionOption.ResponseHeadersRead, cancel)
             .ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
@@ -131,13 +145,17 @@ internal sealed class RemoteCache : IRemoteStore
         var stream = File.OpenRead(path);
         await using (stream.ConfigureAwait(false))
         {
-            await PutAsync($"cas/{hash}", new StreamContent(stream), cancel).ConfigureAwait(false);
+            using var content = new StreamContent(stream);
+            await PutAsync($"cas/{hash}", content, cancel).ConfigureAwait(false);
         }
     }
 
     /// <summary>Stores <paramref name="bytes"/> as the content <paramref name="hash"/>.</summary>
-    public Task PutContentAsync(string hash, byte[] bytes, CancellationToken cancel) =>
-        PutAsync($"cas/{hash}", new ByteArrayContent(bytes), cancel);
+    public async Task PutContentAsync(string hash, byte[] bytes, CancellationToken cancel)
+    {
+        using var content = new ByteArrayContent(bytes);
+        await PutAsync($"cas/{hash}", content, cancel).ConfigureAwait(false);
+    }
 
     /// <summary>The content <paramref name="hash"/>, or null when there is none; for small contents only.</summary>
     public Task<byte[]?> GetContentAsync(string hash, CancellationToken cancel) => GetAsync($"cas/{hash}", DefaultMaxActionBytes, cancel);
@@ -167,7 +185,7 @@ internal sealed class RemoteCache : IRemoteStore
 
     private async Task<byte[]?> GetAsync(string path, long maxBytes, CancellationToken cancel)
     {
-        using var response = await _http.GetAsync($"{_base}/{path}", HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
+        using var response = await _http.GetAsync(new Uri($"{_base}/{path}"), HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             return null;
@@ -212,12 +230,9 @@ internal sealed class RemoteCache : IRemoteStore
 
     private async Task PutAsync(string path, HttpContent content, CancellationToken cancel)
     {
-        using (content)
-        {
-            content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-            using var response = await _http.PutAsync($"{_base}/{path}", content, cancel).ConfigureAwait(false);
-            Check(response, "PUT", path);
-        }
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        using var response = await _http.PutAsync(new Uri($"{_base}/{path}"), content, cancel).ConfigureAwait(false);
+        Check(response, "PUT", path);
     }
 
     private void Check(HttpResponseMessage response, string method, string path)

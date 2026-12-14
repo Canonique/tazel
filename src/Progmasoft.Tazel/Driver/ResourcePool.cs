@@ -18,7 +18,7 @@ internal sealed class ResourcePool(IReadOnlyList<ResourceLimit> limits)
 {
     private readonly Dictionary<string, long> _free = limits.ToDictionary(limit => limit.Name, limit => limit.Amount, StringComparer.Ordinal);
     private readonly Dictionary<string, long> _limits = limits.ToDictionary(limit => limit.Name, limit => limit.Amount, StringComparer.Ordinal);
-    private readonly object _gate = new();
+    private readonly System.Threading.Lock _gate = new();
     private TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>What <paramref name="needs"/> takes, by resource name.</summary>

@@ -23,5 +23,5 @@ public sealed record ResourceNeeds
     /// Other resources by name, case-sensitive, as <c>--local-resources</c> names them (<c>GPU</c>,
     /// <c>License.IntelCompiler</c>); one the command line and <c>tazel_options.txt</c> do not limit is unlimited.
     /// </summary>
-    public Dictionary<string, int> Custom { get; init; } = new();
+    public Dictionary<string, int> Custom { get; init; } = new(System.StringComparer.Ordinal);
 }

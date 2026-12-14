@@ -388,6 +388,6 @@ internal static partial class ErrorCodes
     /// <summary>What <paramref name="code"/> means, or null when Tazel has no such code.</summary>
     public static ErrorCode? Find(string code) => ByCode.GetValueOrDefault(code);
 
-    [GeneratedRegex("^E[0-9]{4}$")]
+    [GeneratedRegex("^E[0-9]{4}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex CodePattern();
 }

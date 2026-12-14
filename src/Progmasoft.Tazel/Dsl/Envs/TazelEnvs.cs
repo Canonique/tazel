@@ -19,6 +19,7 @@ public abstract record EnvValue
 {
     /// <summary>A string, as written.</summary>
     /// <param name="Value">The string.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1724:Type names should not match namespaces", Justification = "Nested record EnvValue.Text does not conflict with System.Drawing.Text.")]
     public sealed record Text(string Value) : EnvValue;
 
     /// <summary><c>("program" "argument")</c>: a program started directly; the value is what it prints.</summary>

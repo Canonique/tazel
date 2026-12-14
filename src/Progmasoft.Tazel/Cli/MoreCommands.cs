@@ -257,8 +257,8 @@ internal sealed partial class Commands
             .ConfigureAwait(false);
         await using (sandbox.ConfigureAwait(false))
         {
-            var output = Console.OpenStandardOutput();
-            var errors = Console.OpenStandardError();
+            using var output = Console.OpenStandardOutput();
+            using var errors = Console.OpenStandardError();
             foreach (var step in command.Steps)
             {
                 var started = step switch

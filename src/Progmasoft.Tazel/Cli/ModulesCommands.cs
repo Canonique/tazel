@@ -403,6 +403,7 @@ internal sealed class ModulesCommands(Reporter reporter, string workingDirectory
 
     private static string? ResolveNodeKey(string query, IEnumerable<string> keys)
     {
+        var all = keys as IReadOnlyCollection<string> ?? keys.ToList();
         var normalized = query;
         var parts = query.Split(':');
         if (parts.Length >= 2)
@@ -410,8 +411,8 @@ internal sealed class ModulesCommands(Reporter reporter, string workingDirectory
             normalized = $"{parts[0]}:{parts[1]}";
         }
 
-        return keys.FirstOrDefault(k => k.Equals(normalized, StringComparison.Ordinal))
-            ?? keys.FirstOrDefault(k => k.EndsWith($":{query}", StringComparison.Ordinal));
+        return all.FirstOrDefault(k => k.Equals(normalized, StringComparison.Ordinal))
+            ?? all.FirstOrDefault(k => k.EndsWith($":{query}", StringComparison.Ordinal));
     }
 
     private static List<string>? FindShortestPath(string start, string goal, Dictionary<string, List<string>> adj)

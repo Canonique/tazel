@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using Progmasoft.Tazel.Dsl.Common;
 
 namespace Progmasoft.Tazel.Dsl.Configuration;
@@ -14,6 +15,7 @@ public enum ConditionType
     Boolean,
 
     /// <summary>A string.</summary>
+    [SuppressMessage("Naming", "CA1720:Identifier contains type name", Justification = "Domain type name for string literal conditions.")]
     String,
 }
 
@@ -356,6 +358,8 @@ public static class ConditionEvaluator
         Condition condition, SystemFacts host, SystemFacts? target, IReadOnlyDictionary<string, string> environment)
     {
         ArgumentNullException.ThrowIfNull(condition);
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(environment);
         return new Evaluator(host, target, environment).Value(condition) as bool?;
     }
 

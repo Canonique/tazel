@@ -110,6 +110,7 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
     private readonly BuildContext _build;
     private PluginHostConnection? _connection;
     private int _restarts;
+    private int _disposed;
     private bool _started;
     private string? _stopped;
 
@@ -247,6 +248,11 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
     /// <summary>Asks the worker to end; a worker that does not end is stopped.</summary>
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -260,6 +266,7 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
         finally
         {
             _gate.Release();
+            _gate.Dispose();
         }
     }
 
@@ -323,8 +330,14 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
     }
 
     /// <summary>The connection, a new worker when the last one died, with its plugins and steps as they were.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Owned by _connection on success; disposed asynchronously in finally on failure.")]
     private async Task<PluginHostConnection> CurrentAsync(CancellationToken cancel)
     {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            throw new PluginHostException(_stopped ?? "the session of tazel-plugin-host is closed");
+        }
+
         await _gate.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
@@ -360,15 +373,17 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
             try
             {
                 await ReplayAsync(connection, cancel).ConfigureAwait(false);
+                _connection = connection;
+                connection = null;
+                return _connection;
             }
-            catch
+            finally
             {
-                await connection.DisposeAsync().ConfigureAwait(false);
-                throw;
+                if (connection is not null)
+                {
+                    await connection.DisposeAsync().ConfigureAwait(false);
+                }
             }
-
-            _connection = connection;
-            return connection;
         }
         finally
         {

@@ -71,7 +71,7 @@ internal sealed class BuildAction
 
     public required IReadOnlyList<string> Outputs { get; init; }
 
-    public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+    public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
     /// <summary>The Make-style dependency file the command writes, if it writes one.</summary>
     public string? Depfile { get; init; }
@@ -86,7 +86,7 @@ internal sealed class BuildAction
     public string? LogFile { get; init; }
 
     /// <summary>What to say when the command succeeded but did not write one of its outputs.</summary>
-    public IReadOnlyDictionary<string, string> MissingOutputHints { get; init; } = new Dictionary<string, string>();
+    public IReadOnlyDictionary<string, string> MissingOutputHints { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
     /// <summary>Work done in Tazel after the command succeeded, such as the links of a shared library.</summary>
     public Action? After { get; init; }

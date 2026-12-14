@@ -1042,7 +1042,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
         catch (DslException error)
         {
-            throw new CommandLineException($"{option}: {error.Message}");
+            throw new CommandLineException($"{option}: {error.Message}", error);
         }
     }
 

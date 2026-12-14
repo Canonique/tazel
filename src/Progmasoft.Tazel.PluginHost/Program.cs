@@ -27,10 +27,10 @@ internal static class Program
             return Refused;
         }
 
-        var input = Console.OpenStandardInput();
-        var output = Console.OpenStandardOutput();
+        using var input = Console.OpenStandardInput();
+        using var output = Console.OpenStandardOutput();
         Console.SetOut(Console.Error);
-        var server = new PluginHostServer(input, output, Console.Error);
+        using var server = new PluginHostServer(input, output, Console.Error);
         return server.RunAsync(CancellationToken.None).GetAwaiter().GetResult();
     }
 }

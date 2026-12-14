@@ -189,17 +189,12 @@ public static class Trash
             return [];
         }
 
-        FileStream gate;
-        try
-        {
-            gate = new FileStream(stamp, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        }
-        catch (IOException)
+        using var gate = TryOpenCollectGate(stamp);
+        if (gate is null)
         {
             return [];
         }
 
-        using (gate)
         {
             var now = DateTimeOffset.UtcNow;
             var entries = List();
@@ -230,6 +225,18 @@ public static class Trash
             gate.Write(when);
             gate.Flush(flushToDisk: true);
             return removed;
+        }
+    }
+
+    private static FileStream? TryOpenCollectGate(string stamp)
+    {
+        try
+        {
+            return new FileStream(stamp, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException)
+        {
+            return null;
         }
     }
 

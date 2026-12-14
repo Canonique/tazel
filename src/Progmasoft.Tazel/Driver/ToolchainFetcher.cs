@@ -152,22 +152,25 @@ internal static class ToolchainFetcher
             throw new ProjectException($"failed to fetch Zig release index from {uri}: HTTP {(int)response.StatusCode}");
         }
 
-        await using var stream = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[8192];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, cancel).ConfigureAwait(false)) > 0)
+        var stream = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+        await using (stream.ConfigureAwait(false))
         {
-            if (buffer.Length + read > MaxIndexBytes)
+            using var buffer = new MemoryStream();
+            var chunk = new byte[8192];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, cancel).ConfigureAwait(false)) > 0)
             {
-                throw new ProjectException($"{uri}: Zig release index exceeds the {MaxIndexBytes}-byte limit");
+                if (buffer.Length + read > MaxIndexBytes)
+                {
+                    throw new ProjectException($"{uri}: Zig release index exceeds the {MaxIndexBytes}-byte limit");
+                }
+
+                await buffer.WriteAsync(chunk.AsMemory(0, read), cancel).ConfigureAwait(false);
             }
 
-            buffer.Write(chunk, 0, read);
+            var json = System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+            return ParseZigIndex(json, version, hostKey, uri.AbsoluteUri);
         }
-
-        var json = System.Text.Encoding.UTF8.GetString(buffer.ToArray());
-        return ParseZigIndex(json, version, hostKey, uri.AbsoluteUri);
     }
 
     private static void RecordPin(

@@ -24,6 +24,7 @@ internal static class Snapshots
     private const int MaxShownDifferences = 40;
 
     /// <summary>Compares <paramref name="value"/> with the snapshot of the calling test.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Snapshooter throws its own assertion exception; this reformats the diff via Assert.Fail.")]
     public static void Match(object value, [CallerFilePath] string source = "", [CallerMemberName] string test = "")
     {
         var folder = Path.Combine(Path.GetDirectoryName(source)!, "__snapshots__");

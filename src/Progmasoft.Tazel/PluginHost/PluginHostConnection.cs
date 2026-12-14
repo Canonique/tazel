@@ -76,6 +76,7 @@ internal sealed class PluginHostConnection : IAsyncDisposable
     public Task Completion => _reader;
 
     /// <summary>Opens a connection over <paramref name="transport"/>: Tazel's protocols and API, and the worker's choice.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Returned to caller on success; disposed asynchronously in finally on failure.")]
     public static async Task<PluginHostConnection> OpenAsync(IPluginHostTransport transport, string pluginApi, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(transport);
@@ -108,11 +109,16 @@ internal sealed class PluginHostConnection : IAsyncDisposable
                 default:
                     throw new PluginHostException($"tazel-plugin-host answered the handshake with {answer.Value.Kind}");
             }
+
+            connection._reader = Task.Run(connection.ReadLoopAsync, CancellationToken.None);
+            var opened = connection;
+            connection = null;
+            return opened;
         }
-        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        catch (OperationCanceledException error) when (!cancel.IsCancellationRequested)
         {
             transport.Kill();
-            throw new PluginHostException($"tazel-plugin-host did not answer within {HandshakeTimeout.TotalSeconds} seconds{Tail(transport)}");
+            throw new PluginHostException($"tazel-plugin-host did not answer within {HandshakeTimeout.TotalSeconds} seconds{Tail(transport)}", error);
         }
         catch (Exception error) when (error is PluginHostProtocolException or IOException)
         {
@@ -124,9 +130,13 @@ internal sealed class PluginHostConnection : IAsyncDisposable
             transport.Kill();
             throw;
         }
-
-        connection._reader = Task.Run(connection.ReadLoopAsync);
-        return connection;
+        finally
+        {
+            if (connection is not null)
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>

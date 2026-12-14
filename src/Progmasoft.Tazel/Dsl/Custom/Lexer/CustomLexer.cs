@@ -14,6 +14,7 @@ public enum TokenKind
     Name,
 
     /// <summary>A string in double quotes, single quotes or backticks.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1720:Identifier contains type name", Justification = "Domain token kind for string literals.")]
     String,
 
     /// <summary><c>&lt;N&gt;</c> or <c>&lt;*&gt;</c>; its text is what stands between the brackets.</summary>

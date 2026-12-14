@@ -230,7 +230,7 @@ public static class TazelOptionsFile
                 throw new TazelOptionsException($"{file} could not be inspected: {problem.Message}", problem);
             }
 
-            if ((attributes & FileAttributes.Directory) == 0)
+            if ((attributes & FileAttributes.Directory) == FileAttributes.None)
             {
                 found.Add(file);
             }

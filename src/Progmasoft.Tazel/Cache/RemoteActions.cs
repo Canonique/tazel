@@ -408,7 +408,7 @@ internal sealed class RemoteActions(
             }
 
             var executable = !OperatingSystem.IsWindows() &&
-                (File.GetUnixFileMode(full) & UnixFileMode.UserExecute) != 0;
+                (File.GetUnixFileMode(full) & UnixFileMode.UserExecute) != UnixFileMode.None;
             if (sealing is { } secret)
             {
                 files.Add(await StoreSealedAsync(full, Portable(output), secret.Key, files.Count, executable, cancel)

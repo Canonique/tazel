@@ -19,6 +19,7 @@ using System.Net.Http;
 using System.Threading.Tasks;
 using System.Security.Cryptography;
 using System.Text;
+using MicroVMImage;
 
 const string KernelVersion = "6.18.64";
 const string KernelSha256 = "020d45510c539972e6f14c5c71566878d3b7ef56fb082b3e09134f2ebaade562";
@@ -32,13 +33,13 @@ const string Alpine = "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64";
 
 if (!OperatingSystem.IsLinux())
 {
-    Console.Error.WriteLine("the image of the MicroVM is built on Linux");
+    await Console.Error.WriteLineAsync("the image of the MicroVM is built on Linux").ConfigureAwait(false);
     return 2;
 }
 
 if (args.Length != 2)
 {
-    Console.Error.WriteLine("usage: dotnet run microvm/build.cs -- <work directory> <output directory>");
+    await Console.Error.WriteLineAsync("usage: dotnet run microvm/build.cs -- <work directory> <output directory>").ConfigureAwait(false);
     return 2;
 }
 
@@ -51,7 +52,7 @@ using var http = new HttpClient();
 
 // The kernel.
 var tarball = await Fetch($"https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-{KernelVersion}.tar.xz", KernelSha256,
-    Path.Combine(work, $"linux-{KernelVersion}.tar.xz"));
+    Path.Combine(work, $"linux-{KernelVersion}.tar.xz")).ConfigureAwait(false);
 var source = Path.Combine(work, $"linux-{KernelVersion}");
 if (!File.Exists(Path.Combine(source, "Makefile")))
 {
@@ -81,7 +82,7 @@ Run(repository, "dotnet", "publish", "src/Progmasoft.Tazel.Guest", "-c", "Releas
 var unpacked = Path.Combine(work, "alpine");
 foreach (var (file, sha) in packages)
 {
-    var apk = await Fetch($"{Alpine}/{Uri.EscapeDataString(file)}", sha, Path.Combine(work, file));
+    var apk = await Fetch($"{Alpine}/{Uri.EscapeDataString(file)}", sha, Path.Combine(work, file)).ConfigureAwait(false);
     Directory.CreateDirectory(unpacked);
     // An apk is gzip members one after another; tar reads through them.
     Run(unpacked, "tar", "-xzf", apk, "--warning=no-unknown-keyword");
@@ -117,7 +118,7 @@ foreach (var name in new[] { "initramfs.cpio.gz", "kernel.config", "vmlinux" })
     sums.Append(CultureInvariant($"{Sha256(Path.Combine(output, name))}  {name}\n"));
 }
 
-await File.WriteAllTextAsync(Path.Combine(output, "SHA256SUMS"), sums.ToString());
+await File.WriteAllTextAsync(Path.Combine(output, "SHA256SUMS"), sums.ToString()).ConfigureAwait(false);
 Console.WriteLine($"wrote {output}");
 Console.Write(sums);
 return 0;
@@ -127,10 +128,16 @@ async Task<string> Fetch(string url, string sha, string path)
     if (!File.Exists(path) || Sha256(path) != sha)
     {
         Console.WriteLine($"fetching {url}");
-        await using var download = await http.GetStreamAsync(url);
-        await using var file = File.Create(path + ".partial");
-        await download.CopyToAsync(file);
-        file.Close();
+        var download = await http.GetStreamAsync(new Uri(url)).ConfigureAwait(false);
+        await using (download.ConfigureAwait(false))
+        {
+            var file = File.Create(path + ".partial");
+            await using (file.ConfigureAwait(false))
+            {
+                await download.CopyToAsync(file).ConfigureAwait(false);
+            }
+        }
+
         File.Move(path + ".partial", path, overwrite: true);
     }
 
@@ -170,61 +177,64 @@ static void RunWith(string directory, string[] environment, string[] command)
 
 static string CultureInvariant(FormattableString text) => FormattableString.Invariant(text);
 
-/// <summary>
-/// The "newc" cpio format the kernel unpacks: files sorted by path, owned by root, dated at the epoch, with
-/// /dev/console as a device, so the agent has a console before it mounts /dev.
-/// </summary>
-[System.Runtime.Versioning.SupportedOSPlatform("linux")]
-static class Cpio
+namespace MicroVMImage
 {
-    public static void Write(Stream stream, string root)
+    /// <summary>
+    /// The "newc" cpio format the kernel unpacks: files sorted by path, owned by root, dated at the epoch, with
+    /// /dev/console as a device, so the agent has a console before it mounts /dev.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    internal static class Cpio
     {
-        var inode = 1;
-        var entries = Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)
-            .Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))
-            .Order(StringComparer.Ordinal)
-            .ToList();
-        foreach (var name in entries)
+        public static void Write(Stream stream, string root)
         {
-            var path = Path.Combine(root, name);
-            var info = new FileInfo(path);
-            if (info.LinkTarget is { } target)
+            var inode = 1;
+            var entries = Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)
+                .Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))
+                .Order(StringComparer.Ordinal)
+                .ToList();
+            foreach (var name in entries)
             {
-                Entry(stream, inode++, name, 0xA000 | 0x1FF, Encoding.UTF8.GetBytes(target), 0, 0);
-            }
-            else if (Directory.Exists(path))
-            {
-                Entry(stream, inode++, name, 0x4000 | 0x1ED, [], 0, 0);
-                if (name == "dev")
+                var path = Path.Combine(root, name);
+                var info = new FileInfo(path);
+                if (info.LinkTarget is { } target)
                 {
-                    Entry(stream, inode++, "dev/console", 0x2000 | 0x180, [], 5, 1);
+                    Entry(stream, inode++, name, 0xA000 | 0x1FF, Encoding.UTF8.GetBytes(target), 0, 0);
+                }
+                else if (Directory.Exists(path))
+                {
+                    Entry(stream, inode++, name, 0x4000 | 0x1ED, [], 0, 0);
+                    if (name == "dev")
+                    {
+                        Entry(stream, inode++, "dev/console", 0x2000 | 0x180, [], 5, 1);
+                    }
+                }
+                else
+                {
+                    var executable = (File.GetUnixFileMode(path) & UnixFileMode.UserExecute) != UnixFileMode.None;
+                    Entry(stream, inode++, name, 0x8000 | (executable ? 0x1ED : 0x1A4), File.ReadAllBytes(path), 0, 0);
                 }
             }
-            else
-            {
-                var executable = (File.GetUnixFileMode(path) & UnixFileMode.UserExecute) != 0;
-                Entry(stream, inode++, name, 0x8000 | (executable ? 0x1ED : 0x1A4), File.ReadAllBytes(path), 0, 0);
-            }
+
+            Entry(stream, 0, "TRAILER!!!", 0, [], 0, 0);
         }
 
-        Entry(stream, 0, "TRAILER!!!", 0, [], 0, 0);
-    }
+        private static void Entry(Stream stream, int inode, string name, int mode, byte[] data, int major, int minor)
+        {
+            var nameBytes = Encoding.UTF8.GetBytes(name + "\0");
+            var header = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"070701{inode:X8}{mode:X8}{0:X8}{0:X8}{1:X8}{0:X8}{data.Length:X8}{0:X8}{0:X8}{major:X8}{minor:X8}{nameBytes.Length:X8}{0:X8}");
+            stream.Write(Encoding.ASCII.GetBytes(header));
+            stream.Write(nameBytes);
+            Pad(stream, 110 + nameBytes.Length);
+            stream.Write(data);
+            Pad(stream, data.Length);
+        }
 
-    private static void Entry(Stream stream, int inode, string name, int mode, byte[] data, int major, int minor)
-    {
-        var nameBytes = Encoding.UTF8.GetBytes(name + "\0");
-        var header = string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"070701{inode:X8}{mode:X8}{0:X8}{0:X8}{1:X8}{0:X8}{data.Length:X8}{0:X8}{0:X8}{major:X8}{minor:X8}{nameBytes.Length:X8}{0:X8}");
-        stream.Write(Encoding.ASCII.GetBytes(header));
-        stream.Write(nameBytes);
-        Pad(stream, 110 + nameBytes.Length);
-        stream.Write(data);
-        Pad(stream, data.Length);
-    }
-
-    private static void Pad(Stream stream, int length)
-    {
-        var padding = (4 - (length % 4)) % 4;
-        stream.Write(new byte[padding]);
+        private static void Pad(Stream stream, int length)
+        {
+            var padding = (4 - (length % 4)) % 4;
+            stream.Write(new byte[padding]);
+        }
     }
 }

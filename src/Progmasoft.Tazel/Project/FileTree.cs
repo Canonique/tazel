@@ -47,7 +47,7 @@ internal static class FileTree
     private static EnumerationOptions Options => new()
     {
         RecurseSubdirectories = true,
-        AttributesToSkip = 0,
+        AttributesToSkip = FileAttributes.None,
         IgnoreInaccessible = false,
     };
 
@@ -76,5 +76,5 @@ internal static class FileTree
         Directory.Delete(directory, recursive: true);
     }
 
-    private static bool IsLink(ref FileSystemEntry entry) => (entry.Attributes & FileAttributes.ReparsePoint) != 0;
+    private static bool IsLink(ref FileSystemEntry entry) => (entry.Attributes & FileAttributes.ReparsePoint) != FileAttributes.None;
 }

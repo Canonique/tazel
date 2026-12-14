@@ -16,7 +16,7 @@ namespace Progmasoft.Tazel.DevelopmentTools;
 /// <summary>Merges Cobertura XML reports and enforces minimum line and branch coverage thresholds.</summary>
 internal static class CheckCoverageCommand
 {
-    private static readonly Regex ConditionPattern = new(@"\((\d+)/(\d+)\)", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+    private static readonly Regex ConditionPattern = new(@"\((?<covered>\d+)/(?<total>\d+)\)", RegexOptions.Compiled | RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
 
     /// <summary>Builds the <c>check-coverage</c> subcommand.</summary>
     public static Command Create()
@@ -187,8 +187,8 @@ internal static class CheckCoverageCommand
             return;
         }
 
-        var covered = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-        var total = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+        var covered = int.Parse(match.Groups["covered"].Value, CultureInfo.InvariantCulture);
+        var total = int.Parse(match.Groups["total"].Value, CultureInfo.InvariantCulture);
         pkgBranches[key] = pkgBranches.TryGetValue(key, out var prev)
             ? (Math.Max(prev.Covered, covered), Math.Max(prev.Total, total))
             : (covered, total);

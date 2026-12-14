@@ -245,9 +245,9 @@ internal sealed class CacheEncryptionKey
         {
             bytes = Convert.FromBase64String(text[(colon + 1)..].Trim());
         }
-        catch (FormatException)
+        catch (FormatException ex)
         {
-            throw new FormatException($"{what} is not base64 after {Name}:");
+            throw new FormatException($"{what} is not base64 after {Name}:", ex);
         }
 
         if (bytes.Length != (isDecryption ? SeedLength : EncapsulationKeyLength))

@@ -179,9 +179,9 @@ internal static class CommandLine
             .Distinct(StringComparer.Ordinal)
             .Select(written => $"{written} is deprecated and is removed in Tazel 1.0.0; use --{Renamed[written[2..]]}")
             .ToList();
-        var skipped = (scanned.Has("nouser-options") ? Dsl.Options.SkippedOptions.User : 0) |
-                      (scanned.Has("noproject-options") ? Dsl.Options.SkippedOptions.Project : 0) |
-                      (scanned.Has("nooptions") ? Dsl.Options.SkippedOptions.All : 0);
+        var skipped = (scanned.Has("nouser-options") ? Dsl.Options.SkippedOptions.User : Dsl.Options.SkippedOptions.None) |
+                      (scanned.Has("noproject-options") ? Dsl.Options.SkippedOptions.Project : Dsl.Options.SkippedOptions.None) |
+                      (scanned.Has("nooptions") ? Dsl.Options.SkippedOptions.All : Dsl.Options.SkippedOptions.None);
         return warnings.Count == 0
             ? Make(scanned) with { DotnetSettings = settings, SkippedOptions = skipped }
             : Make(scanned) with { DotnetSettings = settings, SkippedOptions = skipped, Warnings = warnings };

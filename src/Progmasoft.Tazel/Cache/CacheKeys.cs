@@ -320,9 +320,9 @@ internal sealed class CacheKey
         {
             bytes = Convert.FromBase64String(text[(colon + 1)..].Trim());
         }
-        catch (FormatException)
+        catch (FormatException ex)
         {
-            throw new FormatException($"{what} is not base64 after {text[..colon]}:");
+            throw new FormatException($"{what} is not base64 after {text[..colon]}:", ex);
         }
 
         if (!HasShapeOf(algorithm, bytes, isSigning))

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.InteropServices;
 using Progmasoft.Tazel.Dsl.Custom.Lexer;
 
 namespace Progmasoft.Tazel.Dsl.Custom;
@@ -10,6 +11,7 @@ namespace Progmasoft.Tazel.Dsl.Custom;
 /// <param name="Line">The line.</param>
 /// <param name="Column">The column.</param>
 /// <param name="Width">The width of the mark.</param>
+[StructLayout(LayoutKind.Auto)]
 public readonly record struct Place(int Line, int Column, int Width);
 
 /// <summary>

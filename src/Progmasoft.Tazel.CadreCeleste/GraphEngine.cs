@@ -520,6 +520,7 @@ public sealed class GraphEngine
         }
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Captures any evaluator failure to propagate it to all awaiting callers via TaskCompletionSource.")]
     private async Task CompleteFlightAsync(
         (int Id, long Revision) flightKey, InFlightNode flight, int id, NodeKey key, long targetRevision, ImmutableList<int> stack)
     {

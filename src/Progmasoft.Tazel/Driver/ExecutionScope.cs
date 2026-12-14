@@ -104,7 +104,7 @@ internal sealed class GuestCommandRunner(MicroVmInstance instance, Stream? termi
             limit.CancelAfter(span);
         }
 
-        var output = new BoundedOutput(MaxOutput);
+        using var output = new BoundedOutput(MaxOutput);
         try
         {
             var status = await instance.RunAsync(command, GuestEnvironment(environment), directory, output, output, limit.Token).ConfigureAwait(false);
@@ -124,8 +124,8 @@ internal sealed class GuestCommandRunner(MicroVmInstance instance, Stream? termi
         IReadOnlyList<string> command, string directory, IReadOnlyDictionary<string, string> environment, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(command);
-        var output = new BoundedOutput(MaxOutput);
-        var errors = new BoundedOutput(MaxOutput);
+        using var output = new BoundedOutput(MaxOutput);
+        using var errors = new BoundedOutput(MaxOutput);
         try
         {
             var status = await instance.RunAsync(command, GuestEnvironment(environment), directory, output, errors, cancel).ConfigureAwait(false);
@@ -140,9 +140,15 @@ internal sealed class GuestCommandRunner(MicroVmInstance instance, Stream? termi
     public async Task<int> RunAttachedAsync(
         IReadOnlyList<string> command, string directory, IReadOnlyDictionary<string, string> environment, CancellationToken cancel)
     {
-        var output = terminalOutput ?? Console.OpenStandardOutput();
-        var errors = terminalErrors ?? Console.OpenStandardError();
-        return await instance.RunAsync(command, GuestEnvironment(environment), directory, output, errors, cancel).ConfigureAwait(false);
+        using var ownedOutput = terminalOutput is null ? Console.OpenStandardOutput() : null;
+        using var ownedErrors = terminalErrors is null ? Console.OpenStandardError() : null;
+        return await instance.RunAsync(
+            command,
+            GuestEnvironment(environment),
+            directory,
+            terminalOutput ?? ownedOutput!,
+            terminalErrors ?? ownedErrors!,
+            cancel).ConfigureAwait(false);
     }
 
     /// <summary>A program by its absolute path, as the guest sees the host's <c>/usr</c> and the shared directories; a name is searched on the guest's PATH.</summary>
@@ -156,12 +162,13 @@ internal sealed class GuestCommandRunner(MicroVmInstance instance, Stream? termi
 
         return MicroVMProtocol.DefaultPath.Split(':').Select(directory => Path.Combine(directory, name))
             .FirstOrDefault(candidate => candidate.StartsWith("/usr/", StringComparison.Ordinal) && File.Exists(candidate) &&
-                (OperatingSystem.IsWindows() || (File.GetUnixFileMode(candidate) & UnixFileMode.UserExecute) != 0));
+                (OperatingSystem.IsWindows() || (File.GetUnixFileMode(candidate) & UnixFileMode.UserExecute) != UnixFileMode.None));
     }
 
     /// <summary>A stream that keeps the first bytes written to it, then drops the rest and says so.</summary>
     private sealed class BoundedOutput(int limit) : Stream
     {
+        private readonly System.Threading.Lock _gate = new();
         private readonly MemoryStream _kept = new();
         private bool _truncated;
 
@@ -169,7 +176,7 @@ internal sealed class GuestCommandRunner(MicroVmInstance instance, Stream? termi
         {
             get
             {
-                lock (_kept)
+                lock (_gate)
                 {
                     return Encoding.UTF8.GetString(_kept.GetBuffer(), 0, (int)_kept.Length) +
                         (_truncated ? $"\n[the output was cut at {limit} bytes]\n" : "");
@@ -189,7 +196,7 @@ internal sealed class GuestCommandRunner(MicroVmInstance instance, Stream? termi
 
         public override void Write(byte[] buffer, int offset, int count)
         {
-            lock (_kept)
+            lock (_gate)
             {
                 var room = (int)Math.Max(0, limit - _kept.Length);
                 _kept.Write(buffer, offset, Math.Min(room, count));
@@ -214,6 +221,19 @@ internal sealed class GuestCommandRunner(MicroVmInstance instance, Stream? termi
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
 
         public override void SetLength(long value) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                lock (_gate)
+                {
+                    _kept.Dispose();
+                }
+            }
+
+            base.Dispose(disposing);
+        }
     }
 }
 
@@ -343,6 +363,7 @@ internal sealed class ExecutionScope : IAsyncDisposable
     /// With a sandbox, the worker that runs project files of modules without plugins inside the MicroVM; null without
     /// a sandbox, where they run in Tazel as the user's own code.
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "PluginHostSession is owned by _plain and disposed asynchronously on error or in ExecutionScope.DisposeAsync.")]
     public async Task<IScriptWorker?> ScriptWorkerAsync(BuildContext build, CancellationToken cancel)
     {
         if (!Sandboxed)
@@ -356,9 +377,19 @@ internal sealed class ExecutionScope : IAsyncDisposable
             if (_plain is null)
             {
                 var session = new PluginHostSession([], StartWorkerAsync, _shared, build);
-                Own(session);
-                await session.StartAsync(_status, cancel).ConfigureAwait(false);
-                _plain = session;
+                try
+                {
+                    await session.StartAsync(_status, cancel).ConfigureAwait(false);
+                    _plain = session;
+                    session = null;
+                }
+                finally
+                {
+                    if (session is not null)
+                    {
+                        await session.DisposeAsync().ConfigureAwait(false);
+                    }
+                }
             }
 
             return _plain;
@@ -385,22 +416,27 @@ internal sealed class ExecutionScope : IAsyncDisposable
             await item.DisposeAsync().ConfigureAwait(false);
         }
 
+        if (_plain is not null)
+        {
+            await _plain.DisposeAsync().ConfigureAwait(false);
+            _plain = null;
+        }
+
         if (_instance is not null)
         {
             await _instance.DisposeAsync().ConfigureAwait(false);
             _instance = null;
         }
+
+        _machine.Dispose();
+        _scripts.Dispose();
     }
 
     private void Own(IAsyncDisposable item)
     {
         lock (_owned)
         {
-            if (_disposed && this != HostScope)
-            {
-                throw new ObjectDisposedException(nameof(ExecutionScope));
-            }
-
+            ObjectDisposedException.ThrowIf(_disposed && this != HostScope, this);
             _owned.Add(item);
         }
     }

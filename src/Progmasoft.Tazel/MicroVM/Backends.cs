@@ -237,6 +237,7 @@ internal sealed class CloudHypervisorBackend : IMicroVmBackend
 
     public async Task<string> GuestIdentityAsync(CancellationToken cancel) => (await FilesAsync(cancel).ConfigureAwait(false)).Identity;
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "CloudHypervisorInstance takes ownership of Sandbox and disposes it asynchronously.")]
     public async Task<MicroVmInstance> CreateAsync(MicroVmSettings settings, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(settings);

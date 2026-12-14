@@ -60,7 +60,7 @@ internal interface IPluginHostTransport : IAsyncDisposable
 /// <summary>The last bytes of a stream, kept while the stream is drained to its end, so a writer never blocks on it.</summary>
 internal sealed class BoundedTail(int limit)
 {
-    private readonly object _gate = new();
+    private readonly System.Threading.Lock _gate = new();
     private readonly Queue<string> _lines = new();
     private int _length;
     private bool _dropped;
