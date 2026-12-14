@@ -250,6 +250,38 @@ public sealed class DistCommandsTests : IDisposable
             commands.RunAsync(missingKey, TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public void DistPackagerAndArchiveCoverZipFromFileAndFlagResolution()
+    {
+        var srcFile = Path.Combine(_root, "sample-bin.txt");
+        File.WriteAllText(srcFile, "zip-from-file-payload");
+        var zipPath = Path.Combine(_root, "from-file.zip");
+        DistArchive.WriteZip(
+            zipPath,
+            "pkg-1.0.0-windows-x64",
+            [DistEntry.FromFile("bin/sample-bin.txt", srcFile, isExecutable: true)],
+            DateTimeOffset.UnixEpoch);
+        Assert.True(File.Exists(zipPath));
+
+        var release = new Dsl.Module.Prelude.ReleaseSettings
+        {
+            Targets = ["//:app"],
+            Modes = [BuildMode.Debug],
+            Platforms = ["linux-x64", "custom-plat"],
+        };
+        var baseFlags = ((DistCommand)CommandLine.Parse(["dist", "//:app"])).Flags;
+        var resolved = DistPackager.ResolveFlags(baseFlags, release);
+        Assert.Equal(BuildMode.Debug, resolved.Mode);
+        Assert.Equal(2, resolved.Platforms.Count);
+        Assert.Equal("custom-plat", resolved.Platforms[1].Name);
+
+        var singleMode = DistPackager.ResolveFlags(baseFlags with { Mode = BuildMode.Release }, release);
+        Assert.Equal(BuildMode.Release, singleMode.Mode);
+
+        Assert.Equal("dist/out", DistPackager.DisplayPath(Path.Combine(_root, "dist", "out"), _root));
+        Assert.Equal("/elsewhere/out", DistPackager.DisplayPath("/elsewhere/out", _root));
+    }
+
     private string CreateCProject(bool includeLicenseFile, bool includeNotice, bool includeReleaseDefine)
     {
         var dir = Path.Combine(_root, $"proj-{Guid.NewGuid():N}");
