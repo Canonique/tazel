@@ -129,13 +129,13 @@ public static class TazelPackageArchive
                         throw new TazelPackageException($"{shown}: '{entry.Name}' is not below {top}/");
                     }
 
-                    // The size is checked before the bytes are written, so a huge entry is refused unwritten.
-                    total += entry.Length;
-                    if (total > MaxUnpackedBytes)
+                    // The size is checked before the bytes are written, without allowing signed overflow.
+                    if (entry.Length < 0 || entry.Length > MaxUnpackedBytes - total)
                     {
                         throw new TazelPackageException($"{shown} unpacks to more than {MaxUnpackedBytes} bytes");
                     }
 
+                    total += entry.Length;
                     Extract(entry, Path.Combine(work, Path.Combine(parts)), shown);
                 }
             }
@@ -175,7 +175,7 @@ public static class TazelPackageArchive
         var name = entry.Name.TrimEnd('/');
         var parts = name.Split('/');
         return name.Length == 0 || name.StartsWith('/') || name.Contains('\\', StringComparison.Ordinal) ||
-            parts.Any(part => part is "" or "." or "..")
+            name.Contains(':', StringComparison.Ordinal) || parts.Any(part => part is "" or "." or "..")
             ? throw new TazelPackageException($"{shown}: '{entry.Name}' is not a path inside the archive")
             : parts;
     }

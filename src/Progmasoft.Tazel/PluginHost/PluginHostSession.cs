@@ -583,16 +583,20 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
                 string.Join(' ', untrusted.Select(plugin => plugin.Shown));
         }
 
-        private static bool Inside(string path, string root)
+        internal static bool Inside(string path, string root)
         {
             if (!Path.IsPathFullyQualified(path))
             {
                 return false;
             }
 
-            var full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
-            var top = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
-            return full == top || full.StartsWith(top + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+            var full = Dsl.Configuration.ConfigurationResolver.Canonical(path).TrimEnd(Path.DirectorySeparatorChar);
+            var top = Dsl.Configuration.ConfigurationResolver.Canonical(root).TrimEnd(Path.DirectorySeparatorChar);
+            var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            return string.Equals(full, top, comparison) ||
+                full.StartsWith(top + Path.DirectorySeparatorChar, comparison);
         }
     }
 }

@@ -153,8 +153,10 @@ internal sealed class GitCommands(Reporter reporter, string workingDirectory)
                 return 1;
             }
 
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEnd();
             process.WaitForExit();
+            _ = stdoutTask.GetAwaiter().GetResult();
             if (process.ExitCode != 0 && !stderr.Contains("ignored by one of your .gitignore", StringComparison.OrdinalIgnoreCase))
             {
                 reporter.Error(ErrorCodes.Project, $"git add failed (exit {process.ExitCode}): {stderr.Trim()}");

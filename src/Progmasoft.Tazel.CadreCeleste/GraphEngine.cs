@@ -49,7 +49,9 @@ public sealed class GraphEngine
     private readonly ConcurrentDictionary<string, InputResolver> _inputResolvers = new(StringComparer.Ordinal);
     private readonly Lock _stateGate = new();
     private readonly Dictionary<int, NodeRecord> _nodes = [];
-    private readonly ConcurrentDictionary<(int Id, long Revision), Task<NodeRecord>> _inFlight = [];
+    private readonly Lock _flightGate = new();
+    private readonly Dictionary<(int Id, long Revision), InFlightNode> _inFlight = [];
+    private readonly Dictionary<int, Dictionary<int, int>> _waitingOn = [];
 
     private long _revision = 1;
     private long _greenHits;
@@ -437,15 +439,198 @@ public sealed class GraphEngine
         }
 
         var flightKey = (id, targetRevision);
-        var task = _inFlight.GetOrAdd(flightKey, _ => ComputeNodeAsync(id, key, targetRevision, stack.Add(id), cancel));
+        int? waiterId = stack.Count > 0 ? stack[^1] : null;
+        var (flight, started) = AcquireFlight(flightKey, id, stack, waiterId);
+        if (started)
+        {
+            _ = CompleteFlightAsync(flightKey, flight, id, key, targetRevision, stack.Add(id));
+        }
+
         try
         {
-            return await task.ConfigureAwait(false);
+            return await flight.Completion.Task.WaitAsync(cancel).ConfigureAwait(false);
         }
         finally
         {
-            _inFlight.TryRemove(flightKey, out _);
+            ReleaseFlight(flightKey, id, waiterId, flight);
         }
+    }
+
+    private (InFlightNode Flight, bool Started) AcquireFlight(
+        (int Id, long Revision) flightKey, int id, ImmutableList<int> stack, int? waiterId)
+    {
+        lock (_flightGate)
+        {
+            if (waiterId is not null && TryFindCrossTaskCycle(id, stack) is { } crossCycle)
+            {
+                throw new CycleException(crossCycle);
+            }
+
+            if (waiterId is { } parentId)
+            {
+                AddWaitEdge(parentId, id);
+            }
+
+            var started = false;
+            if (!_inFlight.TryGetValue(flightKey, out var flight) || flight.CancelRequested)
+            {
+                flight = new InFlightNode();
+                _inFlight[flightKey] = flight;
+                started = true;
+            }
+
+            flight.Waiters++;
+            return (flight, started);
+        }
+    }
+
+    private void ReleaseFlight((int Id, long Revision) flightKey, int id, int? waiterId, InFlightNode flight)
+    {
+        CancellationTokenSource? toCancel = null;
+        lock (_flightGate)
+        {
+            if (waiterId is { } parentId)
+            {
+                RemoveWaitEdge(parentId, id);
+            }
+
+            flight.Waiters--;
+            if (flight.Waiters == 0 && !flight.Completion.Task.IsCompleted)
+            {
+                flight.CancelRequested = true;
+                if (_inFlight.TryGetValue(flightKey, out var active) && ReferenceEquals(active, flight))
+                {
+                    _inFlight.Remove(flightKey);
+                }
+
+                toCancel = flight.Cts;
+            }
+        }
+
+        if (toCancel is not null)
+        {
+            try
+            {
+                toCancel.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The flight finished and disposed its token source before the cancellation ran.
+            }
+        }
+    }
+
+    private async Task CompleteFlightAsync(
+        (int Id, long Revision) flightKey, InFlightNode flight, int id, NodeKey key, long targetRevision, ImmutableList<int> stack)
+    {
+        try
+        {
+            var result = await ComputeNodeAsync(id, key, targetRevision, stack, flight.Cts.Token).ConfigureAwait(false);
+            flight.Completion.TrySetResult(result);
+        }
+        catch (OperationCanceledException)
+        {
+            flight.Completion.TrySetCanceled(flight.Cts.Token);
+        }
+        catch (Exception error)
+        {
+            flight.Completion.TrySetException(error);
+        }
+        finally
+        {
+            lock (_flightGate)
+            {
+                if (_inFlight.TryGetValue(flightKey, out var active) && ReferenceEquals(active, flight))
+                {
+                    _inFlight.Remove(flightKey);
+                }
+            }
+
+            flight.Cts.Dispose();
+        }
+    }
+
+    private void AddWaitEdge(int fromId, int toId)
+    {
+        if (!_waitingOn.TryGetValue(fromId, out var targets))
+        {
+            targets = [];
+            _waitingOn[fromId] = targets;
+        }
+
+        targets[toId] = targets.TryGetValue(toId, out var count) ? count + 1 : 1;
+    }
+
+    private void RemoveWaitEdge(int fromId, int toId)
+    {
+        if (!_waitingOn.TryGetValue(fromId, out var targets) || !targets.TryGetValue(toId, out var count))
+        {
+            return;
+        }
+
+        if (count <= 1)
+        {
+            targets.Remove(toId);
+            if (targets.Count == 0)
+            {
+                _waitingOn.Remove(fromId);
+            }
+        }
+        else
+        {
+            targets[toId] = count - 1;
+        }
+    }
+
+    private List<NodeKey>? TryFindCrossTaskCycle(int startId, ImmutableList<int> stack)
+    {
+        var targets = new HashSet<int>(stack);
+        var visited = new HashSet<int> { startId };
+        var path = new List<int> { startId };
+        return SearchWaitCycle(startId, targets, visited, path)
+            ? path.Select(nodeId => _interner.GetKey(nodeId)).ToList()
+            : null;
+    }
+
+    private bool SearchWaitCycle(int current, HashSet<int> targets, HashSet<int> visited, List<int> path)
+    {
+        if (!_waitingOn.TryGetValue(current, out var nextNodes))
+        {
+            return false;
+        }
+
+        foreach (var next in nextNodes.Keys)
+        {
+            if (targets.Contains(next))
+            {
+                path.Add(next);
+                return true;
+            }
+
+            if (visited.Add(next))
+            {
+                path.Add(next);
+                if (SearchWaitCycle(next, targets, visited, path))
+                {
+                    return true;
+                }
+
+                path.RemoveAt(path.Count - 1);
+            }
+        }
+
+        return false;
+    }
+
+    private sealed class InFlightNode
+    {
+        public CancellationTokenSource Cts { get; } = new();
+
+        public TaskCompletionSource<NodeRecord> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Waiters { get; set; }
+
+        public bool CancelRequested { get; set; }
     }
 
     private bool TryGetVerified(int id, long targetRevision, out NodeRecord record)
@@ -542,14 +727,24 @@ public sealed class GraphEngine
     private async Task<NodeRecord> VerifyInputAsync(
         NodeKey key, NodeRecord input, long targetRevision, CancellationToken cancel)
     {
-        if (input.Unknown)
+        bool unknown;
+        string? previousStamp;
+        ContentHash previousHash;
+        lock (_stateGate)
+        {
+            unknown = input.Unknown;
+            previousStamp = input.Stamp;
+            previousHash = input.Hash;
+        }
+
+        if (unknown)
         {
             if (!_inputResolvers.TryGetValue(key.Kind, out var resolver))
             {
                 throw new InvalidOperationException($"no input resolver registered for unknown input '{key}'");
             }
 
-            var (newValue, newHash, newStamp) = await resolver(key, input.Stamp, input.Hash, cancel).ConfigureAwait(false);
+            var (newValue, newHash, newStamp) = await resolver(key, previousStamp, previousHash, cancel).ConfigureAwait(false);
             lock (_stateGate)
             {
                 var changed = newHash != input.Hash;

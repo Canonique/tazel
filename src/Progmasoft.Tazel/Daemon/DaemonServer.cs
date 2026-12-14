@@ -72,30 +72,35 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
         return 0;
     }
 
+    internal static TimeSpan ClientTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
     private async Task HandleClientAsync(Socket client, CancellationTokenSource stop)
     {
         using (client)
         {
             try
             {
+                using var clientTimeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                clientTimeout.CancelAfter(ClientTimeout);
+                var cancel = clientTimeout.Token;
                 await using var stream = new NetworkStream(client, ownsSocket: false);
-                var request = await DaemonProtocol.ReadAsync<DaemonRequest>(stream, stop.Token).ConfigureAwait(false);
+                var request = await DaemonProtocol.ReadAsync<DaemonRequest>(stream, cancel).ConfigureAwait(false);
                 _lastActivityUtc = DateTimeOffset.UtcNow;
                 if (request is null || request.Version != DaemonProtocol.ProtocolVersion)
                 {
-                    await DaemonProtocol.WriteAsync(stream, BuildReply(ok: false, "unsupported daemon protocol version"), stop.Token)
+                    await DaemonProtocol.WriteAsync(stream, BuildReply(ok: false, "unsupported daemon protocol version"), cancel)
                         .ConfigureAwait(false);
                     return;
                 }
 
                 if (string.Equals(request.Kind, "shutdown", StringComparison.Ordinal))
                 {
-                    await DaemonProtocol.WriteAsync(stream, BuildReply(ok: true, "shutting down"), stop.Token).ConfigureAwait(false);
+                    await DaemonProtocol.WriteAsync(stream, BuildReply(ok: true, "shutting down"), cancel).ConfigureAwait(false);
                     await stop.CancelAsync().ConfigureAwait(false);
                     return;
                 }
 
-                await DaemonProtocol.WriteAsync(stream, BuildReply(ok: true, null), stop.Token).ConfigureAwait(false);
+                await DaemonProtocol.WriteAsync(stream, BuildReply(ok: true, null), cancel).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or SocketException or InvalidDataException or JsonException or OperationCanceledException)
             {
