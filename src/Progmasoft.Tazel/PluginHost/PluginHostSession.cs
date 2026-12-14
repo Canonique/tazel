@@ -333,6 +333,11 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Owned by _connection on success; disposed asynchronously in finally on failure.")]
     private async Task<PluginHostConnection> CurrentAsync(CancellationToken cancel)
     {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            throw new PluginHostException(_stopped ?? "the session of tazel-plugin-host is closed");
+        }
+
         await _gate.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
