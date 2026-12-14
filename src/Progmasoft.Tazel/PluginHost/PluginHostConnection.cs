@@ -374,6 +374,10 @@ internal sealed class PluginHostConnection : IAsyncDisposable
                 var body = await work(_closed.Token).ConfigureAwait(false);
                 await SendAsync(kind, id, body).ConfigureAwait(false);
             }
+            catch (PluginHostProtocolException error)
+            {
+                Break($"tazel-plugin-host answer broke the protocol: {error.Message}{Tail(_transport)}");
+            }
             catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException or PluginHostException)
             {
                 // The connection ended meanwhile.

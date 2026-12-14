@@ -121,6 +121,10 @@ internal sealed class Sandbox : IAsyncDisposable
             var monitor = Process.Start(start) ?? throw new MicroVMException($"{files.Monitor} could not be started");
             started = monitor;
             monitor.StandardInput.Close();
+            monitor.OutputDataReceived += static (_, _) => { };
+            monitor.ErrorDataReceived += static (_, _) => { };
+            monitor.BeginOutputReadLine();
+            monitor.BeginErrorReadLine();
             var sandbox = new Sandbox(runtime, monitor, vsock, console);
             sandbox._daemons.AddRange(daemons);
             await sandbox.WaitUntilReadyAsync(cancel).ConfigureAwait(false);
@@ -176,6 +180,11 @@ internal sealed class Sandbox : IAsyncDisposable
                 switch (message?.Kind)
                 {
                     case MessageKind.Output:
+                        if (message.Value.Payload.Length == 0)
+                        {
+                            throw new MicroVMException("the agent sent an empty output message");
+                        }
+
                         var target = message.Value.Payload[0] == 2 ? errors : output;
                         await target.WriteAsync(message.Value.Payload.AsMemory(1), CancellationToken.None).ConfigureAwait(false);
                         await target.FlushAsync(CancellationToken.None).ConfigureAwait(false);
@@ -548,6 +557,8 @@ internal sealed class GuestSession : IGuestSession
         }
     }
 
+    private const int MaxPartialErrorChars = 64 * 1024;
+
     private void Errors(ReadOnlySpan<byte> bytes)
     {
         _partial.Append(Encoding.UTF8.GetString(bytes));
@@ -555,6 +566,11 @@ internal sealed class GuestSession : IGuestSession
         var end = text.LastIndexOf('\n');
         if (end < 0)
         {
+            if (_partial.Length > MaxPartialErrorChars)
+            {
+                _partial.Remove(0, _partial.Length - MaxPartialErrorChars);
+            }
+
             return;
         }
 
@@ -564,5 +580,9 @@ internal sealed class GuestSession : IGuestSession
         }
 
         _partial.Clear().Append(text[(end + 1)..]);
+        if (_partial.Length > MaxPartialErrorChars)
+        {
+            _partial.Remove(0, _partial.Length - MaxPartialErrorChars);
+        }
     }
 }

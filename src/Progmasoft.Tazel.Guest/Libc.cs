@@ -19,6 +19,7 @@ internal static partial class Libc
     public const ulong MsNodev = 4;
     public const ulong MsNoexec = 8;
     public const int RebootPowerOff = 0x4321FEDC;
+    public const int ShutRd = 0;
 
     private const string Library = "libc";
 
@@ -59,6 +60,9 @@ internal static partial class Libc
 
     [LibraryImport(Library, EntryPoint = "write", SetLastError = true)]
     public static unsafe partial nint Write(int fd, byte* buffer, nuint count);
+
+    [LibraryImport(Library, EntryPoint = "shutdown", SetLastError = true)]
+    public static partial int Shutdown(int socket, int how);
 
     [LibraryImport(Library, EntryPoint = "close", SetLastError = true)]
     public static partial int Close(int fd);
