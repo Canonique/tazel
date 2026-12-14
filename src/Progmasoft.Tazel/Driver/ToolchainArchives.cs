@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
@@ -77,8 +78,7 @@ internal static class ToolchainArchives
         var download = Path.Combine(store, $".{sha256}.{Guid.NewGuid():N}.download");
         try
         {
-            Download(url, download, place);
-            var actual = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(download)));
+            var actual = Download(url, download, place);
             if (actual != sha256)
             {
                 throw new ProjectException(
@@ -129,7 +129,7 @@ internal static class ToolchainArchives
         throw new ProjectException($"another Tazel has been fetching {Path.GetFileNameWithoutExtension(file)} for five minutes");
     }
 
-    private static void Download(string url, string file, string place)
+    private static string Download(string url, string file, string place)
     {
         using var client = new HttpClient { Timeout = Timeout };
         try
@@ -140,8 +140,11 @@ internal static class ToolchainArchives
                 throw new ProjectException($"{place}: fetching the toolchain archive {url} answered {(int)response.StatusCode}");
             }
 
+            using var source = response.Content.ReadAsStream();
             using var output = File.Create(file);
-            response.Content.ReadAsStream().CopyTo(output);
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            CopyBounded(source, output, MaxUnpackedBytes, $"{place}: {url} exceeds {MaxUnpackedBytes} bytes", hasher);
+            return Convert.ToHexStringLower(hasher.GetHashAndReset());
         }
         catch (HttpRequestException error)
         {
@@ -188,6 +191,7 @@ internal static class ToolchainArchives
         string? top = null;
         long total = 0;
         var entries = 0;
+        var pendingLinks = new List<(string LinkName, string Target, string EntryName)>();
         while (tar.GetNextEntry() is { } entry)
         {
             var parts = PartsOf(entry.Name, url, place);
@@ -197,7 +201,7 @@ internal static class ToolchainArchives
                 throw new ProjectException($"{place}: {url}: '{entry.Name}' is not below {top}/");
             }
 
-            if (++entries > MaxEntries || (total += entry.Length) > MaxUnpackedBytes)
+            if (++entries > MaxEntries || entry.Length < 0 || entry.Length > MaxUnpackedBytes - total)
             {
                 throw new ProjectException($"{place}: {url} holds more than {MaxEntries} entries or {MaxUnpackedBytes} bytes");
             }
@@ -210,17 +214,27 @@ internal static class ToolchainArchives
                     break;
                 case TarEntryType.RegularFile or TarEntryType.V7RegularFile:
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    entry.ExtractToFile(target, overwrite: false);
+                    total += ExtractTarFileBounded(entry, target, MaxUnpackedBytes - total, $"{place}: {url} holds more than {MaxEntries} entries or {MaxUnpackedBytes} bytes");
                     break;
                 case TarEntryType.SymbolicLink:
-                    Link(entry.LinkName, target, work, top, url, place);
+                    pendingLinks.Add((entry.LinkName, target, entry.Name));
                     break;
                 default:
                     throw new ProjectException($"{place}: {url}: '{entry.Name}' is a {entry.EntryType}, which a toolchain archive may not hold");
             }
         }
 
-        return top ?? throw new ProjectException($"{place}: the toolchain archive {url} is empty");
+        if (top is null)
+        {
+            throw new ProjectException($"{place}: the toolchain archive {url} is empty");
+        }
+
+        foreach (var (linkName, target, entryName) in pendingLinks)
+        {
+            Link(linkName, target, entryName, work, top, url, place);
+        }
+
+        return top;
     }
 
     private static string UnpackZip(string archive, string work, string url, string place)
@@ -242,7 +256,7 @@ internal static class ToolchainArchives
                 throw new ProjectException($"{place}: {url}: '{entry.FullName}' is not below {top}/");
             }
 
-            if ((total += entry.Length) > MaxUnpackedBytes)
+            if (entry.Length < 0 || entry.Length > MaxUnpackedBytes - total)
             {
                 throw new ProjectException($"{place}: {url} unpacks to more than {MaxUnpackedBytes} bytes");
             }
@@ -255,10 +269,50 @@ internal static class ToolchainArchives
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            entry.ExtractToFile(target, overwrite: false);
+            using var source = entry.Open();
+            using var destination = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            total += CopyBounded(source, destination, MaxUnpackedBytes - total, $"{place}: {url} unpacks to more than {MaxUnpackedBytes} bytes", null);
         }
 
         return top ?? throw new ProjectException($"{place}: the toolchain archive {url} is empty");
+    }
+
+    internal static long CopyBounded(Stream source, Stream destination, long maxBytes, string limitMessage, IncrementalHash? hasher)
+    {
+        var buffer = new byte[81920];
+        long written = 0;
+        int read;
+        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            if (read > maxBytes - written)
+            {
+                throw new ProjectException(limitMessage);
+            }
+
+            hasher?.AppendData(buffer, 0, read);
+            destination.Write(buffer, 0, read);
+            written += read;
+        }
+
+        return written;
+    }
+
+    private static long ExtractTarFileBounded(TarEntry entry, string target, long maxBytes, string limitMessage)
+    {
+        long written;
+        using (var destination = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            written = entry.DataStream is null
+                ? 0
+                : CopyBounded(entry.DataStream, destination, maxBytes, limitMessage, null);
+        }
+
+        if (!OperatingSystem.IsWindows() && entry.Mode != UnixFileMode.None)
+        {
+            File.SetUnixFileMode(target, entry.Mode);
+        }
+
+        return written;
     }
 
     private static string SafeTarget(string work, string[] parts, string entryName, string url, string place)
@@ -274,18 +328,48 @@ internal static class ToolchainArchives
         return target;
     }
 
-    // A symbolic link is kept only when what it points to stays inside the archive's top directory.
-    private static void Link(string linkName, string target, string work, string top, string url, string place)
+    // A symbolic link is kept only when neither its parent chain nor its resolved target escapes the archive's top directory.
+    private static void Link(string linkName, string target, string entryName, string work, string top, string url, string place)
     {
-        var root = Path.GetFullPath(Path.Combine(work, top)) + Path.DirectorySeparatorChar;
-        var resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(target)!, linkName));
-        if (Path.IsPathRooted(linkName) || !resolved.StartsWith(root, StringComparison.Ordinal))
+        var topFull = Path.GetFullPath(Path.Combine(work, top));
+        var root = topFull.EndsWith(Path.DirectorySeparatorChar) ? topFull : topFull + Path.DirectorySeparatorChar;
+        var parent = Path.GetDirectoryName(target)!;
+        EnsureNoSymlinkAncestor(parent, topFull, entryName, url, place);
+
+        var resolved = Path.GetFullPath(Path.Combine(parent, linkName));
+        if (Path.IsPathRooted(linkName) || linkName.Contains(':', StringComparison.Ordinal) ||
+            !resolved.StartsWith(root, StringComparison.Ordinal))
         {
             throw new ProjectException($"{place}: {url}: a symbolic link points to '{linkName}', outside the archive");
         }
 
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        Directory.CreateDirectory(parent);
         File.CreateSymbolicLink(target, linkName);
+        if (new FileInfo(target).ResolveLinkTarget(returnFinalTarget: true) is { } finalTarget)
+        {
+            var finalFull = Path.GetFullPath(finalTarget.FullName);
+            if (!finalFull.Equals(topFull, StringComparison.Ordinal) && !finalFull.StartsWith(root, StringComparison.Ordinal))
+            {
+                File.Delete(target);
+                throw new ProjectException($"{place}: {url}: a symbolic link resolves to '{linkName}', outside the archive");
+            }
+        }
+    }
+
+    private static void EnsureNoSymlinkAncestor(string directory, string stopAt, string entryName, string url, string place)
+    {
+        var current = Path.GetFullPath(directory);
+        var stopFull = Path.GetFullPath(stopAt);
+        while (current.Length > stopFull.Length)
+        {
+            FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+            if (info.LinkTarget is not null)
+            {
+                throw new ProjectException($"{place}: {url}: '{entryName}' traverses a symbolic link");
+            }
+
+            current = Path.GetDirectoryName(current) ?? string.Empty;
+        }
     }
 
     private static string[] PartsOf(string name, string url, string place)
