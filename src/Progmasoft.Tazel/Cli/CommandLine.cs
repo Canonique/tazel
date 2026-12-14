@@ -52,6 +52,7 @@ internal static class CommandLine
         new("allow-dirty", OptionKind.Flag, null, "package"),
         new("verbose", OptionKind.Flag, null, "version"),
         new("message-format", OptionKind.Value, ["rich-stdio", "script-friendly-stdio", "jsonl", "xml"]),
+        new("message-language", OptionKind.Value, ["auto", "en-us", "fr-fr", "pt-br", "de-de", "ko-kr", "zu-za", "en-au", "ru-ru"]),
         new("help", OptionKind.Flag, null),
         // Built-in name(s), or platform(s) of the module: label(s) or short name(s) of MODULE.csx; CommandMakers checks them.
         new("platform", OptionKind.List, null, [.. Building, "toolchain"]),
@@ -239,7 +240,8 @@ internal static class CommandLine
         ParseWhen(scanned.Last("color")) ?? When.Auto,
         ParseWhen(scanned.Last("progress")) ?? When.Auto,
         scanned.Has("quiet"),
-        ParseFormat(scanned.Last("message-format")) ?? MessageFormat.RichStdio);
+        ParseFormat(scanned.Last("message-format")) ?? MessageFormat.RichStdio,
+        ParseLanguage(scanned.Last("message-language")));
 
     private static void ReadOption(
         string argument,
@@ -413,6 +415,27 @@ internal static class CommandLine
         return format;
     }
 
+    /// <summary>
+    /// <c>--message-language</c> before <c>--</c> with a value Tazel knows, else null (for early CLI errors).
+    /// </summary>
+    public static MessageLanguage? LanguageOf(IReadOnlyList<string> arguments)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        MessageLanguage? language = null;
+        for (var i = 0; i < arguments.Count && arguments[i] != "--"; i++)
+        {
+            const string Name = "--message-language";
+            var argument = arguments[i];
+            string? value = argument == Name && i + 1 < arguments.Count ? arguments[i + 1]
+                : argument.StartsWith(Name, StringComparison.Ordinal) && argument.Length > Name.Length &&
+                    argument[Name.Length] is '=' or ':' ? argument[(Name.Length + 1)..]
+                : null;
+            language = ParseLanguage(value) ?? language;
+        }
+
+        return language;
+    }
+
     private static CommandLineException UnknownOption(string name, string rest)
     {
         var near = Suggestions.Nearest(name, Options.Select(o => o.Long));
@@ -538,15 +561,21 @@ internal static class CommandLine
 
         foreach (var value in values)
         {
-            if (!option.Values.Contains(value, StringComparer.Ordinal))
+            var valid = option.Long == "message-language"
+                ? MessageLanguages.TryParse(value, out _)
+                : option.Values.Contains(value, StringComparer.Ordinal);
+            if (!valid)
             {
-                var near = Suggestions.Nearest(value, option.Values);
+                var near = Suggestions.Nearest(value.ToLowerInvariant(), option.Values);
                 throw new CommandLineException(
                     $"--{option.Long} takes {string.Join(", ", option.Values)}, not '{value}'" +
                     (near is null ? "" : $"; did you mean {written}{near}?"));
             }
         }
     }
+
+    private static MessageLanguage? ParseLanguage(string? text) =>
+        MessageLanguages.TryParse(text, out var language) ? language : null;
 
     private static MessageFormat? ParseFormat(string? text) => text switch
     {
