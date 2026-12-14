@@ -165,14 +165,14 @@ internal static class MicroVMProtocol
     {
         ArgumentNullException.ThrowIfNull(payload);
         var position = 0;
-        var count = ReadCount(payload, ref position);
+        var count = ReadCount(payload, ref position, minElementBytes: 4);
         var arguments = new List<string>(count);
         for (var i = 0; i < count; i++)
         {
             arguments.Add(ReadString(payload, ref position));
         }
 
-        var variables = ReadCount(payload, ref position);
+        var variables = ReadCount(payload, ref position, minElementBytes: 8);
         var environment = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 0; i < variables; i++)
         {
@@ -215,7 +215,7 @@ internal static class MicroVMProtocol
         stream.Write(bytes);
     }
 
-    private static int ReadCount(byte[] payload, ref int position)
+    private static int ReadCount(byte[] payload, ref int position, int minElementBytes = 1)
     {
         if (payload.Length - position < 4)
         {
@@ -224,7 +224,10 @@ internal static class MicroVMProtocol
 
         var value = BinaryPrimitives.ReadInt32LittleEndian(payload.AsSpan(position));
         position += 4;
-        return value < 0 || value > payload.Length ? throw new InvalidDataException($"a message holds the count {value}") : value;
+        var remaining = payload.Length - position;
+        return value < 0 || (long)value * minElementBytes > remaining
+            ? throw new InvalidDataException($"a message holds the count {value}")
+            : value;
     }
 
     private static string ReadString(byte[] payload, ref int position)

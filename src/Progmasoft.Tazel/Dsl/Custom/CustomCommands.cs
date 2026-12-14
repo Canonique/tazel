@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace Progmasoft.Tazel.Dsl.Custom;
@@ -88,13 +89,51 @@ public abstract record CustomStep
         }
     }
 
-    /// <summary>A whole command line for the shell of the host: CMD on Windows, <c>sh</c> elsewhere.</summary>
+    /// <summary>A whole command line for the shell of the host: <c>cmd.exe</c> on Windows, <c>/bin/sh</c> elsewhere.</summary>
     /// <param name="Line">The line.</param>
     public sealed record Shell(string Line) : CustomStep
     {
+        /// <summary>The full path of the host shell: <c>%SystemRoot%\System32\cmd.exe</c> on Windows, <c>/bin/sh</c> elsewhere.</summary>
+        public static string Executable(bool windows)
+        {
+            if (!windows)
+            {
+                return "/bin/sh";
+            }
+
+            var systemRoot = System.Environment.GetEnvironmentVariable("SystemRoot");
+            var root = string.IsNullOrWhiteSpace(systemRoot) ? @"C:\Windows" : systemRoot;
+            return Path.Combine(root, "System32", "cmd.exe");
+        }
+
         /// <summary>What to start on this machine; the line reaches the shell unchanged.</summary>
         public IReadOnlyList<string> Started(bool windows) =>
-            windows ? ["cmd.exe", "/d", "/s", "/c", $"\"{Line}\""] : ["sh", "-c", Line];
+            windows ? [Executable(windows: true), "/d", "/s", "/c", $"\"{Line}\""] : [Executable(windows: false), "-c", Line];
+
+        /// <summary>
+        /// Quotes <paramref name="arguments"/> for the platform shell so each reaches the started program as one word.
+        /// POSIX <c>/bin/sh</c> uses single quotes; Windows <c>cmd.exe</c> uses double quotes and refuses <c>"</c>,
+        /// <c>%</c>, or line breaks.
+        /// </summary>
+        public static string QuoteArguments(IReadOnlyList<string> arguments, bool windows)
+        {
+            ArgumentNullException.ThrowIfNull(arguments);
+            if (!windows)
+            {
+                return string.Join(' ', arguments.Select(static arg => $"'{arg.Replace("'", "'\\''", StringComparison.Ordinal)}'"));
+            }
+
+            return string.Join(' ', arguments.Select(static arg =>
+            {
+                if (arg.IndexOfAny(['"', '%', '\r', '\n', '\0']) >= 0)
+                {
+                    throw new Cli.CommandLineException(
+                        $"argument '{arg}' holds \", %, NUL or a line break, which cmd.exe cannot be given safely");
+                }
+
+                return $"\"{arg}\"";
+            }));
+        }
     }
 }
 

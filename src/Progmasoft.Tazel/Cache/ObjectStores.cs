@@ -120,8 +120,9 @@ internal sealed class BlobStore(IBlobs blobs, string host, char separator, strin
 }
 
 /// <summary>An S3 bucket, or an S3-compatible store, through AWSSDK.S3; credentials from the AWS chain.</summary>
-internal sealed class S3Blobs(IAmazonS3 client, string bucket) : IBlobs
+internal sealed class S3Blobs(IAmazonS3 client, string bucket, long maxObjectBytes = S3Blobs.DefaultMaxObjectBytes) : IBlobs
 {
+    internal const long DefaultMaxObjectBytes = 64L * 1024 * 1024;
     /// <summary>The client of the bucket of <paramref name="region"/> or at <paramref name="endpoint"/>.</summary>
     public static IAmazonS3 Client(string? region, string? endpoint, TimeSpan? timeout, int? maxConnections = null, Uri? proxy = null)
     {
@@ -162,9 +163,30 @@ internal sealed class S3Blobs(IAmazonS3 client, string bucket) : IBlobs
         try
         {
             using var response = await client.GetObjectAsync(bucket, name, cancel).ConfigureAwait(false);
+            if (response.ContentLength > maxObjectBytes || response.Headers.ContentLength > maxObjectBytes)
+            {
+                throw new RemoteCacheException($"S3 object {name} exceeded {maxObjectBytes} bytes");
+            }
+
             using var bytes = new MemoryStream();
-            await response.ResponseStream.CopyToAsync(bytes, cancel).ConfigureAwait(false);
-            return bytes.ToArray();
+            var buffer = new byte[81920];
+            long total = 0;
+            while (true)
+            {
+                var read = await response.ResponseStream.ReadAsync(buffer, cancel).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    return bytes.ToArray();
+                }
+
+                total += read;
+                if (total > maxObjectBytes)
+                {
+                    throw new RemoteCacheException($"S3 object {name} exceeded {maxObjectBytes} bytes");
+                }
+
+                await bytes.WriteAsync(buffer.AsMemory(0, read), cancel).ConfigureAwait(false);
+            }
         }
         catch (AmazonS3Exception error) when (error.StatusCode == HttpStatusCode.NotFound)
         {

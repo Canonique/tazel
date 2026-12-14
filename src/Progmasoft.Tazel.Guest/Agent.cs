@@ -289,24 +289,8 @@ internal sealed class Agent(IReadOnlyList<Share> shares, IGuestHost host)
             process.StandardInput.Close();
         }
 
-        var stop = Task.Run(async () =>
-        {
-            // The host sends Stop, or goes away, while the command runs; an open command also gets its input.
-            try
-            {
-                await ForwardAsync(stream, interactive ? process.StandardInput.BaseStream : null).ConfigureAwait(false);
-            }
-            catch (Exception error) when (error is IOException or InvalidDataException or EndOfStreamException)
-            {
-                // The host went away: that is a stop too.
-                Console.Error.WriteLine($"tazel-guest: the host left while {program} ran: {error.Message}");
-            }
-
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-        });
+        using var done = new CancellationTokenSource();
+        var stop = Task.Run(() => WatchForStopAsync(stream, process, interactive, program, done.Token));
         // Output and errors are pumped by two tasks; their frames go out one at a time.
         using var writing = new SemaphoreSlim(1, 1);
         var output = Pump(process.StandardOutput.BaseStream, 1, stream, writing);
@@ -315,18 +299,59 @@ internal sealed class Agent(IReadOnlyList<Share> shares, IGuestHost host)
         await process.WaitForExitAsync().ConfigureAwait(false);
         await MicroVMProtocol.WriteAsync(stream, MessageKind.Exit, MicroVMProtocol.EncodeStatus(process.ExitCode), CancellationToken.None)
             .ConfigureAwait(false);
-        _ = stop;
+        await done.CancelAsync().ConfigureAwait(false);
+        if (stream is VsockStream vsock)
+        {
+            vsock.ShutdownRead();
+        }
+
+        await stop.ConfigureAwait(false);
+    }
+
+    private static async Task WatchForStopAsync(Stream stream, Process process, bool interactive, string program, CancellationToken cancel)
+    {
+        // The host sends Stop, or goes away, while the command runs; an open command also gets its input.
+        try
+        {
+            await ForwardAsync(stream, interactive ? process.StandardInput.BaseStream : null, cancel).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or EndOfStreamException)
+        {
+            // The host went away: that is a stop too.
+            Console.Error.WriteLine($"tazel-guest: the host left while {program} ran: {error.Message}");
+        }
+
+        if (cancel.IsCancellationRequested)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException)
+        {
+            // The command already exited.
+        }
     }
 
     /// <summary>
     /// Reads what the host sends while a command runs, until it stops the command: Input goes to the command's standard
     /// input and CloseInput ends it, for an open command; Stop, the end of the connection or anything else stops it.
     /// </summary>
-    internal static async Task ForwardAsync(Stream from, Stream? input)
+    internal static async Task ForwardAsync(Stream from, Stream? input, CancellationToken cancel = default)
     {
         while (true)
         {
-            var message = await MicroVMProtocol.ReadAsync(from, CancellationToken.None).ConfigureAwait(false);
+            var message = await MicroVMProtocol.ReadAsync(from, cancel).ConfigureAwait(false);
             switch (message?.Kind)
             {
                 case MessageKind.Input when input is not null:

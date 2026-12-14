@@ -247,6 +247,16 @@ internal static class Help
             the name, and what follows is arguments, which <1>, <2>... and <*> take. Everything after custom belongs to
             the command, its options too.
             """),
+        ["exec"] = new("tazel exec <line> | tazel exec -- <args...>: runs a command through the platform shell.", """
+            tazel exec <line>
+            tazel exec -- <arg> [arg...]
+
+            Runs a command through the platform shell (/bin/sh -c on POSIX, %SystemRoot%\System32\cmd.exe /d /s /c on
+            Windows) in the current directory with Tazel's environment attached, following the same rules as s(...) in
+            tazel_custom.txt. Without --, pass the entire command line as one quoted argument (for example:
+            tazel exec 'tazel build'). After --, each argument is quoted for the platform shell before joining. When
+            sandboxing-with-microvm is enabled, the command runs inside the MicroVM's /bin/sh.
+            """),
         ["limited-time"] = new("tazel limited-time C#: moves project files to BUILD.csx and labels in Depends; removed in 1.0.0.", """
             tazel limited-time C#
 

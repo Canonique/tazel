@@ -56,6 +56,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             IdeCompdbCommand compdb => new IdeCommands(reporter, workingDirectory, TazelVersion).CompdbAsync(compdb),
             DaemonCommand daemon => DaemonAsync(daemon, cancel),
             CustomCommandLine custom => CustomAsync(custom, cancel),
+            ExecCommand exec => ExecAsync(exec, cancel),
             CacheCheckCommand check => check.Repair
                 ? WithStateLockAsync("cache repair", () => CacheCheckAsync(check, cancel), cancel)
                 : CacheCheckAsync(check, cancel),
@@ -486,6 +487,17 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             : await CustomInMicroVMAsync(command, arguments, options, sandboxFile, cancel).ConfigureAwait(false);
     }
 
+    private async Task<int> ExecAsync(ExecCommand exec, CancellationToken cancel)
+    {
+        var (options, sandboxFile) = TazelOptionsFile.Effective(workingDirectory);
+        var windows = sandboxFile is null && OperatingSystem.IsWindows();
+        var line = exec.Line ?? CustomStep.Shell.QuoteArguments(exec.Arguments, windows);
+        var step = new CustomStep.Shell(line);
+        return sandboxFile is null
+            ? Processes.RunAttached(step.Started(OperatingSystem.IsWindows()), workingDirectory, Processes.Inherited())
+            : await CustomInMicroVMAsync(new CustomCommand("exec", [step]), [], options, sandboxFile, cancel).ConfigureAwait(false);
+    }
+
     /// <summary>The command of tazel_custom.txt the words name, and its arguments, which must fit what it takes.</summary>
     private (CustomCommand Command, IReadOnlyList<string> Arguments) FindCustom(IReadOnlyList<string> words)
     {
@@ -517,15 +529,23 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         var environment = Processes.Inherited();
         foreach (var step in command.Steps)
         {
-            var started = step switch
+            IReadOnlyList<string> invocation;
+            switch (step)
             {
-                CustomStep.Program program => program.Expanded(arguments),
-                CustomStep.Shell shell => shell.Started(OperatingSystem.IsWindows()),
-                _ => throw new InvalidOperationException("a step of no kind"),
-            };
-            var found = Host.Which(started[0]) ?? throw new CustomCommandsException(
-                $"'{command.Name}': the program '{started[0]}' is not found");
-            var status = Processes.RunAttached([found, .. started.Skip(1)], workingDirectory, environment);
+                case CustomStep.Program program:
+                    var expanded = program.Expanded(arguments);
+                    var found = Host.Which(expanded[0]) ?? throw new CustomCommandsException(
+                        $"'{command.Name}': the program '{expanded[0]}' is not found");
+                    invocation = [found, .. expanded.Skip(1)];
+                    break;
+                case CustomStep.Shell shell:
+                    invocation = shell.Started(OperatingSystem.IsWindows());
+                    break;
+                default:
+                    throw new InvalidOperationException("a step of no kind");
+            }
+
+            var status = Processes.RunAttached(invocation, workingDirectory, environment);
             if (status != 0)
             {
                 return status;
