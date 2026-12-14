@@ -9,32 +9,38 @@ SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
 SPDX-License-Identifier: MIT
 -->
 
-Before filing, check the latest commit on `main` and the [documentation](https://github.com/Progmasoft/tazel/tree/main/docs).
+Before filing, check the latest commit on `main` and the
+[documentation](https://github.com/Progmasoft/tazel/tree/main/docs).
 Please do not post tokens, private keys, or private build data.
-Send security vulnerabilities privately to `support@progmasoft.com` or through GitHub Security Advisories.
+Send security vulnerabilities privately to `support@progmasoft.com` or through
+GitHub Security Advisories.
 
-### Affected surface
+## Affected surface
 
-- [ ] CLI, flags, or configuration files (`tazel_options.txt`, `tazel_custom.txt`, `tazel_envs.txt`)
+- [ ] CLI, flags, or configuration files (`tazel_options.txt`,
+  `tazel_custom.txt`, `tazel_envs.txt`)
 - [ ] DSL (`MODULE.csx`, `BUILD.csx`, toolchains, platforms)
 - [ ] Build planning, execution, or Cadre Celeste graph
 - [ ] Remote cache, remote execution (REAPI v2), or signing/sealing
 - [ ] MicroVM sandbox or plugin host
 - [ ] Documentation or packaging
 
-### What happened?
+## What happened?
 
-Describe the observed behavior and include the exact error code (`error[EXXXX]`) and message.
+Describe the observed behavior and include the exact error code (`error[EXXXX]`)
+and message.
 
-### What did you expect?
+## What did you expect?
 
-Describe the expected behavior and the documentation or command contract that supports it.
+Describe the expected behavior and the documentation or command contract that
+supports it.
 
-### Minimal reproduction
+## Minimal reproduction
 
-Provide a small `MODULE.csx`, `BUILD.csx`, source file, and the exact `tazel` command used to reproduce the issue.
+Provide a small `MODULE.csx`, `BUILD.csx`, source file, and the exact `tazel`
+command used to reproduce the issue.
 
-### Environment
+## Environment
 
 - Tazel version or commit (`tazel version`):
 - OS and architecture:
@@ -42,7 +48,7 @@ Provide a small `MODULE.csx`, `BUILD.csx`, source file, and the exact `tazel` co
 - Compiler/toolchain and version (Clang, GCC, MSVC, or Zig):
 - Relevant flags or configuration files:
 
-### Additional context
+## Additional context
 
 Attach sanitized logs or `tazel log why` / `tazel doctor` output if they help.
 State whether the problem reproduces after `tazel clean --expunge`.
