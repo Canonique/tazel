@@ -463,7 +463,7 @@ internal static class DslValueCodec
 
         public bool Supported { get; private set; }
 
-        public IReadOnlyList<Member> Members { get; private set; } = [];
+        public List<Member> Members { get; private set; } = [];
 
         public Member? Find(string name) => _byName.GetValueOrDefault(name);
 

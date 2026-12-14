@@ -731,6 +731,7 @@ internal static class PluginHostProtocol
     }
 
     /// <summary>Writes the parts of a payload.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "MemoryStream wraps only managed byte buffers with no unmanaged resources.")]
     internal sealed class PayloadWriter
     {
         private readonly MemoryStream _buffer = new();

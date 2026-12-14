@@ -94,7 +94,14 @@ public sealed class ActionStoreTests
             using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = $"CREATE TABLE t (x); PRAGMA user_version = {(kind == "schema 1" ? 1 : 7)};";
+            if (kind == "schema 1")
+            {
+                command.CommandText = "CREATE TABLE t (x); PRAGMA user_version = 1;";
+            }
+            else
+            {
+                command.CommandText = "CREATE TABLE t (x); PRAGMA user_version = 7;";
+            }
             command.ExecuteNonQuery();
         }
         else

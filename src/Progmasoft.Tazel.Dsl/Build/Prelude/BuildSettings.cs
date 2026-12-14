@@ -728,7 +728,7 @@ internal sealed partial class BuildSettingsRegistry
         return previous[b.Length];
     }
 
-    [GeneratedRegex("^[A-Za-z0-9_.-]+$")]
+    [GeneratedRegex("^[A-Za-z0-9_.-]+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex SettingNamePattern();
 
     private sealed class Restore(Action undo) : IDisposable

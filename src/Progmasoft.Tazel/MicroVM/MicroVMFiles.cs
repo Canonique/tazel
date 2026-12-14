@@ -26,6 +26,8 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
     /// </summary>
     public string Identity { get; init; } = "";
 
+    private static readonly string[] VirtiofsdLocations = ["/usr/libexec/virtiofsd", "/usr/lib/virtiofsd", "/usr/lib/qemu/virtiofsd"];
+
     /// <summary>The Cloud Hypervisor release Tazel runs, and the SHA-256 of its static x86_64 program.</summary>
     public const string MonitorVersion = "v55.0";
 
@@ -64,7 +66,7 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
             : await FetchMonitorAsync(Path.Combine(cache, "cloud-hypervisor", MonitorVersion), status, cancel).ConfigureAwait(false);
         var virtiofsd = Environment.GetEnvironmentVariable("TAZEL_VIRTIOFSD") is { Length: > 0 } daemon
             ? daemon
-            : new[] { "/usr/libexec/virtiofsd", "/usr/lib/virtiofsd", "/usr/lib/qemu/virtiofsd" }.FirstOrDefault(File.Exists)
+            : VirtiofsdLocations.FirstOrDefault(File.Exists)
               ?? Host.Which("virtiofsd")
               ?? throw new MicroVMException("virtiofsd is not installed; the MicroVM shares the module through it (the package is virtiofsd)");
         return new MicroVMFiles(Path.Combine(image, "vmlinux"), Path.Combine(image, "initramfs.cpio.gz"), monitor, virtiofsd)

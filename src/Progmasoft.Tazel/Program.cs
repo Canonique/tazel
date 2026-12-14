@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Linq;
 using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Progmasoft.Tazel.Cli;
@@ -12,6 +13,8 @@ using Progmasoft.Tazel.Dsl.Options;
 using Progmasoft.Tazel.Label;
 using Progmasoft.Tazel.Output;
 using Progmasoft.Tazel.Project;
+
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
 
 namespace Progmasoft.Tazel;
 

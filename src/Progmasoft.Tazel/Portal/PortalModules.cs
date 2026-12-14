@@ -86,13 +86,13 @@ internal static partial class PortalNames
         }
     }
 
-    [GeneratedRegex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
+    [GeneratedRegex("^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*$", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex GroupPattern();
 
-    [GeneratedRegex("^[A-Za-z0-9_+.-]+$")]
+    [GeneratedRegex("^[A-Za-z0-9_+.-]+$", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ModulePattern();
 
-    [GeneratedRegex("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$")]
+    [GeneratedRegex("^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex VersionPattern();
 }
 
@@ -137,9 +137,18 @@ internal sealed class PortalModulesClient : IDisposable
 
         // Connecting takes at most 10 s (Resolution.md §2); a metadata request 30 s, set per request below. Archives
         // may be large, so the client itself allows five minutes.
-        _http = handler is null
-            ? new HttpClient(new SocketsHttpHandler { ConnectTimeout = ConnectTimeout })
-            : new HttpClient(handler);
+        SocketsHttpHandler? ownedHandler = handler is null
+            ? new SocketsHttpHandler { ConnectTimeout = ConnectTimeout }
+            : null;
+        try
+        {
+            _http = new HttpClient(ownedHandler ?? handler!);
+            ownedHandler = null;
+        }
+        finally
+        {
+            ownedHandler?.Dispose();
+        }
         _http.Timeout = TimeSpan.FromMinutes(5);
         _http.DefaultRequestHeaders.UserAgent.ParseAdd($"tazel/{Cli.Commands.TazelVersion.ToString(3)}");
         if (token is { Length: > 0 })

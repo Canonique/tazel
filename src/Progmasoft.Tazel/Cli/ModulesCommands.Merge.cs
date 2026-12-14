@@ -123,7 +123,7 @@ internal static class ModulesMergeTidy
         }
 
         var both = VersionRange.CommonSubSet([Z3ModuleResolver.ParseRange(ours.VersionRange), Z3ModuleResolver.ParseRange(theirs.VersionRange)]);
-        if (both == VersionRange.None)
+        if (both.Equals(VersionRange.None))
         {
             throw new ResolutionException(
                 $"ours requests {ours.Key} {ours.VersionRange} and theirs {theirs.VersionRange}; no version is in both");

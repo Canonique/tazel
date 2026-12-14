@@ -332,7 +332,7 @@ public sealed partial class Cpu : ConstraintValue
         }
     }
 
-    [GeneratedRegex("^[A-Za-z0-9_.]+$")]
+    [GeneratedRegex("^[A-Za-z0-9_.]+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex TriplePart();
 }
 

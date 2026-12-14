@@ -57,6 +57,7 @@ public abstract record CustomArgument
 {
     /// <summary>A string of the file.</summary>
     /// <param name="Value">The string.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1724:Type names should not match namespaces", Justification = "Nested record CustomArgument.Text does not conflict with System.Drawing.Text.")]
     public sealed record Text(string Value) : CustomArgument;
 
     /// <summary><c>&lt;N&gt;</c>: the Nth argument of the command line, from 1.</summary>
@@ -171,7 +172,7 @@ public static class CustomCommandMatching
         var named = end < 0 ? words.ToList() : words.Take(end).ToList();
         var after = end < 0 ? [] : words.Skip(end + 1).ToList();
         var best = commands
-            .Where(command => command.Words.Count <= named.Count && named.Take(command.Words.Count).SequenceEqual(command.Words))
+            .Where(command => command.Words.Count <= named.Count && named.Take(command.Words.Count).SequenceEqual(command.Words, StringComparer.Ordinal))
             .MaxBy(command => command.Words.Count);
         return best is null ? null : (best, named.Skip(best.Words.Count).Concat(after).ToList());
     }

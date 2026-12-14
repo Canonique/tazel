@@ -158,7 +158,7 @@ internal static class Tools
     {
         try
         {
-            if ((File.GetAttributes(file) & FileAttributes.Directory) != 0)
+            if ((File.GetAttributes(file) & FileAttributes.Directory) != FileAttributes.None)
             {
                 return false;
             }

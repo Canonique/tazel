@@ -35,7 +35,7 @@ public class ZigModuleSettings : TargetSettings
     public Files Sources { get; init; } = Files.None;
 
     /// <summary>The modules this one imports: the name <c>@import</c> uses, and the label of a Zig module.</summary>
-    public Dictionary<string, string> ModuleImports { get; init; } = new();
+    public Dictionary<string, string> ModuleImports { get; init; } = new(StringComparer.Ordinal);
 
     /// <summary>How zig optimizes; default: Debug in a debug build, ReleaseSafe in a release build.</summary>
     public ZigOptimization? OptimizationMode { get; init; }
@@ -102,7 +102,7 @@ public class ZigExecutableSettings : ZigCompiledSettings, IRunSettings
     public Files RuntimeData { get; init; } = Files.None;
 
     /// <inheritdoc/>
-    public Dictionary<string, string> EnvironmentVariables { get; init; } = new();
+    public Dictionary<string, string> EnvironmentVariables { get; init; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>A Zig test, which <c>zig test</c> builds.</summary>

@@ -43,6 +43,7 @@ public sealed class ProcessTreeTests
         using var beside = Process.Start("/bin/sh", ["-c", "sleep 60"]);
         using var parent = Process.Start(new ProcessStartInfo("/bin/sh", ["-c", "sleep 60 & sleep 60 & wait"])
         {
+            UseShellExecute = false,
             RedirectStandardOutput = true,
         })!;
         var children = new List<int>();
@@ -71,6 +72,7 @@ public sealed class ProcessTreeTests
     {
         var start = new ProcessStartInfo("pgrep", ["-P", id.ToString(System.Globalization.CultureInfo.InvariantCulture)])
         {
+            UseShellExecute = false,
             RedirectStandardOutput = true,
         };
         using var pgrep = Process.Start(start)!;

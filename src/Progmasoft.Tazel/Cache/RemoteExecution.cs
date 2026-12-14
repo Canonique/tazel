@@ -197,8 +197,9 @@ internal sealed class RemoteExecution(
     private async Task<ProcessResult> TakeAsync(BuildAction action, ReapiAction remote, ExecutedResult result, CancellationToken cancel)
     {
         var declared = new HashSet<string>(remote.OutputPaths, StringComparer.Ordinal);
-        if (result.OtherOutputs.FirstOrDefault() is { } other)
+        if (result.OtherOutputs.Count > 0)
         {
+            var other = result.OtherOutputs[0];
             throw new GrpcException(GrpcStatusCode.DataLoss, $"the result has {other}, a directory or symbolic link no action declares");
         }
 

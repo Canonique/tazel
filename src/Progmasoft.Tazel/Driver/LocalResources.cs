@@ -188,7 +188,7 @@ internal static class LocalResources
         }
 
         return last.Values
-            .OrderBy(resource => BuiltIn.Contains(resource.Name) ? 0 : 1).ThenBy(resource => resource.Name, StringComparer.Ordinal)
+            .OrderBy(resource => BuiltIn.Contains(resource.Name, StringComparer.Ordinal) ? 0 : 1).ThenBy(resource => resource.Name, StringComparer.Ordinal)
             .Select(resource => new ResourceLimit(resource.Name, Evaluate(resource, host), Origin(resource, host)))
             .ToList();
     }

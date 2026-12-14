@@ -188,6 +188,7 @@ internal sealed class ScriptLoadContext : AssemblyLoadContext
     /// Loads <paramref name="image"/> and returns its entry, which takes the submission array: the globals first, a
     /// place for the submission itself second.
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "MA0012:Do not raise reserved exception type", Justification = "Cached script images missing the Roslyn submission factory are treated uniformly with corrupt PE images as BadImageFormatException.")]
     public Func<object?[], Task<object>> Entry(byte[] image)
     {
         if (image.Length == 0)

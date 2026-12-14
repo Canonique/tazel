@@ -156,7 +156,8 @@ internal sealed class ConfigurationCommands(Reporter reporter, string workingDir
         CheckName(name);
         if (scope is { } only)
         {
-            var layer = Layers(ConfigurationKind.Options, only).FirstOrDefault();
+            var layers = Layers(ConfigurationKind.Options, only);
+            var layer = layers.Count > 0 ? layers[0] : null;
             if (layer is null)
             {
                 reporter.Plain($"{name}: not set (no {TazelOptions.FileName} in that layer)");

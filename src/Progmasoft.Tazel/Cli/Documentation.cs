@@ -178,6 +178,6 @@ internal static partial class Documentation
     private static string Finish(string part) => part.TrimEnd() + "\n";
 
     // [label](relative.md) or [label](relative.md#anchor), not http(s):// or another scheme.
-    [GeneratedRegex(@"\[(?<label>[^\]]+)\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:)(?<file>[^)#\s]*\.md)(?:#[^)\s]*)?\)")]
+    [GeneratedRegex(@"\[(?<label>[^\]]+)\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:)(?<file>[^)#\s]*\.md)(?:#[^)\s]*)?\)", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex RelativeMarkdownLink();
 }

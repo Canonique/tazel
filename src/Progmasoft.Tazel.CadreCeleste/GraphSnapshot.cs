@@ -41,15 +41,19 @@ public sealed record GraphSnapshot(
     public long Generation { get; init; }
 
     /// <summary>Formats the snapshot according to a <c>tazel dump --cadre-celeste=&lt;view&gt;</c> mode.</summary>
-    public string Format(string view) => view.ToLowerInvariant() switch
+    public string Format(string view)
     {
-        "summary" => FormatSummary(),
-        "count" => FormatCounts(),
-        "deps" => FormatDeps(),
-        "rdeps" => FormatReverseDeps(),
-        "value" => FormatValues(),
-        _ => FormatSummary(),
-    };
+        ArgumentNullException.ThrowIfNull(view);
+        return view.ToLowerInvariant() switch
+        {
+            "summary" => FormatSummary(),
+            "count" => FormatCounts(),
+            "deps" => FormatDeps(),
+            "rdeps" => FormatReverseDeps(),
+            "value" => FormatValues(),
+            _ => FormatSummary(),
+        };
+    }
 
     private string FormatSummary() =>
         $"revision: {Revision}\nnodes:    {Nodes.Count}\ngreen:    {GreenHits} (in the last command)\nred:      {RedEvaluations} (in the last command)\npruned:   {PrunedEvaluations} (in the last command)";
@@ -59,7 +63,7 @@ public sealed record GraphSnapshot(
         var sb = new StringBuilder();
         foreach (var group in Nodes.GroupBy(n => n.Key.Kind, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
-            sb.AppendLine($"{group.Key}: {group.Count()}");
+            sb.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"{group.Key}: {group.Count()}");
         }
 
         return sb.ToString().TrimEnd();
@@ -109,7 +113,7 @@ public sealed record GraphSnapshot(
         foreach (var node in Nodes.OrderBy(n => n.Key.ToString(), StringComparer.Ordinal))
         {
             var state = node.ErrorMessage is not null ? $"error({node.ErrorMessage})" : node.HasValue ? $"hash={node.Hash}" : $"evicted(hash={node.Hash})";
-            sb.AppendLine($"{node.Key}: changed@{node.ChangedAt} verified@{node.VerifiedAt} {state}");
+            sb.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"{node.Key}: changed@{node.ChangedAt} verified@{node.VerifiedAt} {state}");
         }
 
         return sb.ToString().TrimEnd();

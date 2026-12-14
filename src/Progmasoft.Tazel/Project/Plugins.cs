@@ -186,7 +186,7 @@ internal static class PluginPackages
         var files = new List<PluginFile>();
         foreach (var file in Directory.EnumerateFileSystemEntries(directory, "*", new EnumerationOptions
                  {
-                     RecurseSubdirectories = true, AttributesToSkip = 0, ReturnSpecialDirectories = false,
+                     RecurseSubdirectories = true, AttributesToSkip = FileAttributes.None, ReturnSpecialDirectories = false,
                  }).Order(StringComparer.Ordinal))
         {
             var info = new FileInfo(file);

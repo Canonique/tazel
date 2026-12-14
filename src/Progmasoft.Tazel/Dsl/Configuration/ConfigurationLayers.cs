@@ -114,7 +114,7 @@ public static class ConfigurationLayers
     {
         try
         {
-            return (File.GetAttributes(file) & FileAttributes.Directory) == 0;
+            return (File.GetAttributes(file) & FileAttributes.Directory) == FileAttributes.None;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {

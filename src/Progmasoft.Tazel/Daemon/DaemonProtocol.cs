@@ -71,9 +71,12 @@ internal static class DaemonProtocol
         linked.CancelAfter(timeout);
         using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         await socket.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), linked.Token).ConfigureAwait(false);
-        await using var stream = new NetworkStream(socket, ownsSocket: false);
-        await WriteAsync(stream, request, linked.Token).ConfigureAwait(false);
-        return await ReadAsync<DaemonReply>(stream, linked.Token).ConfigureAwait(false);
+        var stream = new NetworkStream(socket, ownsSocket: false);
+        await using (stream.ConfigureAwait(false))
+        {
+            await WriteAsync(stream, request, linked.Token).ConfigureAwait(false);
+            return await ReadAsync<DaemonReply>(stream, linked.Token).ConfigureAwait(false);
+        }
     }
 }
 

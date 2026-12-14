@@ -134,7 +134,7 @@ internal static class ToolchainArchives
         using var client = new HttpClient { Timeout = Timeout };
         try
         {
-            using var response = client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+            using var response = client.GetAsync(new Uri(url), HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
             if (!response.IsSuccessStatusCode)
             {
                 throw new ProjectException($"{place}: fetching the toolchain archive {url} answered {(int)response.StatusCode}");

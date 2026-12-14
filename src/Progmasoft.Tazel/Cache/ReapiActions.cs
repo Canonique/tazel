@@ -224,7 +224,7 @@ internal static partial class ReapiActions
         Path.IsPathFullyQualified(argument) || AbsoluteInOption().IsMatch(argument);
 
     private static bool IsExecutable(string file) =>
-        !OperatingSystem.IsWindows() && (File.GetUnixFileMode(file) & UnixFileMode.UserExecute) != 0;
+        !OperatingSystem.IsWindows() && (File.GetUnixFileMode(file) & UnixFileMode.UserExecute) != UnixFileMode.None;
 
     /// <summary>
     /// The digest of the root <c>Directory</c> of <paramref name="files"/>, with every <c>Directory</c> message of the
@@ -283,10 +283,10 @@ internal static partial class ReapiActions
         return Digest.Of(bytes);
     }
 
-    [GeneratedRegex("(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|API_?KEY|ACCESS_?KEY|_KEY$|^KEY$)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|API_?KEY|ACCESS_?KEY|_KEY$|^KEY$)", RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex SecretName();
 
-    [GeneratedRegex(@"^-{1,2}[A-Za-z][A-Za-z0-9_-]*=?(/|[A-Za-z]:[\\/])")]
+    [GeneratedRegex(@"^-{1,2}[A-Za-z][A-Za-z0-9_-]*=?(/|[A-Za-z]:[\\/])", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex AbsoluteInOption();
 
     /// <summary>A directory of the input root, its entries sorted by name as the API asks.</summary>

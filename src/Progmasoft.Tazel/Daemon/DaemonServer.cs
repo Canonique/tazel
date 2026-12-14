@@ -19,6 +19,7 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
     internal string? ActiveCommand { get; set; }
 
     /// <summary>Runs the daemon listener until shutdown, idle timeout, cancellation, or executable removal.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks", Justification = "monitor is awaited in finally before stop is disposed.")]
     public async Task<int> RunAsync(CancellationToken cancel)
     {
         config.EnsureDirectory();
@@ -34,10 +35,11 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
         listener.Listen(16);
         WriteMetadata();
 
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        var monitor = MonitorLifetimeAsync(stop);
+        var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        Task? monitor = null;
         try
         {
+            monitor = MonitorLifetimeAsync(stop);
             while (!stop.IsCancellationRequested)
             {
                 Socket client;
@@ -56,15 +58,19 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
         finally
         {
             await stop.CancelAsync().ConfigureAwait(false);
-            try
+            if (monitor is not null)
             {
-                await monitor.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected when the daemon shuts down.
+                try
+                {
+                    await monitor.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Expected when the daemon shuts down.
+                }
             }
 
+            stop.Dispose();
             DeleteIfExists(config.SocketPath);
             DeleteIfExists(config.MetadataPath);
         }
@@ -83,24 +89,27 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
                 using var clientTimeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 clientTimeout.CancelAfter(ClientTimeout);
                 var cancel = clientTimeout.Token;
-                await using var stream = new NetworkStream(client, ownsSocket: false);
-                var request = await DaemonProtocol.ReadAsync<DaemonRequest>(stream, cancel).ConfigureAwait(false);
-                _lastActivityUtc = DateTimeOffset.UtcNow;
-                if (request is null || request.Version != DaemonProtocol.ProtocolVersion)
+                var stream = new NetworkStream(client, ownsSocket: false);
+                await using (stream.ConfigureAwait(false))
                 {
-                    await DaemonProtocol.WriteAsync(stream, BuildReply(ok: false, "unsupported daemon protocol version"), cancel)
-                        .ConfigureAwait(false);
-                    return;
-                }
+                    var request = await DaemonProtocol.ReadAsync<DaemonRequest>(stream, cancel).ConfigureAwait(false);
+                    _lastActivityUtc = DateTimeOffset.UtcNow;
+                    if (request is null || request.Version != DaemonProtocol.ProtocolVersion)
+                    {
+                        await DaemonProtocol.WriteAsync(stream, BuildReply(ok: false, "unsupported daemon protocol version"), cancel)
+                            .ConfigureAwait(false);
+                        return;
+                    }
 
-                if (string.Equals(request.Kind, "shutdown", StringComparison.Ordinal))
-                {
-                    await DaemonProtocol.WriteAsync(stream, BuildReply(ok: true, "shutting down"), cancel).ConfigureAwait(false);
-                    await stop.CancelAsync().ConfigureAwait(false);
-                    return;
-                }
+                    if (string.Equals(request.Kind, "shutdown", StringComparison.Ordinal))
+                    {
+                        await DaemonProtocol.WriteAsync(stream, BuildReply(ok: true, "shutting down"), cancel).ConfigureAwait(false);
+                        await stop.CancelAsync().ConfigureAwait(false);
+                        return;
+                    }
 
-                await DaemonProtocol.WriteAsync(stream, BuildReply(ok: true, null), cancel).ConfigureAwait(false);
+                    await DaemonProtocol.WriteAsync(stream, BuildReply(ok: true, null), cancel).ConfigureAwait(false);
+                }
             }
             catch (Exception error) when (error is IOException or SocketException or InvalidDataException or JsonException or OperationCanceledException)
             {
@@ -145,6 +154,8 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
         }
     }
 
+    private static readonly JsonSerializerOptions MetadataJsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
     private void WriteMetadata()
     {
         var meta = new DaemonMetadata(
@@ -154,7 +165,7 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
             config.SocketPath,
             _startedUtc,
             config.MaxHeapBytes);
-        var json = JsonSerializer.Serialize(meta, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true });
+        var json = JsonSerializer.Serialize(meta, MetadataJsonOptions);
         File.WriteAllText(config.MetadataPath, json);
         if (!OperatingSystem.IsWindows())
         {

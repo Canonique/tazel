@@ -96,7 +96,7 @@ internal sealed class DumpCommands(Reporter reporter, string workingDirectory)
 
     private void WriteJson(DumpCommand command, DaemonConfig config, DaemonReply status)
     {
-        var payload = new Dictionary<string, object?>();
+        var payload = new Dictionary<string, object?>(StringComparer.Ordinal);
         if (command.IncludeDaemon)
         {
             payload["daemon"] = new

@@ -33,7 +33,7 @@ internal sealed class MachineLoad : IMachineLoad, IDisposable
     private const int Window = 20;
 
     private readonly Queue<double> _busy = new();
-    private readonly object _gate = new();
+    private readonly System.Threading.Lock _gate = new();
     private readonly Timer _timer;
     private (ulong Busy, ulong Total)? _last;
     private long _used;
@@ -165,7 +165,7 @@ internal sealed class LoadGate(IMachineLoad load, bool byCpu, double cpuLimit, b
     private static readonly TimeSpan Recent = TimeSpan.FromSeconds(1);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Queue<DateTimeOffset> _started = new();
-    private readonly object _gate = new();
+    private readonly System.Threading.Lock _gate = new();
     private int _running;
 
     /// <summary>Whether an action may start now.</summary>

@@ -186,6 +186,8 @@ internal static class DaemonClient
         return direct;
     }
 
+    private static readonly JsonSerializerOptions MetadataJsonOptions = new(JsonSerializerDefaults.Web);
+
     private static int? ReadMetadataPid(DaemonConfig config)
     {
         if (!File.Exists(config.MetadataPath))
@@ -195,7 +197,7 @@ internal static class DaemonClient
 
         try
         {
-            var meta = JsonSerializer.Deserialize<DaemonMetadata>(File.ReadAllText(config.MetadataPath), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            var meta = JsonSerializer.Deserialize<DaemonMetadata>(File.ReadAllText(config.MetadataPath), MetadataJsonOptions);
             return meta?.Pid;
         }
         catch (Exception error) when (error is IOException or JsonException)

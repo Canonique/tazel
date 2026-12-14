@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Text;
 using Progmasoft.Tazel.Cli;
 using Progmasoft.Tazel.Driver;
@@ -21,8 +22,10 @@ namespace Progmasoft.Tazel.Fuzz;
 /// </summary>
 public static class Program
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     /// <summary>The fuzz targets by name.</summary>
-    public static readonly string[] Targets = ["custom", "options", "envs", "label", "depfile", "command-line", "license", "registries"];
+    public static readonly IReadOnlyList<string> Targets = ["custom", "options", "envs", "label", "depfile", "command-line", "license", "registries"];
 
     /// <summary>Runs one target on the inputs libFuzzer gives.</summary>
     public static void Main(string[] arguments)
@@ -38,14 +41,14 @@ public static class Program
             "command-line" => text => Refused<CommandLineException>(() => CommandLine.Parse(text.Split('\n'))),
             "license" => text => Refused<Project.LicenseException>(() => Project.SpdxLicenses.Check(text, "MODULE.csx")),
             "registries" => text => Refused<CustomCommandsException>(() => Dsl.Registries.TazelRegistriesFile.Parse(text)),
-            _ => throw new ArgumentException($"the targets are {string.Join(", ", Targets)}"),
+            _ => throw new ArgumentException($"the targets are {string.Join(", ", Targets)}", nameof(arguments)),
         };
         Fuzzer.LibFuzzer.Run(span =>
         {
             string text;
             try
             {
-                text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(span);
+                text = StrictUtf8.GetString(span);
             }
             catch (DecoderFallbackException)
             {

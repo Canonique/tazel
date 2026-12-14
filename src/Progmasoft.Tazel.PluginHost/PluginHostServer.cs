@@ -26,7 +26,7 @@ namespace Progmasoft.Tazel.PluginHost;
 /// Tazel but its narrow context: its log, and programs Tazel runs for it under its trust policy. A message that breaks
 /// the protocol ends the worker; so does the end of its input.
 /// </summary>
-internal sealed class PluginHostServer(Stream input, Stream output, TextWriter diagnostics)
+internal sealed class PluginHostServer(Stream input, Stream output, TextWriter diagnostics) : IDisposable
 {
     // The class and the method Roslyn compiles the first submission of a script to.
     private const string SubmissionType = "Submission#0";
@@ -441,7 +441,7 @@ internal sealed class PluginHostServer(Stream input, Stream output, TextWriter d
         var assembly = context.LoadFromStream(stream);
         var factory = assembly.GetType(SubmissionType, throwOnError: false)?
             .GetMethod(FactoryMethod, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new BadImageFormatException($"a compiled project file has no {FactoryMethod}");
+            ?? throw new InvalidDataException($"a compiled project file has no {FactoryMethod}");
         return factory.CreateDelegate<Func<object?[], Task<object>>>();
     }
 
@@ -460,13 +460,15 @@ internal sealed class PluginHostServer(Stream input, Stream output, TextWriter d
         return "";
     }
 
+    public void Dispose() => _write.Dispose();
+
     private async Task StopAsync()
     {
         foreach (var running in _running.Values)
         {
             try
             {
-                running.Cancel();
+                await running.CancelAsync().ConfigureAwait(false);
             }
             catch (ObjectDisposedException)
             {

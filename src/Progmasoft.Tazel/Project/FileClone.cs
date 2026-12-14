@@ -153,7 +153,7 @@ public static partial class FileClone
     private static bool CloneWindows(string source, string destination, long length, out bool created)
     {
         created = false;
-        if ((File.GetAttributes(source) & FileAttributes.SparseFile) != 0)
+        if ((File.GetAttributes(source) & FileAttributes.SparseFile) != FileAttributes.None)
         {
             // A sparse source needs a sparse destination; an ordinary copy is simpler and as correct.
             return false;

@@ -57,7 +57,7 @@ internal sealed class ActionStore : IDisposable
     /// <summary>The name of the database in the state directory.</summary>
     public const string FileName = "state.sqlite3";
 
-    private readonly object _gate = new();
+    private readonly System.Threading.Lock _gate = new();
     private readonly Action<string>? _said;
     private SqliteConnection? _connection;
 

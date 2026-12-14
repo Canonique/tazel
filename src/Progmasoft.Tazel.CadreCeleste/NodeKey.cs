@@ -18,6 +18,7 @@ public readonly record struct NodeKey(string Kind, string Name)
 }
 
 /// <summary>128-bit content digest used to detect value changes and prune downstream re-evaluation.</summary>
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
 public readonly record struct ContentHash(ulong High, ulong Low)
 {
     /// <summary>Computes a deterministic 128-bit content hash from UTF-8 text.</summary>
@@ -53,6 +54,7 @@ public readonly record struct ContentHash(ulong High, ulong Low)
 }
 
 /// <summary>Exception thrown when a node directly or indirectly depends on itself.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1032:Implement standard exception constructors", Justification = "A dependency cycle exception always requires the non-empty cycle chain.")]
 public sealed class CycleException(IReadOnlyList<NodeKey> chain)
     : Exception($"dependency cycle detected: {string.Join(" -> ", chain)}")
 {

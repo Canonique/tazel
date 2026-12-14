@@ -63,7 +63,8 @@ internal sealed class IdeCommands(Reporter reporter, string workingDirectory, Ve
             throw new ProjectException($"output directory '{parent}' does not exist");
         }
 
-        File.WriteAllText(destination, JsonSerializer.Serialize(entries, JsonOptions) + Environment.NewLine);
+        await File.WriteAllTextAsync(destination, JsonSerializer.Serialize(entries, JsonOptions) + Environment.NewLine)
+            .ConfigureAwait(false);
         reporter.Success($"wrote {entries.Count} compile command{(entries.Count == 1 ? "" : "s")} to {destination}");
         return 0;
     }
@@ -127,7 +128,7 @@ internal sealed class IdeCommands(Reporter reporter, string workingDirectory, Ve
             return null;
         }
 
-        var output = action.Outputs.FirstOrDefault() ?? "";
+        var output = action.Outputs.Count > 0 ? action.Outputs[0] : "";
         return new CompileCommandEntry(root, source, action.Command, output);
     }
 

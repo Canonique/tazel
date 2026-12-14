@@ -61,7 +61,7 @@ internal sealed partial class Planner
         var context = ContextOf(target, settings, toolchain, products);
         var objects = new List<string>();
         var compiles = new List<BuildAction>();
-        foreach (var source in sources.Concat(context.NonArc.Where(file => !sources.Contains(file))))
+        foreach (var source in sources.Concat(context.NonArc.Where(file => !sources.Contains(file, StringComparer.Ordinal))))
         {
             if (Compile(context, source) is { } compile)
             {

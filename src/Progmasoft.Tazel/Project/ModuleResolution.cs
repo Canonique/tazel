@@ -108,7 +108,7 @@ internal static class ModuleResolution
         foreach (var module in document.Modules)
         {
             var from = registries.Find(module.Registry) ?? registries.Clients[0];
-            modules.Add(module.SourceKind == "registry" && module.ArchiveSha256 == Unread
+            modules.Add(module.SourceKind == "registry" && string.IsNullOrEmpty(module.ArchiveSha256)
                 ? module with { ArchiveSha256 = await from.ArchiveSha256Async(module.Group, module.Module, module.Version, cancel).ConfigureAwait(false) }
                 : module);
         }

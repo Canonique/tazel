@@ -97,6 +97,7 @@ internal sealed class Agent(IReadOnlyList<Share> shares, IGuestHost host)
 
     /// <summary>Serves connections until one asks the machine to power off.</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks", Justification = "The accept thread runs until off.Wait() completes on PowerOff.")]
     public void Serve()
     {
         var listener = host.Socket();
@@ -149,7 +150,7 @@ internal sealed class Agent(IReadOnlyList<Share> shares, IGuestHost host)
         return (path ?? DefaultPath).Split(':', StringSplitOptions.RemoveEmptyEntries)
             .Select(directory => Path.Combine(directory, name))
             .FirstOrDefault(candidate => File.Exists(candidate) &&
-                (File.GetUnixFileMode(candidate) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0);
+                (File.GetUnixFileMode(candidate) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != UnixFileMode.None);
     }
 
     /// <summary>Whether <paramref name="directory"/> is inside a share the guest may write.</summary>
@@ -233,6 +234,7 @@ internal sealed class Agent(IReadOnlyList<Share> shares, IGuestHost host)
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks", Justification = "output, errors, and stop are all awaited before RunAsync exits and disposes process and writing.")]
     private async Task RunAsync(Stream stream, RunRequest request, bool interactive)
     {
         if (request.Arguments.Count == 0)
@@ -322,7 +324,7 @@ internal sealed class Agent(IReadOnlyList<Share> shares, IGuestHost host)
         catch (Exception error) when (error is IOException or InvalidDataException or EndOfStreamException)
         {
             // The host went away: that is a stop too.
-            Console.Error.WriteLine($"tazel-guest: the host left while {program} ran: {error.Message}");
+            await Console.Error.WriteLineAsync($"tazel-guest: the host left while {program} ran: {error.Message}").ConfigureAwait(false);
         }
 
         if (cancel.IsCancellationRequested)
@@ -357,8 +359,8 @@ internal sealed class Agent(IReadOnlyList<Share> shares, IGuestHost host)
                 case MessageKind.Input when input is not null:
                     try
                     {
-                        await input.WriteAsync(message.Value.Payload).ConfigureAwait(false);
-                        await input.FlushAsync().ConfigureAwait(false);
+                        await input.WriteAsync(message.Value.Payload, cancel).ConfigureAwait(false);
+                        await input.FlushAsync(cancel).ConfigureAwait(false);
                     }
                     catch (IOException)
                     {

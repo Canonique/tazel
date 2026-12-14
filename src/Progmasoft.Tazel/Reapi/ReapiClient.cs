@@ -505,18 +505,21 @@ internal sealed class ReapiClient : IDisposable
         var buffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
         try
         {
-            await using var zstd = new ZstdStream(reader.AsStream(leaveOpen: true), CompressionMode.Decompress, leaveOpen: true);
-            long written = 0;
-            int read;
-            while ((read = await zstd.ReadAsync(buffer.AsMemory(0, ChunkSize), cancel).ConfigureAwait(false)) > 0)
+            var zstd = new ZstdStream(reader.AsStream(leaveOpen: true), CompressionMode.Decompress, leaveOpen: true);
+            await using (zstd.ConfigureAwait(false))
             {
-                written += read;
-                if (written > digest.Size)
+                long written = 0;
+                int read;
+                while ((read = await zstd.ReadAsync(buffer.AsMemory(0, ChunkSize), cancel).ConfigureAwait(false)) > 0)
                 {
-                    throw new GrpcException(GrpcStatusCode.DataLoss, $"the server sent more than the {digest.Size} bytes of {digest}");
-                }
+                    written += read;
+                    if (written > digest.Size)
+                    {
+                        throw new GrpcException(GrpcStatusCode.DataLoss, $"the server sent more than the {digest.Size} bytes of {digest}");
+                    }
 
-                await destination.WriteAsync(buffer.AsMemory(0, read), cancel).ConfigureAwait(false);
+                    await destination.WriteAsync(buffer.AsMemory(0, read), cancel).ConfigureAwait(false);
+                }
             }
         }
         catch (ZstdException error)

@@ -136,21 +136,26 @@ internal sealed class Sandbox : IAsyncDisposable
         }
         catch
         {
-            // A machine that did not become ready is stopped too, not only what shares its directories.
-            if (started is not null)
-            {
-                Kill(started);
-                started.Dispose();
-            }
-
-            foreach (var daemon in daemons)
-            {
-                Kill(daemon);
-            }
-
-            Directory.Delete(runtime, recursive: true);
+            CleanupFailedStart(started, daemons, runtime);
             throw;
         }
+    }
+
+    private static void CleanupFailedStart(Process? started, List<Process> daemons, string runtime)
+    {
+        // A machine that did not become ready is stopped too, not only what shares its directories.
+        if (started is not null)
+        {
+            Kill(started);
+            started.Dispose();
+        }
+
+        foreach (var daemon in daemons)
+        {
+            Kill(daemon);
+        }
+
+        Directory.Delete(runtime, recursive: true);
     }
 
     /// <summary>
@@ -212,6 +217,7 @@ internal sealed class Sandbox : IAsyncDisposable
     /// input stream is given goes to the command, its standard output comes out of the session's output stream, and its
     /// standard error is kept as diagnostics. The agent must speak protocol 2.
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "GuestSession takes ownership of NetworkStream and disposes it asynchronously on error or close.")]
     public async Task<IGuestSession> OpenAsync(
         IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string> environment, string directory, CancellationToken cancel)
     {
@@ -221,17 +227,25 @@ internal sealed class Sandbox : IAsyncDisposable
         }
 
         var connection = await ConnectAsync(cancel).ConfigureAwait(false);
+        NetworkStream? stream = null;
         try
         {
-            var stream = new NetworkStream(connection, ownsSocket: true);
+            stream = new NetworkStream(connection, ownsSocket: true);
+            connection = null;
             await MicroVMProtocol.WriteAsync(stream, MessageKind.Open,
                 MicroVMProtocol.Encode(new RunRequest(arguments, environment, directory)), cancel).ConfigureAwait(false);
-            return new GuestSession(stream, arguments[0], ConsoleTail);
+            var session = new GuestSession(stream, arguments[0], ConsoleTail);
+            stream = null;
+            return session;
         }
-        catch
+        finally
         {
-            connection.Dispose();
-            throw;
+            if (stream is not null)
+            {
+                await stream.DisposeAsync().ConfigureAwait(false);
+            }
+
+            connection?.Dispose();
         }
     }
 
@@ -366,7 +380,7 @@ internal sealed class Sandbox : IAsyncDisposable
         {
             if (_monitor.HasExited)
             {
-                _monitor.WaitForExit();
+                await _monitor.WaitForExitAsync(cancel).ConfigureAwait(false);
                 var errors = ReadMonitorErrors();
                 throw new MicroVMException(
                     $"Cloud Hypervisor ended with {_monitor.ExitCode} while the MicroVM started: {errors.Trim()}{ConsoleTail()}");
@@ -425,14 +439,18 @@ internal sealed class Sandbox : IAsyncDisposable
                 line.Add(one[0]);
             }
 
-            return Encoding.ASCII.GetString(line.ToArray()).StartsWith("OK ", StringComparison.Ordinal)
-                ? socket
-                : throw new MicroVMException("the agent is not listening");
+            if (!Encoding.ASCII.GetString(line.ToArray()).StartsWith("OK ", StringComparison.Ordinal))
+            {
+                throw new MicroVMException("the agent is not listening");
+            }
+
+            var connected = socket;
+            socket = null;
+            return connected;
         }
-        catch
+        finally
         {
-            socket.Dispose();
-            throw;
+            socket?.Dispose();
         }
     }
 
@@ -532,6 +550,7 @@ internal sealed class GuestSession : IGuestSession
         }
 
         await _stream.DisposeAsync().ConfigureAwait(false);
+        await _output.DisposeAsync().ConfigureAwait(false);
         _write.Dispose();
     }
 

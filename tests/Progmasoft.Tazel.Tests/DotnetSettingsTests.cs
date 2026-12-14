@@ -26,6 +26,7 @@ public sealed class DotnetSettingsTests
         var start = new ProcessStartInfo("dotnet", ["exec", tazel, "--color", "never", .. arguments])
         {
             WorkingDirectory = directory,
+            UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };

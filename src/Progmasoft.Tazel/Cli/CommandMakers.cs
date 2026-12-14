@@ -948,9 +948,10 @@ internal static class CommandMakers
             "which" => ToolchainAction.Which,
             "doctor" => ToolchainAction.Doctor,
             "fetch" => ToolchainAction.Fetch,
+            null => throw new CommandLineException($"tazel toolchain takes {string.Join(", ", ToolchainActions)}"),
             _ => throw new CommandLineException(
                 $"tazel toolchain takes {string.Join(", ", ToolchainActions)}" +
-                (word is not null && Suggestions.Nearest(word, ToolchainActions) is { } near ? $"; did you mean {near}?" : "")),
+                (Suggestions.Nearest(word, ToolchainActions) is { } near ? $"; did you mean {near}?" : "")),
         };
         if (scanned.Positional.Count > 1)
         {

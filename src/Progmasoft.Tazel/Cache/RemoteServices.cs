@@ -18,6 +18,7 @@ internal static class RemoteServices
     /// The cache at <paramref name="remote"/>: Bazel's HTTP cache for <c>https://</c> and <c>http://</c>, a REAPI cache for
     /// <c>grpcs://</c>, <c>grpc://</c> and <c>grpc+unix://</c>.
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "ReapiStore takes ownership of ReapiClient and disposes it.")]
     public static IRemoteStore OpenStore(Remote remote, RemoteOptions? options = null, Action<string>? said = null)
     {
         ArgumentNullException.ThrowIfNull(remote);
@@ -39,12 +40,21 @@ internal static class RemoteServices
 
         var certificate = ClientCertificateOf(remote.Settings);
         var custom = certificate is not null || options.MaxConnections is not null || options.Proxy is not null;
-        return new RemoteCache(remote.Url, remote.Settings.Token,
-            custom ? GrpcChannel.MakeHandler(null, certificate, options.MaxConnections, options.Proxy) : null,
-            options.CacheHeaders, options.Timeout);
+        var handler = custom ? GrpcChannel.MakeHandler(null, certificate, options.MaxConnections, options.Proxy) : null;
+        try
+        {
+            var cache = new RemoteCache(remote.Url, remote.Settings.Token, handler, options.CacheHeaders, options.Timeout);
+            handler = null;
+            return cache;
+        }
+        finally
+        {
+            handler?.Dispose();
+        }
     }
 
     // s3://bucket/prefix: the prefix, if any, ends with a slash before ac/ and cas/.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "S3Blobs and BlobStore take ownership of the client and dispose it.")]
     private static BlobStore OpenS3(Remote remote, RemoteOptions options)
     {
         if (options.Proxy is { Scheme: "unix" })
@@ -54,9 +64,19 @@ internal static class RemoteServices
 
         var settings = remote.Settings;
         var prefix = remote.Url.AbsolutePath.Trim('/');
-        return new BlobStore(new S3Blobs(S3Blobs.Client(settings.Region, settings.Endpoint, options.Timeout, options.MaxConnections,
-                options.Proxy), remote.Url.Host),
-            $"s3://{remote.Url.Host}", '/', prefix.Length == 0 ? "" : prefix + "/");
+        var blobs = new S3Blobs(
+            S3Blobs.Client(settings.Region, settings.Endpoint, options.Timeout, options.MaxConnections, options.Proxy),
+            remote.Url.Host);
+        try
+        {
+            var store = new BlobStore(blobs, $"s3://{remote.Url.Host}", '/', prefix.Length == 0 ? "" : prefix + "/");
+            blobs = null;
+            return store;
+        }
+        finally
+        {
+            blobs?.Dispose();
+        }
     }
 
     private static BlobStore OpenRedis(Remote remote, RemoteOptions options, Action<string>? said)
@@ -67,8 +87,17 @@ internal static class RemoteServices
         }
 
         var settings = remote.Settings;
-        return new BlobStore(new RedisBlobs(RedisBlobs.Connect(remote.Url, settings.Token, options.Timeout), settings.TimeToLive),
-            remote.Url.Host, ':', maxBlobSize: settings.MaxBlobSize?.Bytes ?? DefaultMaxBlobSize, said: said);
+        var blobs = new RedisBlobs(RedisBlobs.Connect(remote.Url, settings.Token, options.Timeout), settings.TimeToLive);
+        try
+        {
+            var store = new BlobStore(blobs, remote.Url.Host, ':', maxBlobSize: settings.MaxBlobSize?.Bytes ?? DefaultMaxBlobSize, said: said);
+            blobs = null;
+            return store;
+        }
+        finally
+        {
+            blobs?.Dispose();
+        }
     }
 
     /// <summary>The largest blob a Redis cache stores without a MaxBlobSize of its own: 4 MiB, since Redis is memory.</summary>

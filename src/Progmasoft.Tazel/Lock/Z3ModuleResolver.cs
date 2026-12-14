@@ -290,11 +290,11 @@ public static class Z3ModuleResolver
         var sum = indicators.Length == 1
             ? indicators[0]
             : Z3Native.Z3_mk_add(ctx, (uint)indicators.Length, indicators);
-        Z3Native.Z3_optimize_minimize(ctx, opt, sum);
+        _ = Z3Native.Z3_optimize_minimize(ctx, opt, sum);
 
         foreach (var key in orderedKeys)
         {
-            Z3Native.Z3_optimize_maximize(ctx, opt, vars[key]);
+            _ = Z3Native.Z3_optimize_maximize(ctx, opt, vars[key]);
         }
     }
 

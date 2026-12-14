@@ -214,8 +214,9 @@ internal static class ScriptHost
 
     private static string Describe(IEnumerable<Diagnostic> diagnostics, string shownPath)
     {
+        var errors = diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
         var text = new StringBuilder();
-        foreach (var diagnostic in diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Take(20))
+        foreach (var diagnostic in errors.Take(20))
         {
             var span = diagnostic.Location.GetLineSpan();
             var position = span.StartLinePosition;
@@ -225,8 +226,7 @@ internal static class ScriptHost
         }
 
         // A target's variable in Depends, as earlier versions of Tazel took it: say what to write instead.
-        if (diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error &&
-                d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Common.Target' to", StringComparison.Ordinal)))
+        if (errors.Any(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Common.Target' to", StringComparison.Ordinal)))
         {
             text.Append("Depends takes the labels of targets, such as \"//:math\", not their variables; ")
                 .Append("tazel limited-time C# writes them as labels\n");

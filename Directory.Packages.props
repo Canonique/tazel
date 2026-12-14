@@ -29,5 +29,7 @@
     <PackageVersion Include="Microsoft.Build.Utilities.Core" Version="18.0.2" />
     <PackageVersion Include="SharpFuzz" Version="2.3.0" />
     <PackageVersion Include="System.CommandLine" Version="3.0.1" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="10.0.405" />
+    <PackageVersion Include="Meziantou.Analyzer" Version="3.0.346" />
   </ItemGroup>
 </Project>

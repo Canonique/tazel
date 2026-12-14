@@ -63,6 +63,8 @@ public sealed record LockEdge(string FromGroup, string FromModule, string ToGrou
 /// <param name="Host">Canonical host platform key (for example <c>x86_64-linux</c>).</param>
 /// <param name="Url">Archive download URL.</param>
 /// <param name="Sha256">Expected 64-character lowercase SHA-256 hex digest.</param>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054:URI-like parameters should not be strings", Justification = "Lockfile records store raw URL strings verbatim for deterministic SQLite serialization.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1056:URI-like properties should not be strings", Justification = "Lockfile records store raw URL strings verbatim for deterministic SQLite serialization.")]
 public sealed record LockToolchain(string Kind, string Version, string Host, string Url, string Sha256);
 
 /// <summary>Complete semantic contents of a <c>LOCK.sqlite3</c> lockfile.</summary>
@@ -278,6 +280,7 @@ public static class Lockfile
             .ThenBy(t => t.Version, StringComparer.Ordinal)
             .ThenBy(t => t.Host, StringComparer.Ordinal)]);
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "SchemaVersion is a compile-time constant integer.")]
     private static void WriteUnpackedDatabase(string path, LockDocument document)
     {
         var canonical = Canonicalize(document);
