@@ -362,23 +362,13 @@ internal static class ToolchainArchives
         var stopFull = Path.GetFullPath(stopAt);
         while (current.Length > stopFull.Length)
         {
-            if (Directory.Exists(current) && new DirectoryInfo(current).LinkTarget is not null)
-            {
-                throw new ProjectException($"{place}: {url}: '{entryName}' traverses a symbolic link directory");
-            }
-
-            if (File.Exists(current) && new FileInfo(current).LinkTarget is not null)
+            FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+            if (info.LinkTarget is not null)
             {
                 throw new ProjectException($"{place}: {url}: '{entryName}' traverses a symbolic link");
             }
 
-            var next = Path.GetDirectoryName(current);
-            if (string.IsNullOrEmpty(next) || next == current)
-            {
-                break;
-            }
-
-            current = next;
+            current = Path.GetDirectoryName(current) ?? string.Empty;
         }
     }
 

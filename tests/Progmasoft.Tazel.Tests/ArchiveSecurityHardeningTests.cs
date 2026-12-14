@@ -167,4 +167,94 @@ public sealed class ArchiveSecurityHardeningTests : IDisposable
             await serveTask;
         }
     }
+
+    [Fact]
+    public async Task ToolchainArchivesRejectsSymlinkWithColonTarget()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var cancel = TestContext.Current.CancellationToken;
+        var tarBytes = MakeTarGz(
+            new PaxTarEntry(TarEntryType.Directory, "top/"),
+            SymlinkEntry("top/link", "C:/Windows/win.ini"));
+
+        var sha = Convert.ToHexStringLower(SHA256.HashData(tarBytes));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+        using var server = new HttpListener();
+        var url = $"http://127.0.0.1:{port}/colon.tar.gz";
+        server.Prefixes.Add($"http://127.0.0.1:{port}/");
+        server.Start();
+        var serveTask = Task.Run(async () =>
+        {
+            var ctx = await server.GetContextAsync();
+            ctx.Response.ContentLength64 = tarBytes.Length;
+            await ctx.Response.OutputStream.WriteAsync(tarBytes, cancel);
+            ctx.Response.Close();
+        }, cancel);
+
+        try
+        {
+            var err = Assert.Throws<ProjectException>(() => ToolchainArchives.Ensure(sha, url, "test"));
+            Assert.Contains("outside the archive", err.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            server.Close();
+            await serveTask;
+        }
+    }
+
+    [Fact]
+    public async Task ToolchainArchivesRejectsTwoHopSymlinkResolvingOutsideTop()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var cancel = TestContext.Current.CancellationToken;
+        // First link stays lexically inside top, second link chains through it to escape top via ResolveLinkTarget.
+        var tarBytes = MakeTarGz(
+            new PaxTarEntry(TarEntryType.Directory, "top/"),
+            new PaxTarEntry(TarEntryType.Directory, "top/a/"),
+            new PaxTarEntry(TarEntryType.Directory, "top/a/c/"),
+            SymlinkEntry("top/a/b", ".."),
+            SymlinkEntry("top/a/c/escape", "../b/.."));
+
+        var sha = Convert.ToHexStringLower(SHA256.HashData(tarBytes));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+        using var server = new HttpListener();
+        var url = $"http://127.0.0.1:{port}/twohop.tar.gz";
+        server.Prefixes.Add($"http://127.0.0.1:{port}/");
+        server.Start();
+        var serveTask = Task.Run(async () =>
+        {
+            var ctx = await server.GetContextAsync();
+            ctx.Response.ContentLength64 = tarBytes.Length;
+            await ctx.Response.OutputStream.WriteAsync(tarBytes, cancel);
+            ctx.Response.Close();
+        }, cancel);
+
+        try
+        {
+            var err = Assert.Throws<ProjectException>(() => ToolchainArchives.Ensure(sha, url, "test"));
+            Assert.Contains("outside the archive", err.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            server.Close();
+            await serveTask;
+        }
+    }
 }
