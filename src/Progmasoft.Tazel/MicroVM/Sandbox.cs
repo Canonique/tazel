@@ -50,11 +50,15 @@ internal sealed class Sandbox : IAsyncDisposable
     /// <summary>The environment every command inside gets, and nothing of the host's.</summary>
     public static IReadOnlyDictionary<string, string> Environment => GuestDefaults.Environment;
 
+    private const int MaxMonitorErrorChars = 16 * 1024;
+
     private readonly string _runtime;
     private readonly List<Process> _daemons = [];
     private readonly Process _monitor;
     private readonly string _vsock;
     private readonly string _console;
+    private readonly System.Threading.Lock _monitorErrorsLock = new();
+    private readonly StringBuilder _monitorErrors = new();
     private int _protocol = 1;
 
     private Sandbox(string runtime, Process monitor, string vsock, string console)
@@ -121,11 +125,11 @@ internal sealed class Sandbox : IAsyncDisposable
             var monitor = Process.Start(start) ?? throw new MicroVMException($"{files.Monitor} could not be started");
             started = monitor;
             monitor.StandardInput.Close();
+            var sandbox = new Sandbox(runtime, monitor, vsock, console);
             monitor.OutputDataReceived += static (_, _) => { };
-            monitor.ErrorDataReceived += static (_, _) => { };
+            monitor.ErrorDataReceived += (_, e) => sandbox.RecordMonitorError(e.Data);
             monitor.BeginOutputReadLine();
             monitor.BeginErrorReadLine();
-            var sandbox = new Sandbox(runtime, monitor, vsock, console);
             sandbox._daemons.AddRange(daemons);
             await sandbox.WaitUntilReadyAsync(cancel).ConfigureAwait(false);
             return sandbox;
@@ -323,6 +327,38 @@ internal sealed class Sandbox : IAsyncDisposable
         }
     }
 
+    private void RecordMonitorError(string? line)
+    {
+        if (line is null)
+        {
+            return;
+        }
+
+        lock (_monitorErrorsLock)
+        {
+            if (_monitorErrors.Length >= MaxMonitorErrorChars)
+            {
+                return;
+            }
+
+            if (_monitorErrors.Length > 0)
+            {
+                _monitorErrors.Append('\n');
+            }
+
+            var remaining = MaxMonitorErrorChars - _monitorErrors.Length;
+            _monitorErrors.Append(line.Length <= remaining ? line : line[..remaining]);
+        }
+    }
+
+    private string ReadMonitorErrors()
+    {
+        lock (_monitorErrorsLock)
+        {
+            return _monitorErrors.ToString();
+        }
+    }
+
     private async Task WaitUntilReadyAsync(CancellationToken cancel)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
@@ -330,7 +366,8 @@ internal sealed class Sandbox : IAsyncDisposable
         {
             if (_monitor.HasExited)
             {
-                var errors = await _monitor.StandardError.ReadToEndAsync(cancel).ConfigureAwait(false);
+                _monitor.WaitForExit();
+                var errors = ReadMonitorErrors();
                 throw new MicroVMException(
                     $"Cloud Hypervisor ended with {_monitor.ExitCode} while the MicroVM started: {errors.Trim()}{ConsoleTail()}");
             }

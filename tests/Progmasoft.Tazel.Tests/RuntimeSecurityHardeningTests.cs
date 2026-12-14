@@ -312,6 +312,9 @@ public sealed class RuntimeSecurityHardeningTests : IDisposable
         public override Task<GetObjectResponse> GetObjectAsync(
             string bucketName, string key, CancellationToken cancellationToken = default)
         {
+            ArgumentException.ThrowIfNullOrEmpty(bucketName);
+            ArgumentException.ThrowIfNullOrEmpty(key);
+            cancellationToken.ThrowIfCancellationRequested();
             var response = new GetObjectResponse { ResponseStream = new MemoryStream(bodyBytes) };
             response.Headers.ContentLength = headerLength;
             return Task.FromResult(response);
