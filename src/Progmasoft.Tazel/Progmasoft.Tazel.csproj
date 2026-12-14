@@ -40,6 +40,8 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Progmasoft.Tazel.Packaging/Progmasoft.Tazel.Packaging.csproj" />
+    <ProjectReference Include="../Progmasoft.Tazel.Portal.ModulesProtocol/Progmasoft.Tazel.Portal.ModulesProtocol.csproj" />
+    <ProjectReference Include="../Progmasoft.Tazel.Portal.PluginsProtocol/Progmasoft.Tazel.Portal.PluginsProtocol.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Progmasoft.Tazel.Tests" />
