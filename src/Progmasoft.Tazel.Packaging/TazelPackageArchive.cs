@@ -106,8 +106,6 @@ public static class TazelPackageArchive
         Directory.CreateDirectory(parent);
         var work = Path.Combine(parent, $".unpack-{Guid.NewGuid():N}");
         Directory.CreateDirectory(work);
-        var workFull = Path.GetFullPath(work);
-        var workPrefix = workFull.EndsWith(Path.DirectorySeparatorChar) ? workFull : workFull + Path.DirectorySeparatorChar;
         try
         {
             string? top = null;
@@ -138,13 +136,7 @@ public static class TazelPackageArchive
                     }
 
                     total += entry.Length;
-                    var target = Path.GetFullPath(Path.Combine(workFull, Path.Combine(parts)));
-                    if (!target.StartsWith(workPrefix, StringComparison.Ordinal))
-                    {
-                        throw new TazelPackageException($"{shown}: '{entry.Name}' escapes the archive root");
-                    }
-
-                    Extract(entry, target, shown);
+                    Extract(entry, Path.Combine(work, Path.Combine(parts)), shown);
                 }
             }
 
