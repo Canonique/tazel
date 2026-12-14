@@ -56,6 +56,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             IdeCompdbCommand compdb => new IdeCommands(reporter, workingDirectory, TazelVersion).CompdbAsync(compdb),
             DaemonCommand daemon => DaemonAsync(daemon, cancel),
             CustomCommandLine custom => CustomAsync(custom, cancel),
+            ExecCommand exec => ExecAsync(exec, cancel),
             CacheCheckCommand check => check.Repair
                 ? WithStateLockAsync("cache repair", () => CacheCheckAsync(check, cancel), cancel)
                 : CacheCheckAsync(check, cancel),
@@ -484,6 +485,17 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         return sandboxFile is null
             ? CustomOnHost(command, arguments)
             : await CustomInMicroVMAsync(command, arguments, options, sandboxFile, cancel).ConfigureAwait(false);
+    }
+
+    private async Task<int> ExecAsync(ExecCommand exec, CancellationToken cancel)
+    {
+        var (options, sandboxFile) = TazelOptionsFile.Effective(workingDirectory);
+        var windows = sandboxFile is null && OperatingSystem.IsWindows();
+        var line = exec.Line ?? CustomStep.Shell.QuoteArguments(exec.Arguments, windows);
+        var step = new CustomStep.Shell(line);
+        return sandboxFile is null
+            ? Processes.RunAttached(step.Started(OperatingSystem.IsWindows()), workingDirectory, Processes.Inherited())
+            : await CustomInMicroVMAsync(new CustomCommand("exec", [step]), [], options, sandboxFile, cancel).ConfigureAwait(false);
     }
 
     /// <summary>The command of tazel_custom.txt the words name, and its arguments, which must fit what it takes.</summary>
