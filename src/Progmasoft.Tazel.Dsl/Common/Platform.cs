@@ -167,7 +167,9 @@ public sealed class Platform : TargetConstraint, IEquatable<Platform>
         }
 
         var constraints = Checked(name, settings, place);
-        var execProperties = new Dictionary<string, string>(settings.ExecProperties ?? [], StringComparer.Ordinal);
+        var execProperties = settings.ExecProperties is null
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : new Dictionary<string, string>(settings.ExecProperties, StringComparer.Ordinal);
         return Declarations.Define(name, line, label => new Platform(label, settings.Os, settings.Cpu,
             settings.Abi ?? Abi.DefaultFor(settings.Os), constraints, execProperties, label));
     }
