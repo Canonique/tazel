@@ -22,7 +22,7 @@ internal static class CommandLine
 {
     /// <summary>The commands, as <c>tazel help</c> lists them.</summary>
     public static IReadOnlyList<string> Commands { get; } =
-        ["build", "run", "test", "coverage", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "modules", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "custom",
+        ["build", "run", "test", "coverage", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "modules", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "custom", "exec",
             "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "options", "custom-cmds", "envs", "tool", "ignore", "toolchain", "plugins", "doc", "machine-readable"];
 
     private static readonly string[] Building = ["build", "run", "test", "coverage", "cquery", "aquery", "ide"];
@@ -209,9 +209,9 @@ internal static class CommandLine
             return new HelpCommand(output, command);
         }
 
-        if (scanned.AfterDashes.Count > 0 && command != "run")
+        if (scanned.AfterDashes.Count > 0 && command is not ("run" or "exec"))
         {
-            throw new CommandLineException($"tazel {command} takes nothing after --; only tazel run passes arguments on");
+            throw new CommandLineException($"tazel {command} takes nothing after --; only tazel run and tazel exec pass arguments on");
         }
 
         return CommandMakers.Build(scanned, output);

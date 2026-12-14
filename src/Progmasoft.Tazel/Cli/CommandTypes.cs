@@ -163,6 +163,8 @@ internal sealed record PackageCommand(OutputOptions Output, bool List, bool Allo
 
 internal sealed record CustomCommandLine(OutputOptions Output, IReadOnlyList<string> Words) : Command(Output);
 
+internal sealed record ExecCommand(OutputOptions Output, string? Line, IReadOnlyList<string> Arguments) : Command(Output);
+
 internal sealed record VersionCommand(OutputOptions Output, bool Verbose, bool Json) : Command(Output);
 
 /// <summary>How much <c>tazel help</c> or <c>tazel explain</c> prints: <c>--short</c>, medium (default), or <c>--long</c>.</summary>

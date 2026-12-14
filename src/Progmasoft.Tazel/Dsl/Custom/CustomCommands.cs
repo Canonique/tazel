@@ -109,6 +109,31 @@ public abstract record CustomStep
         /// <summary>What to start on this machine; the line reaches the shell unchanged.</summary>
         public IReadOnlyList<string> Started(bool windows) =>
             windows ? [Executable(windows: true), "/d", "/s", "/c", $"\"{Line}\""] : [Executable(windows: false), "-c", Line];
+
+        /// <summary>
+        /// Quotes <paramref name="arguments"/> for the platform shell so each reaches the started program as one word.
+        /// POSIX <c>/bin/sh</c> uses single quotes; Windows <c>cmd.exe</c> uses double quotes and refuses <c>"</c>,
+        /// <c>%</c>, or line breaks.
+        /// </summary>
+        public static string QuoteArguments(IReadOnlyList<string> arguments, bool windows)
+        {
+            ArgumentNullException.ThrowIfNull(arguments);
+            if (!windows)
+            {
+                return string.Join(' ', arguments.Select(static arg => $"'{arg.Replace("'", "'\\''", StringComparison.Ordinal)}'"));
+            }
+
+            return string.Join(' ', arguments.Select(static arg =>
+            {
+                if (arg.IndexOfAny(['"', '%', '\r', '\n']) >= 0)
+                {
+                    throw new Cli.CommandLineException(
+                        $"argument '{arg}' holds \", % or a line break, which cmd.exe cannot be given safely");
+                }
+
+                return $"\"{arg}\"";
+            }));
+        }
     }
 }
 

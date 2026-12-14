@@ -46,6 +46,7 @@ internal static class CommandMakers
         ["custom"] = (scanned, output) => scanned.Positional.Count == 0
             ? throw new CommandLineException("tazel custom needs the name of a command of tazel_custom.txt")
             : new CustomCommandLine(output, scanned.Positional),
+        ["exec"] = MakeExec,
         ["version"] = MakeVersion,
         ["license"] = MakeLicense,
         ["shell-completion"] = MakeShellCompletion,
@@ -69,6 +70,34 @@ internal static class CommandMakers
     /// <summary>Dispatches a scanned command to its typed maker, defaulting to <c>tazel help</c>.</summary>
     public static Command Build(ScannedCommand scanned, OutputOptions output) =>
         Makers.TryGetValue(scanned.Command, out var make) ? make(scanned, output) : MakeHelp(scanned, output);
+
+    private static ExecCommand MakeExec(ScannedCommand scanned, OutputOptions output)
+    {
+        if (scanned.Positional.Count > 0 && scanned.AfterDashes.Count > 0)
+        {
+            throw new CommandLineException(
+                "tazel exec takes either one command line or arguments after --, not both");
+        }
+
+        if (scanned.AfterDashes.Count > 0)
+        {
+            return new ExecCommand(output, null, scanned.AfterDashes);
+        }
+
+        if (scanned.Positional.Count == 0)
+        {
+            throw new CommandLineException(
+                "tazel exec needs a command line (for example: tazel exec 'tazel build') or arguments after --");
+        }
+
+        if (scanned.Positional.Count > 1)
+        {
+            throw new CommandLineException(
+                "tazel exec takes one command line; quote the whole command (for example: tazel exec 'tazel build') or pass arguments after --");
+        }
+
+        return new ExecCommand(output, scanned.Positional[0], []);
+    }
 
     private static Command Bare(ScannedCommand scanned, Command command)
     {
