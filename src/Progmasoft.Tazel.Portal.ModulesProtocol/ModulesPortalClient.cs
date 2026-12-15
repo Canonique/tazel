@@ -157,7 +157,7 @@ public sealed class ModulesPortalClient : IDisposable
         string name,
         string version,
         ModuleManifestReference reference,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reference);
         ModuleProtocolValidation.ValidateGroup(group);
@@ -194,7 +194,7 @@ public sealed class ModulesPortalClient : IDisposable
         string group,
         string name,
         string relativeFilePath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         ModuleProtocolValidation.ValidateGroup(group);
         ModuleProtocolValidation.ValidateName(name);
@@ -224,7 +224,7 @@ public sealed class ModulesPortalClient : IDisposable
         string manifestPath,
         ModuleManifest manifest,
         string destinationDirectory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
@@ -308,7 +308,7 @@ public sealed class ModulesPortalClient : IDisposable
     public async Task<string?> DownloadSbomAsync(
         string manifestPath,
         ModuleManifest manifest,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         ModuleProtocolValidation.ValidateManifest(manifest, manifest.Group, manifest.Name, manifest.Version);
@@ -349,7 +349,7 @@ public sealed class ModulesPortalClient : IDisposable
     /// <param name="cancellationToken">Cancellation token.</param>
     public async Task<ModuleNamespaceStatus> CheckNamespaceAsync(
         string group,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         RequireToken();
         ModuleProtocolValidation.ValidateGroup(group);
@@ -379,7 +379,7 @@ public sealed class ModulesPortalClient : IDisposable
     public Task PushAsync(
         ModuleManifest manifest,
         string archivePath,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken) =>
         PushAsync(manifest, archivePath, null, cancellationToken);
 
     /// <summary>
@@ -393,7 +393,7 @@ public sealed class ModulesPortalClient : IDisposable
         ModuleManifest manifest,
         string archivePath,
         string? sbomJson,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         RequireToken();
         ArgumentNullException.ThrowIfNull(manifest);
@@ -449,7 +449,7 @@ public sealed class ModulesPortalClient : IDisposable
         string name,
         string version,
         string reason,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         RequireToken();
         ModuleProtocolValidation.ValidateGroup(group);
@@ -479,7 +479,7 @@ public sealed class ModulesPortalClient : IDisposable
         string group,
         string name,
         string version,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         RequireToken();
         ModuleProtocolValidation.ValidateGroup(group);
