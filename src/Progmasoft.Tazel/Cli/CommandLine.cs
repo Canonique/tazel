@@ -424,16 +424,25 @@ internal static class CommandLine
         MessageLanguage? language = null;
         for (var i = 0; i < arguments.Count && arguments[i] != "--"; i++)
         {
-            const string Name = "--message-language";
-            var argument = arguments[i];
-            string? value = argument == Name && i + 1 < arguments.Count ? arguments[i + 1]
-                : argument.StartsWith(Name, StringComparison.Ordinal) && argument.Length > Name.Length &&
-                    argument[Name.Length] is '=' or ':' ? argument[(Name.Length + 1)..]
-                : null;
-            language = ParseLanguage(value) ?? language;
+            language = ParseLanguage(OptionValueAt(arguments, i, "--message-language")) ?? language;
         }
 
         return language;
+    }
+
+    private static string? OptionValueAt(IReadOnlyList<string> arguments, int index, string name)
+    {
+        var argument = arguments[index];
+        if (argument == name)
+        {
+            return index + 1 < arguments.Count ? arguments[index + 1] : null;
+        }
+
+        return argument.StartsWith(name, StringComparison.Ordinal) &&
+               argument.Length > name.Length &&
+               argument[name.Length] is '=' or ':'
+            ? argument[(name.Length + 1)..]
+            : null;
     }
 
     private static CommandLineException UnknownOption(string name, string rest)
