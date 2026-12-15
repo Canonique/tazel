@@ -1036,6 +1036,19 @@ internal static class CommandMakers
             throw new CommandLineException($"--allow-programs, --manifest, and --sbom do not apply to tazel plugins {action}");
         }
 
+        var reason = ValidateYankReason(scanned, isYank);
+        return new PluginsCommand(
+            output,
+            action,
+            scanned.Positional[1],
+            AllowPrograms: false,
+            Version: scanned.Positional.Count == 3 ? scanned.Positional[2] : null,
+            Reason: reason,
+            ApiAddress: ParseOptionalApiUri(scanned.Last("api")));
+    }
+
+    private static string? ValidateYankReason(ScannedCommand scanned, bool isYank)
+    {
         var reason = scanned.Last("reason");
         if (isYank && string.IsNullOrWhiteSpace(reason))
         {
@@ -1047,14 +1060,7 @@ internal static class CommandMakers
             throw new CommandLineException("--reason belongs to tazel plugins yank");
         }
 
-        return new PluginsCommand(
-            output,
-            action,
-            scanned.Positional[1],
-            AllowPrograms: false,
-            Version: scanned.Positional.Count == 3 ? scanned.Positional[2] : null,
-            Reason: reason,
-            ApiAddress: ParseOptionalApiUri(scanned.Last("api")));
+        return reason;
     }
 
     private static void RejectPublishOptions(ScannedCommand scanned, string word)
