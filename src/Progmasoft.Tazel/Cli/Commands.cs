@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Progmasoft.Tazel.Archive;
+using Progmasoft.Tazel.Cache;
 using Progmasoft.Tazel.Driver;
 using Progmasoft.Tazel.Dsl;
 using Progmasoft.Tazel.Dsl.Build.Prelude;
@@ -19,6 +20,7 @@ using Progmasoft.Tazel.Dsl.Custom.Parser;
 using Progmasoft.Tazel.Dsl.Options;
 using Progmasoft.Tazel.Output;
 using Progmasoft.Tazel.Project;
+using Progmasoft.Tazel.Reapi;
 
 namespace Progmasoft.Tazel.Cli;
 
@@ -38,6 +40,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             BuildCommand build => ThenCollectTrash(BuildAsync(build.Labels, build.Flags, BuildKind.Build, null, cancel)),
             TestCommand test => ThenCollectTrash(BuildAsync(test.Labels, test.Flags, BuildKind.Test, null, cancel)),
             CoverageCommand coverage => ThenCollectTrash(BuildAsync(coverage.Labels, coverage.Flags, BuildKind.Coverage, null, cancel)),
+            DistCommand dist => ThenCollectTrash(WithStateLockAsync("dist", () => DistAsync(dist, cancel), cancel)),
             RunCommand run => ThenCollectTrash(BuildAsync(run.Label is null ? [] : [run.Label], run.Flags, BuildKind.Run, run.Arguments, cancel)),
             QueryCommand query => QueryAsync(query),
             FetchCommand fetch => ThenCollectTrash(WithStateLockAsync("fetch", () => FetchAsync(fetch), cancel)),
@@ -649,7 +652,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         };
     }
 
-    private sealed record MatrixSlice(
+    internal sealed record MatrixSlice(
         Platform Platform,
         BuildMode Mode,
         Workspace Workspace,
@@ -1154,6 +1157,154 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         List<string> command = [layout.Full(products.Executable!), .. settings.Arguments, .. programArguments ?? []];
         return Processes.RunAttached(command, runfiles, environment);
     }
+
+    private async Task<int> DistAsync(DistCommand command, CancellationToken cancel)
+    {
+        RefuseWithoutSandbox();
+        if (!await CheckDistLockAsync(command.Flags).ConfigureAwait(false))
+        {
+            return 1;
+        }
+
+        var mainModule = await Workspace.LoadMainModuleAsync(workingDirectory, TazelVersion).ConfigureAwait(false);
+        var releaseSettings = mainModule.Globals.release?.Settings;
+        var labels = DistPackager.ResolveLabels(command, releaseSettings);
+        var signingKey = await DistPackager.LoadSigningKeyAsync(command.SignKey, cancel).ConfigureAwait(false);
+        var effectiveFlags = DistPackager.ResolveFlags(command.Flags, releaseSettings);
+        var (options, _) = TazelOptionsFile.Effective(workingDirectory);
+        var matrix = await PlatformChoice.ResolveMatrixAsync(effectiveFlags, options.Platform, workingDirectory, TazelVersion)
+            .ConfigureAwait(false);
+
+        var (slices, distinctGoals) = await PlanMatrixSlicesAsync(labels, effectiveFlags, BuildKind.Build, matrix)
+            .ConfigureAwait(false);
+        var buildFlags = command.AllowPartial ? effectiveFlags with { KeepGoing = true } : effectiveFlags;
+        var executor = await RunDistBuildAsync(slices, distinctGoals, buildFlags, cancel).ConfigureAwait(false);
+        var (succeededSlices, failedSlices) = DistPackager.PartitionSlices(slices, executor);
+
+        if (failedSlices.Count > 0 && !command.AllowPartial)
+        {
+            reporter.Error(ErrorCodes.ActionsFailed,
+                $"tazel dist stopped because {failedSlices.Count} configuration{(failedSlices.Count == 1 ? "" : "s")} failed ({DistPackager.FormatSliceList(failedSlices)}); no archives were written (pass --allow-partial to emit successful configurations)");
+            return 1;
+        }
+
+        var outputDir = command.OutputDir is null
+            ? Path.Combine(mainModule.Root, ModuleFiles.StateDirectory, "dist")
+            : Path.GetFullPath(command.OutputDir, workingDirectory);
+        Directory.CreateDirectory(outputDir);
+        var timestamp = DistArchive.ResolveTimestamp();
+        var written = 0;
+        foreach (var slice in succeededSlices)
+        {
+            written += await DistPackager.WriteSliceArchivesAsync(
+                slice, outputDir, command, signingKey, timestamp, reporter, TazelVersion, cancel).ConfigureAwait(false);
+        }
+
+        return FinishDist(written, failedSlices, outputDir, mainModule.Root);
+    }
+
+    private async Task<bool> CheckDistLockAsync(BuildFlags flags)
+    {
+        if (!flags.Locked && !flags.Frozen)
+        {
+            return true;
+        }
+
+        var lockErrors = await ModulesCommands.CheckLockedAsync(workingDirectory, TazelVersion).ConfigureAwait(false);
+        foreach (var problem in lockErrors)
+        {
+            reporter.Error(ErrorCodes.Project, problem);
+        }
+
+        return lockErrors.Count == 0;
+    }
+
+    private int FinishDist(int written, List<MatrixSlice> failedSlices, string outputDir, string moduleRoot)
+    {
+        if (failedSlices.Count > 0)
+        {
+            reporter.Warning($"wrote {written} archive{(written == 1 ? "" : "s")} with --allow-partial; missing configurations: {DistPackager.FormatSliceList(failedSlices)}");
+            return 1;
+        }
+
+        reporter.Success($"wrote {written} distribution archive{(written == 1 ? "" : "s")} to {DistPackager.DisplayPath(outputDir, moduleRoot)}");
+        return 0;
+    }
+
+    private async Task<Executor> RunDistBuildAsync(
+        List<MatrixSlice> slices,
+        List<BuildAction> distinctGoals,
+        BuildFlags flags,
+        CancellationToken cancel)
+    {
+        var first = slices[0];
+        var cacheSettings = first.Workspace.Main.Globals.cache?.Settings;
+        var digests = new Digests();
+        var (remoteCache, remoteActions) = OpenDistRemoteCache(flags, cacheSettings?.Remote, digests);
+        using var ownedRemoteCache = remoteCache;
+        using var executorClient = OpenDistReapiClient(flags, first.Workspace.Main.Globals.execution?.Settings.Remote);
+        var execution = CreateDistRemoteExecution(executorClient, digests, flags);
+        var reasons = new RebuildReasonLog();
+        var timeline = new BuildTimeline();
+        var stateDir = first.Planner.Layout.Full(ModuleFiles.StateDirectory);
+        using var store = ActionStore.Open(stateDir, reporter.Status);
+        var localCache = cacheSettings?.Local ?? true;
+        var graph = OpenDistGraph(localCache, first.Options.CachePolicy, stateDir, digests);
+        var actionCache = new ActionCache(digests, store, enabled: localCache);
+        if (flags.RemoteRequired)
+        {
+            CheckRemoteRequired(distinctGoals, execution, actionCache);
+        }
+
+        using var load = LoadMonitorOf(flags);
+        var executor = new Executor(first.Options.Jobs, first.Options.KeepGoing,
+            actionCache, reporter, remoteActions, first.Options.CachePolicy,
+            first.Planner.Layout.Full($"{ModuleFiles.StateDirectory}/forced"), reasons, timeline, graph, execution,
+            flags.RemoteJobs ?? 64, LoadGateOf(flags, first.Options, load));
+        try
+        {
+            await executor.RunAsync(distinctGoals, cancel).ConfigureAwait(false);
+        }
+        finally
+        {
+            WriteReasons(stateDir, reasons, timeline);
+            SaveGraph(graph);
+        }
+
+        return executor;
+    }
+
+    private (IRemoteStore? Store, RemoteActions? Actions) OpenDistRemoteCache(
+        BuildFlags flags, Dsl.Module.Prelude.Remote? settings, Digests digests)
+    {
+        var remote = RemoteOf(flags.NoRemote, flags.RemoteCache, settings, "--remote-cache", flags.Remote);
+        if (remote is null)
+        {
+            return (null, null);
+        }
+
+        var store = RemoteServices.OpenStore(remote, flags.Remote, reporter.Warning);
+        return (store, RemoteActionsOf(store, remote.Settings, digests));
+    }
+
+    private static ReapiClient? OpenDistReapiClient(BuildFlags flags, Dsl.Module.Prelude.Remote? settings)
+    {
+        var remote = RemoteOf(flags.NoRemote, flags.RemoteExecutor, settings, "--remote-executor", flags.Remote);
+        return remote is null
+            ? null
+            : RemoteServices.OpenReapi(remote, flags.Remote.ExecHeaders, flags.Remote.Timeout, flags.Remote);
+    }
+
+    private RemoteExecution? CreateDistRemoteExecution(ReapiClient? executorClient, Digests digests, BuildFlags flags) =>
+        executorClient is null
+            ? null
+            : new RemoteExecution(executorClient, digests, reporter.Warning, flags.RemoteRequired, Host.Platform, flags.Remote,
+                reporter.Status);
+
+    private ActionGraph? OpenDistGraph(bool localCache, CachePolicy policy, string stateDir, Digests digests) =>
+        localCache && policy != CachePolicy.NoCache
+            ? ActionGraph.Open(stateDir, digests, reporter.Status)
+            : null;
 
     private int FinishBuild(Built built, int targets)
     {
