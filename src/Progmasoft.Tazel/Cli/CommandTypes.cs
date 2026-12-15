@@ -32,7 +32,12 @@ public sealed class CommandLineException : Exception
 }
 
 /// <summary>How Tazel prints, for every command.</summary>
-internal sealed record OutputOptions(When Color, When Progress, bool Quiet, MessageFormat Format = MessageFormat.RichStdio);
+internal sealed record OutputOptions(
+    When Color,
+    When Progress,
+    bool Quiet,
+    MessageFormat Format = MessageFormat.RichStdio,
+    MessageLanguage? Language = null);
 
 /// <summary>What <c>build</c>, <c>run</c> and <c>test</c> take beyond their labels.</summary>
 internal sealed record BuildFlags

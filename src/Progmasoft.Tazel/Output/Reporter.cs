@@ -56,21 +56,33 @@ internal sealed class Reporter : IDisposable
     private readonly bool _quiet;
     private readonly bool _counter;
     private readonly MessageWriter? _writer;
+    private readonly MessageLabels _labels;
 
-    public Reporter(IAnsiConsole console, bool quiet, When progress)
+    public Reporter(IAnsiConsole console, bool quiet, When progress, MessageLanguage language = MessageLanguage.EnUs)
     {
         Console = console;
         _quiet = quiet;
         _counter = progress == When.Always || (progress == When.Auto && !quiet && console.Profile.Capabilities.Interactive);
+        Language = language == MessageLanguage.Auto ? MessageLanguage.EnUs : language;
+        _labels = MessageLanguages.LabelsFor(Language);
     }
 
     /// <summary>A reporter of <paramref name="format"/>; <paramref name="color"/> and <paramref name="progress"/> are for rich-stdio alone.</summary>
-    public Reporter(MessageFormat format, System.IO.TextWriter? output, When color, bool quiet, When progress)
+    public Reporter(
+        MessageFormat format,
+        System.IO.TextWriter? output,
+        When color,
+        bool quiet,
+        When progress,
+        MessageLanguage language = MessageLanguage.EnUs)
         : this(CreateConsole(format == MessageFormat.RichStdio ? color : When.Never, output), quiet,
-            format == MessageFormat.RichStdio ? progress : When.Never)
+            format == MessageFormat.RichStdio ? progress : When.Never, language)
     {
         _writer = MessageWriter.For(format, output ?? System.Console.Out);
     }
+
+    /// <summary>The effective concrete language of user-facing messages.</summary>
+    public MessageLanguage Language { get; }
 
     /// <summary>The console of rich-stdio; the other formats do not write to it.</summary>
     public IAnsiConsole Console { get; }
@@ -208,7 +220,7 @@ internal sealed class Reporter : IDisposable
             Console.MarkupLine($"[red bold]{(fancy ? "✖ " : "")}{Heading(code)}[/] [bold]{Markup.Escape(message)}[/]");
             if (help is not null)
             {
-                Console.MarkupLine($"  [blue]{(fancy ? "├─" : "|-")}[/] [green]{(fancy ? "💡 " : "")}help:[/] {Markup.Escape(help)}");
+                Console.MarkupLine($"  [blue]{(fancy ? "├─" : "|-")}[/] [green]{(fancy ? "💡 " : "")}{Markup.Escape(_labels.Help)}:[/] {Markup.Escape(help)}");
             }
 
             Console.MarkupLine($"  [blue]{(fancy ? "├─" : "|-")}[/] [cyan]{(fancy ? "📖 " : "")}more:[/] tazel explain {code}");
@@ -262,7 +274,7 @@ internal sealed class Reporter : IDisposable
 
             if (problem.Help is not null)
             {
-                Console.MarkupLine($"[blue]{pad} {(fancy ? "├─" : "|-")}[/] [green]{(fancy ? "💡 " : "")}help:[/] {Markup.Escape(problem.Help)}");
+                Console.MarkupLine($"[blue]{pad} {(fancy ? "├─" : "|-")}[/] [green]{(fancy ? "💡 " : "")}{Markup.Escape(_labels.Help)}:[/] {Markup.Escape(problem.Help)}");
             }
 
             Console.MarkupLine($"[blue]{pad} {(fancy ? "├─" : "|-")}[/] [cyan]{(fancy ? "📖 " : "")}more:[/] tazel explain {problem.Code}");
@@ -274,7 +286,7 @@ internal sealed class Reporter : IDisposable
     }
 
     // error[E0406]: the code in brackets, as rustc writes it; markup needs its brackets doubled.
-    private static string Heading(string code) => $"error[[{Markup.Escape(code)}]]:";
+    private string Heading(string code) => $"{Markup.Escape(_labels.Error)}[[{Markup.Escape(code)}]]:";
 
     // A file below the current directory is shown from there, which is shorter and what the user typed.
     private static string Shown(string file)
@@ -293,7 +305,7 @@ internal sealed class Reporter : IDisposable
     {
         if (!Send(new Message("warning", new Field("message", message))))
         {
-            Write($"[yellow]warning[/]: {Markup.Escape(message)}");
+            Write($"[yellow]{Markup.Escape(_labels.Warning)}[/]: {Markup.Escape(message)}");
         }
     }
 
