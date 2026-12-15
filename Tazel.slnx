@@ -9,6 +9,8 @@
     <Project Path="src/Progmasoft.Tazel.PluginHost/Progmasoft.Tazel.PluginHost.csproj" />
     <Project Path="src/Progmasoft.Tazel.PluginSdk/Progmasoft.Tazel.PluginSdk.csproj" />
     <Project Path="src/Progmasoft.Tazel.PluginTemplates/Progmasoft.Tazel.PluginTemplates.csproj" />
+    <Project Path="src/Progmasoft.Tazel.Portal.ModulesProtocol/Progmasoft.Tazel.Portal.ModulesProtocol.csproj" />
+    <Project Path="src/Progmasoft.Tazel.Portal.PluginsProtocol/Progmasoft.Tazel.Portal.PluginsProtocol.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Progmasoft.Tazel.Tests/Progmasoft.Tazel.Tests.csproj" />
