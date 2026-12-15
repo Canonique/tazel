@@ -23,7 +23,7 @@ internal static class CommandLine
     /// <summary>The commands, as <c>tazel help</c> lists them.</summary>
     public static IReadOnlyList<string> Commands { get; } =
         ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "modules", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "custom", "exec",
-            "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "options", "custom-cmds", "envs", "tool", "ignore", "toolchain", "plugins", "doc", "machine-readable"];
+            "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "options", "custom-cmds", "envs", "tool", "ignore", "toolchain", "plugins", "login", "logout", "doc", "machine-readable"];
 
     private static readonly string[] Building = ["build", "run", "test", "coverage", "dist", "cquery", "aquery", "ide"];
     private static readonly string[] BuildSettingsScoped = [.. Building, "toolchain"];
@@ -52,6 +52,10 @@ internal static class CommandLine
         new("remote", OptionKind.Flag, null, "cache"),
         new("dry-run", OptionKind.Flag, null, "clean", "trash"),
         new("allow-programs", OptionKind.Flag, null, "plugins"),
+        new("api", OptionKind.Value, null, "login", "logout", "plugins"),
+        new("reason", OptionKind.Value, null, "plugins"),
+        new("manifest", OptionKind.Value, null, "plugins"),
+        new("sbom", OptionKind.Value, null, "plugins"),
         new("older-than", OptionKind.Value, null, "trash"),
         new("force", OptionKind.Flag, null, "new", "init"),
         new("list", OptionKind.Flag, null, "package"),
@@ -216,9 +220,10 @@ internal static class CommandLine
             return new HelpCommand(output, command);
         }
 
-        if (scanned.AfterDashes.Count > 0 && command is not ("run" or "exec"))
+        var allowsDashFile = command == "plugins" && scanned.Positional is ["push"];
+        if (scanned.AfterDashes.Count > 0 && command is not ("run" or "exec") && !allowsDashFile)
         {
-            throw new CommandLineException($"tazel {command} takes nothing after --; only tazel run and tazel exec pass arguments on");
+            throw new CommandLineException($"tazel {command} takes nothing after --; only tazel run, tazel exec, and tazel plugins push accept arguments after --");
         }
 
         return CommandMakers.Build(scanned, output);

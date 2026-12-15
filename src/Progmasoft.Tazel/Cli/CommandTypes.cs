@@ -350,8 +350,26 @@ internal enum ToolchainAction
 /// <summary><c>tazel toolchain list|which|doctor|fetch</c>: what toolchains there are and which a build takes.</summary>
 internal sealed record ToolchainCommand(OutputOptions Output, ToolchainAction Action, BuildFlags Flags) : Command(Output);
 
-/// <summary><c>tazel plugins trust [--allow-programs] &lt;archive&gt;</c>, <c>untrust &lt;id|sha256&gt;</c> or <c>trusted</c>.</summary>
-internal sealed record PluginsCommand(OutputOptions Output, string Action, string? Argument, bool AllowPrograms) : Command(Output);
+/// <summary><c>tazel login [--api &lt;url&gt;]</c>: saves a Tazel Portal Personal Access Token.</summary>
+internal sealed record LoginCommand(OutputOptions Output, Uri? ApiAddress) : Command(Output);
+
+/// <summary><c>tazel logout [--api &lt;url&gt;]</c>: removes the stored Tazel Portal Personal Access Token.</summary>
+internal sealed record LogoutCommand(OutputOptions Output, Uri? ApiAddress) : Command(Output);
+
+/// <summary>
+/// <c>tazel plugins trust|untrust|trusted|push|yank|unyank</c>: manages local plugin trust policy and
+/// authenticated publishing to Tazel Portal Plugins.
+/// </summary>
+internal sealed record PluginsCommand(
+    OutputOptions Output,
+    string Action,
+    string? Argument,
+    bool AllowPrograms,
+    string? Version = null,
+    string? Reason = null,
+    Uri? ApiAddress = null,
+    string? ManifestPath = null,
+    string? SbomPath = null) : Command(Output);
 
 /// <summary><c>tazel doc [&lt;subject&gt; [&lt;subtopic&gt;...]] [--short|--long]</c>.</summary>
 /// <summary><c>tazel machine-readable cli</c>: the command line described, as JSON or protobuf, to a file or standard output.</summary>

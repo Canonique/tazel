@@ -129,7 +129,9 @@ internal static class ShellCompletion
         ("tool", "Launch or wrap external tazel tools"),
         ("ignore", "Manage .tazelignore"),
         ("toolchain", "List toolchains, show which one a platform takes, and check this machine's"),
-        ("plugins", "Trust, untrust and list the plugins that may run"),
+        ("plugins", "Trust, untrust, list, push, and yank plugins"),
+        ("login", "Sign in to Tazel Portal with a Personal Access Token"),
+        ("logout", "Sign out locally from Tazel Portal"),
         ("doc", "Print the documentation as Markdown, offline"),
         ("machine-readable", "Describe the command line for tools"),
     ];
