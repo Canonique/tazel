@@ -507,15 +507,35 @@ internal static class Help
             --short prints the title and a summary, --long the whole document; not both. An unknown subject exits 1
             with a suggestion on standard error and prints nothing.
             """),
-        ["plugins"] = new("tazel plugins trust|untrust|trusted: the plugins you trust to run.", """
+        ["login"] = new("tazel login: sign in to Tazel Portal with a Personal Access Token.", """
+            tazel login [--api <url>]
+
+            Reads a Personal Access Token (tazel_pat_...) from a masked prompt (* per character) or from standard
+            input when redirected (`echo "$TOKEN" | tazel login`). Never pass a token as a command-line argument.
+            Stores the token in $TAZEL_HOME/User/credentials with mode 0600 on Unix. In CI, set TAZEL_TOKEN instead.
+            """),
+        ["logout"] = new("tazel logout: remove the locally stored Tazel Portal Personal Access Token.", """
+            tazel logout [--api <url>]
+
+            Removes the stored Personal Access Token for the given API address (default https://api.tazel.net).
+            To revoke the token itself, revoke it on dash.tazel.net.
+            """),
+        ["plugins"] = new("tazel plugins trust|untrust|trusted|push|yank|unyank: manage trusted plugins and publish to Tazel Portal.", """
             tazel plugins trust [--allow-programs] <archive>
             tazel plugins untrust <group.name|sha256>
             tazel plugins trusted
+            tazel plugins push [--api <url>] [--manifest <file>] [--sbom <file>] <archive.tazel.tar.xz>
+            tazel plugins yank [--api <url>] --reason <text> <group>.<name>@<version>
+            tazel plugins unyank [--api <url>] <group>.<name>@<version>
 
               trust     trusts the plugin archive at the path, by the SHA-256 of that exact file: another build of it
                         is another plugin; --allow-programs lets its steps run programs through Tazel
               untrust   stops trusting a plugin, named by its group and name or its SHA-256
               trusted   lists the trusted plugins: id, version, SHA-256 and what each may do
+              push      publishes a plugin archive to Tazel Portal Plugins using your PAT (tazel login / TAZEL_TOKEN);
+                        use `-- --name.tazel.tar.xz` for filenames starting with `--`
+              yank      withdraws a published plugin version with a mandatory --reason
+              unyank    restores a yanked plugin version
             A plugin MODULE.csx names runs only once it is trusted. Trust lives in $TAZEL_HOME/User/trusted-plugins.txt.
             Plugins run in tazel-plugin-host, a process of their own; without the MicroVM that process is not a
             sandbox, and a plugin runs with your permissions.
