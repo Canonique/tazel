@@ -129,23 +129,23 @@ internal sealed class PluginsCommands(
 
     private async Task<int> YankAsync(PluginsCommand command, CancellationToken cancel)
     {
-        var (group, name, version) = ParsePluginTarget(command.Argument!, command.Version);
+        var (group, name, version) = ParsePluginTarget(command.Argument!);
         var api = command.ApiAddress ?? PluginProtocolConstants.DefaultApiAddress;
         var token = RequireToken(api);
         using var client = CreateClient(api, token);
         await client.YankAsync(group, name, version, command.Reason!, cancel).ConfigureAwait(false);
-        reporter.Success($"yanked {group}.{name} {version} on {api.GetLeftPart(UriPartial.Path).TrimEnd('/')}");
+        reporter.Success($"yanked {group}.{name}@{version} on {api.GetLeftPart(UriPartial.Path).TrimEnd('/')}");
         return 0;
     }
 
     private async Task<int> UnyankAsync(PluginsCommand command, CancellationToken cancel)
     {
-        var (group, name, version) = ParsePluginTarget(command.Argument!, command.Version);
+        var (group, name, version) = ParsePluginTarget(command.Argument!);
         var api = command.ApiAddress ?? PluginProtocolConstants.DefaultApiAddress;
         var token = RequireToken(api);
         using var client = CreateClient(api, token);
         await client.UnyankAsync(group, name, version, cancel).ConfigureAwait(false);
-        reporter.Success($"unyanked {group}.{name} {version} on {api.GetLeftPart(UriPartial.Path).TrimEnd('/')}");
+        reporter.Success($"unyanked {group}.{name}@{version} on {api.GetLeftPart(UriPartial.Path).TrimEnd('/')}");
         return 0;
     }
 
@@ -244,27 +244,16 @@ internal sealed class PluginsCommands(
             files);
     }
 
-    internal static (string Group, string Name, string Version) ParsePluginTarget(string idSpec, string? separateVersion)
+    internal static (string Group, string Name, string Version) ParsePluginTarget(string idSpec)
     {
         var at = idSpec.IndexOf('@');
-        string id;
-        string version;
-        if (at >= 0)
+        if (at <= 0 || at == idSpec.Length - 1 || idSpec.IndexOf('@', at + 1) >= 0)
         {
-            if (separateVersion is not null)
-            {
-                throw new PluginProtocolException("specify the version either with <group>.<name>@<version> or as a separate argument, not both");
-            }
-
-            id = idSpec[..at];
-            version = idSpec[(at + 1)..];
-        }
-        else
-        {
-            id = idSpec;
-            version = separateVersion ?? throw new PluginProtocolException("plugin version is required: <group>.<name>@<version> or <group>.<name> <version>");
+            throw new PluginProtocolException($"'{idSpec}' must be <group>.<name>@<version> (for example com.example.plugins.sample@1.0.0)");
         }
 
+        var id = idSpec[..at];
+        var version = idSpec[(at + 1)..];
         var dot = id.LastIndexOf('.');
         if (dot <= 0 || dot == id.Length - 1)
         {

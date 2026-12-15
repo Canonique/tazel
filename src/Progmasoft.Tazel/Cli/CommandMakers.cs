@@ -1026,9 +1026,9 @@ internal static class CommandMakers
     private static PluginsCommand MakePluginsYank(ScannedCommand scanned, OutputOptions output, bool isYank)
     {
         var action = isYank ? "yank" : "unyank";
-        if (scanned.Positional.Count is < 2 or > 3)
+        if (scanned.Positional.Count != 2)
         {
-            throw new CommandLineException($"tazel plugins {action} takes <group>.<name>@<version> or <group>.<name> <version>");
+            throw new CommandLineException($"tazel plugins {action} takes <group>.<name>@<version>");
         }
 
         if (scanned.Has("allow-programs") || scanned.Has("manifest") || scanned.Has("sbom"))
@@ -1042,7 +1042,6 @@ internal static class CommandMakers
             action,
             scanned.Positional[1],
             AllowPrograms: false,
-            Version: scanned.Positional.Count == 3 ? scanned.Positional[2] : null,
             Reason: reason,
             ApiAddress: ParseOptionalApiUri(scanned.Last("api")));
     }

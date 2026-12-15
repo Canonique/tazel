@@ -365,7 +365,6 @@ internal sealed record PluginsCommand(
     string Action,
     string? Argument,
     bool AllowPrograms,
-    string? Version = null,
     string? Reason = null,
     Uri? ApiAddress = null,
     string? ManifestPath = null,

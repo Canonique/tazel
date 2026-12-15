@@ -128,9 +128,11 @@ public sealed class LoginAndPluginPublishTests
         Assert.Equal("broken", yank.Reason);
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins", "yank", "com.example.plugins.sample@1.0.0"]));
 
-        var unyank = Assert.IsType<PluginsCommand>(CommandLine.Parse(["plugins", "unyank", "com.example.plugins.sample", "1.0.0"]));
+        var unyank = Assert.IsType<PluginsCommand>(CommandLine.Parse(["plugins", "unyank", "com.example.plugins.sample@1.0.0"]));
         Assert.Equal("unyank", unyank.Action);
-        Assert.Equal("1.0.0", unyank.Version);
+        Assert.Equal("com.example.plugins.sample@1.0.0", unyank.Argument);
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins", "unyank", "com.example.plugins.sample", "1.0.0"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins", "yank", "--reason", "broken", "com.example.plugins.sample", "1.0.0"]));
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins", "unyank", "--reason", "nope", "com.example.plugins.sample@1.0.0"]));
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins", "trusted", "--api", "https://api.example.test"]));
     }
@@ -207,7 +209,7 @@ public sealed class LoginAndPluginPublishTests
                 Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "push", archivePath, false, ApiAddress: LoopbackApi, ManifestPath: manifestPath), ct));
 
                 Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "yank", "com.example.plugins.sample@1.0.0", false, Reason: "superseded", ApiAddress: LoopbackApi), ct));
-                Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "unyank", "com.example.plugins.sample", false, Version: "1.0.0", ApiAddress: LoopbackApi), ct));
+                Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "unyank", "com.example.plugins.sample@1.0.0", false, ApiAddress: LoopbackApi), ct));
                 Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "yank", "bad-id@1.0.0", false, Reason: "x", ApiAddress: LoopbackApi), ct));
             }
 
@@ -215,8 +217,8 @@ public sealed class LoginAndPluginPublishTests
             Assert.Contains("POST /v1/plugins/com.example.plugins/sample/1.0.0/yank", seen);
             Assert.Contains("POST /v1/plugins/com.example.plugins/sample/1.0.0/unyank", seen);
 
-            Assert.Throws<PluginProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample@1.0.0", "1.0.0"));
-            Assert.Throws<PluginProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample", null));
+            Assert.Throws<PluginProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample"));
+            Assert.Throws<PluginProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample@1.0.0@extra"));
         }
         finally
         {
