@@ -44,6 +44,12 @@ public sealed record TazelOptions
     public Platform? Platform { get; init; }
 
     /// <summary>
+    /// The language of user-facing messages unless <c>--message-language</c> overrides it; default: <c>auto</c>
+    /// (system locale, falling back to <c>en-us</c>).
+    /// </summary>
+    public Output.MessageLanguage? MessageLanguage { get; init; }
+
+    /// <summary>
     /// <c>dotnet-settings: [ "Name=Value" ... ];</c>: settings of the .NET runtime of the Tazel process, applied before
     /// those of <c>--dotnet-settings</c>; none by default.
     /// </summary>
@@ -148,8 +154,8 @@ public static class TazelOptionsFile
     private const int MaxCpus = 256;
 
     private static readonly string[] Keys =
-        ["sandboxing-with-microvm", "microvm-network", "microvm-memory", "microvm-cpus", "platform", "dotnet-settings",
-            "local-resources", "trash-max-age", "trash-max-size"];
+        ["sandboxing-with-microvm", "microvm-network", "microvm-memory", "microvm-cpus", "platform", "message-language",
+            "dotnet-settings", "local-resources", "trash-max-age", "trash-max-size"];
 
     /// <summary>The options only the user's own <c>tazel_options.txt</c> may set: a project cannot change them.</summary>
     public static IReadOnlyList<string> UserOnly { get; } = ["trash-max-age", "trash-max-size"];
@@ -313,6 +319,7 @@ public static class TazelOptionsFile
                     "microvm-memory" => merged with { MicroVMMemory = options.MicroVMMemory },
                     "microvm-cpus" => merged with { MicroVMCpus = options.MicroVMCpus },
                     "platform" => merged with { Platform = options.Platform },
+                    "message-language" => merged with { MessageLanguage = options.MessageLanguage },
                     "trash-max-age" => merged with { TrashMaxAgeDays = options.TrashMaxAgeDays },
                     "trash-max-size" => merged with { TrashMaxSizeMiB = options.TrashMaxSizeMiB },
                     _ => merged,
@@ -412,6 +419,7 @@ public static class TazelOptionsFile
                     "microvm-cpus" => options with { MicroVMCpus = Amount(value, 1, MaxCpus, "processors") },
                     "trash-max-age" => options with { TrashMaxAgeDays = Whole(value, 0, MaxTrashAgeDays, "days") },
                     "trash-max-size" => options with { TrashMaxSizeMiB = Whole(value, 0, MaxTrashSizeMiB, "MiB") },
+                    "message-language" => options with { MessageLanguage = MessageLanguageOf(value) },
                     _ => options with { Platform = PlatformOf(value) },
                 };
 
@@ -497,6 +505,7 @@ public static class TazelOptionsFile
         private static string Example(string key) => key switch
         {
             "platform" => "linux-amd64",
+            "message-language" => "en-us",
             "microvm-memory" => "2048",
             "microvm-cpus" => "2",
             _ => "true",
@@ -579,5 +588,14 @@ public static class TazelOptionsFile
                         ? $"did you mean {near}?"
                         : $"the platforms are {string.Join(", ", Platforms.Names)}",
                     "Tazel looked on every map; there is no such place.");
+
+        private Output.MessageLanguage MessageLanguageOf(Token value) =>
+            value.Kind is TokenKind.Name or TokenKind.String && Output.MessageLanguages.TryParse(value.Text, out var language)
+                ? language
+                : throw Fail(Output.ErrorCodes.OptionsUnexpected, value, $"'{value.Text}' is not a supported message language", "this one",
+                    Cli.Suggestions.Nearest(value.Text.ToLowerInvariant(), Output.MessageLanguages.CliValues) is { } near
+                        ? $"did you mean {near}?"
+                        : $"supported values are {string.Join(", ", Output.MessageLanguages.CliValues)}",
+                    "Tazel speaks eight languages, and this is not one of them.");
     }
 }
