@@ -26,18 +26,24 @@ public sealed class PluginsPortalClient : IDisposable
     private readonly HttpClient _http;
     private readonly string? _token;
 
+    /// <summary>Creates a client targeting the default Tazel Portal Plugins addresses.</summary>
+    public PluginsPortalClient()
+        : this(null, null, null, null, null)
+    {
+    }
+
     /// <summary>Creates a client for a plugin repository and optional authenticated push/yank API.</summary>
-    /// <param name="repositoryAddress">Repository base address (defaults to <see cref="PluginProtocolConstants.DefaultRepositoryAddress"/>).</param>
-    /// <param name="apiAddress">Authenticated API base address (defaults to <see cref="PluginProtocolConstants.DefaultApiAddress"/>).</param>
+    /// <param name="repositoryAddress">Repository base address (defaults to <see cref="PluginProtocolConstants.DefaultRepositoryAddress"/> when null).</param>
+    /// <param name="apiAddress">Authenticated API base address (defaults to <see cref="PluginProtocolConstants.DefaultApiAddress"/> when null).</param>
     /// <param name="handler">Optional custom <see cref="HttpMessageHandler"/> for testing or proxy configuration.</param>
     /// <param name="token">Optional Personal Access Token for authenticated API calls.</param>
     /// <param name="userAgent">Optional User-Agent header value.</param>
     public PluginsPortalClient(
-        Uri? repositoryAddress = null,
-        Uri? apiAddress = null,
-        HttpMessageHandler? handler = null,
-        string? token = null,
-        string? userAgent = null)
+        Uri? repositoryAddress,
+        Uri? apiAddress,
+        HttpMessageHandler? handler,
+        string? token,
+        string? userAgent)
     {
         RepositoryAddress = NormalizeBaseAddress(repositoryAddress ?? PluginProtocolConstants.DefaultRepositoryAddress, "repository");
         ApiAddress = NormalizeBaseAddress(apiAddress ?? PluginProtocolConstants.DefaultApiAddress, "API");
@@ -85,6 +91,18 @@ public sealed class PluginsPortalClient : IDisposable
     }
 
     /// <summary>
+    /// Fetches and validates <c>&lt;group&gt;/&lt;name&gt;/index.json</c>, returning <see langword="null"/> on 404.
+    /// </summary>
+    /// <param name="group">The plugin's group.</param>
+    /// <param name="name">The plugin's name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public Task<PluginIndexFetchResult?> GetIndexAsync(
+        string group,
+        string name,
+        CancellationToken cancellationToken = default) =>
+        GetIndexAsync(group, name, null, cancellationToken);
+
+    /// <summary>
     /// Fetches and validates <c>&lt;group&gt;/&lt;name&gt;/index.json</c>, returning <see langword="null"/> on 404
     /// or a <c>NotModified</c> result on 304 when <paramref name="etag"/> matches.
     /// </summary>
@@ -95,7 +113,7 @@ public sealed class PluginsPortalClient : IDisposable
     public async Task<PluginIndexFetchResult?> GetIndexAsync(
         string group,
         string name,
-        string? etag = null,
+        string? etag,
         CancellationToken cancellationToken = default)
     {
         var path = IndexPath(group, name);
@@ -343,7 +361,7 @@ public sealed class PluginsPortalClient : IDisposable
         var raw = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return JsonSerializer.Deserialize(raw, PluginProtocolJsonContext.Default.PluginNamespaceStatus)
+            return JsonSerializer.Deserialize<PluginNamespaceStatus>(raw, PluginProtocolJson.Options)
                 ?? throw new PluginProtocolException($"{uri} returned an empty namespace status.");
         }
         catch (JsonException ex)
@@ -351,6 +369,18 @@ public sealed class PluginsPortalClient : IDisposable
             throw new PluginProtocolException($"{uri} returned invalid namespace JSON: {ex.Message}", ex);
         }
     }
+
+    /// <summary>
+    /// Validates and publishes a plugin version (manifest and archive) using the configured PAT.
+    /// </summary>
+    /// <param name="manifest">The plugin version manifest.</param>
+    /// <param name="archivePath">Local path to the <c>.tazel.tar.xz</c> archive.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public Task PushAsync(
+        PluginManifest manifest,
+        string archivePath,
+        CancellationToken cancellationToken = default) =>
+        PushAsync(manifest, archivePath, null, cancellationToken);
 
     /// <summary>
     /// Validates and publishes a plugin version (manifest, archive, and optional CycloneDX SBOM) using the configured PAT.
@@ -362,7 +392,7 @@ public sealed class PluginsPortalClient : IDisposable
     public async Task PushAsync(
         PluginManifest manifest,
         string archivePath,
-        string? sbomJson = null,
+        string? sbomJson,
         CancellationToken cancellationToken = default)
     {
         RequireToken();
@@ -374,7 +404,7 @@ public sealed class PluginsPortalClient : IDisposable
 
         var uri = BuildApiUri(
             $"v1/plugins/{Uri.EscapeDataString(manifest.Group)}/{Uri.EscapeDataString(manifest.Name)}/{Uri.EscapeDataString(manifest.Version)}");
-        var manifestJson = JsonSerializer.Serialize(manifest, PluginProtocolJsonContext.Default.PluginManifest);
+        var manifestJson = JsonSerializer.Serialize(manifest, PluginProtocolJson.Options);
 
         using var multipart = new MultipartFormDataContent();
         using var manifestContent = new StringContent(manifestJson, Encoding.UTF8, "application/json");
@@ -432,7 +462,7 @@ public sealed class PluginsPortalClient : IDisposable
 
         var uri = BuildApiUri(
             $"v1/plugins/{Uri.EscapeDataString(group)}/{Uri.EscapeDataString(name)}/{Uri.EscapeDataString(version)}/yank");
-        var payload = JsonSerializer.Serialize(new PluginYankRequest(reason.Trim()), PluginProtocolJsonContext.Default.PluginYankRequest);
+        var payload = JsonSerializer.Serialize(new PluginYankRequest(reason.Trim()), PluginProtocolJson.Options);
         using var request = CreateAuthenticatedRequest(HttpMethod.Post, uri);
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         request.Content = content;
@@ -548,7 +578,7 @@ public sealed class PluginsPortalClient : IDisposable
     {
         try
         {
-            return JsonSerializer.Deserialize(raw, PluginProtocolJsonContext.Default.PluginIndex)
+            return JsonSerializer.Deserialize<PluginIndex>(raw, PluginProtocolJson.Options)
                 ?? throw new PluginProtocolException($"{uri} returned an empty plugin index.");
         }
         catch (JsonException ex)
@@ -561,7 +591,7 @@ public sealed class PluginsPortalClient : IDisposable
     {
         try
         {
-            return JsonSerializer.Deserialize(raw, PluginProtocolJsonContext.Default.PluginManifest)
+            return JsonSerializer.Deserialize<PluginManifest>(raw, PluginProtocolJson.Options)
                 ?? throw new PluginProtocolException($"{uri} is not a valid plugin manifest.");
         }
         catch (JsonException ex)

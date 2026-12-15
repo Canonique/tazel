@@ -4,21 +4,20 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 using NuGet.Versioning;
 using Progmasoft.Tazel.Packaging.Spdx;
 
 namespace Progmasoft.Tazel.Portal.ModulesProtocol;
 
 /// <summary>Validation, path containment, and version selection rules for Tazel Portal Modules.</summary>
-public static partial class ModuleProtocolValidation
+public static class ModuleProtocolValidation
 {
     /// <summary>Validates a reverse-DNS module group such as <c>com.example</c>.</summary>
     /// <param name="group">The group to validate.</param>
     /// <exception cref="ModuleProtocolException">The group is null or invalid.</exception>
     public static void ValidateGroup(string group)
     {
-        if (string.IsNullOrEmpty(group) || !GroupPattern().IsMatch(group))
+        if (!IsValidGroup(group))
         {
             throw new ModuleProtocolException(
                 $"'{group}' is not a valid module group: lower-case segments joined by dots, such as com.example.");
@@ -30,7 +29,7 @@ public static partial class ModuleProtocolValidation
     /// <exception cref="ModuleProtocolException">The name is null, empty, a dot-segment, or has invalid characters.</exception>
     public static void ValidateName(string name)
     {
-        if (string.IsNullOrEmpty(name) || name is "." or ".." || !NamePattern().IsMatch(name))
+        if (string.IsNullOrEmpty(name) || name is "." or ".." || !IsValidName(name))
         {
             throw new ModuleProtocolException(
                 $"'{name}' is not a valid module name: letters, digits, and _ + . - only.");
@@ -55,7 +54,7 @@ public static partial class ModuleProtocolValidation
     public static void ValidateSha256(string sha256, string context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (string.IsNullOrEmpty(sha256) || !Sha256Pattern().IsMatch(sha256))
+        if (!IsLowerHex64(sha256))
         {
             throw new ModuleProtocolException($"{context}: '{sha256}' is not a 64-character lowercase SHA-256 hex digest.");
         }
@@ -365,28 +364,28 @@ public static partial class ModuleProtocolValidation
                 throw new ModuleProtocolException($"manifest.files[{file.Role}]: file size must be positive.");
             }
 
-            switch (file.Role)
+            if (string.Equals(file.Role, ModuleProtocolConstants.ArchiveFileRole, StringComparison.Ordinal))
             {
-                case ModuleProtocolConstants.ArchiveFileRole:
-                    archiveCount++;
-                    if (!path.EndsWith(ModuleProtocolConstants.ArchiveExtension, StringComparison.Ordinal))
-                    {
-                        throw new ModuleProtocolException(
-                            $"Module archive path '{path}' must end with '{ModuleProtocolConstants.ArchiveExtension}'.");
-                    }
+                archiveCount++;
+                if (!path.EndsWith(ModuleProtocolConstants.ArchiveExtension, StringComparison.Ordinal))
+                {
+                    throw new ModuleProtocolException(
+                        $"Module archive path '{path}' must end with '{ModuleProtocolConstants.ArchiveExtension}'.");
+                }
 
-                    if (file.Size > ModuleProtocolConstants.MaxArchiveSizeBytes)
-                    {
-                        throw new ModuleProtocolException(
-                            $"Module archive size {file.Size} exceeds the {ModuleProtocolConstants.MaxArchiveSizeBytes}-byte limit.");
-                    }
-
-                    break;
-                case ModuleProtocolConstants.SbomFileRole:
-                    sbomCount++;
-                    break;
-                default:
-                    throw new ModuleProtocolException($"Unknown module manifest file role '{file.Role}'.");
+                if (file.Size > ModuleProtocolConstants.MaxArchiveSizeBytes)
+                {
+                    throw new ModuleProtocolException(
+                        $"Module archive size {file.Size} exceeds the {ModuleProtocolConstants.MaxArchiveSizeBytes}-byte limit.");
+                }
+            }
+            else if (string.Equals(file.Role, ModuleProtocolConstants.SbomFileRole, StringComparison.Ordinal))
+            {
+                sbomCount++;
+            }
+            else
+            {
+                throw new ModuleProtocolException($"Unknown module manifest file role '{file.Role}'.");
             }
         }
 
@@ -401,12 +400,70 @@ public static partial class ModuleProtocolValidation
         }
     }
 
-    [GeneratedRegex("^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex GroupPattern();
+    private static bool IsValidGroup(string? group)
+    {
+        if (string.IsNullOrEmpty(group))
+        {
+            return false;
+        }
 
-    [GeneratedRegex("^[A-Za-z0-9_+.-]+$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex NamePattern();
+        var startOfSegment = true;
+        foreach (var ch in group)
+        {
+            if (ch == '.')
+            {
+                if (startOfSegment)
+                {
+                    return false;
+                }
 
-    [GeneratedRegex("^[0-9a-f]{64}$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex Sha256Pattern();
+                startOfSegment = true;
+                continue;
+            }
+
+            var valid = startOfSegment
+                ? ch is >= 'a' and <= 'z'
+                : ch is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_';
+            if (!valid)
+            {
+                return false;
+            }
+
+            startOfSegment = false;
+        }
+
+        return !startOfSegment;
+    }
+
+    private static bool IsValidName(string name)
+    {
+        foreach (var ch in name)
+        {
+            var valid = ch is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_' or '+' or '.' or '-';
+            if (!valid)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsLowerHex64(string? sha256)
+    {
+        if (sha256 is null || sha256.Length != 64)
+        {
+            return false;
+        }
+
+        foreach (var ch in sha256)
+        {
+            if (ch is not ((>= '0' and <= '9') or (>= 'a' and <= 'f')))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }

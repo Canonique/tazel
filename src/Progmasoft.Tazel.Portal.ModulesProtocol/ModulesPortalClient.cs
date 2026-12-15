@@ -26,18 +26,24 @@ public sealed class ModulesPortalClient : IDisposable
     private readonly HttpClient _http;
     private readonly string? _token;
 
+    /// <summary>Creates a client targeting the default Tazel Portal Modules addresses.</summary>
+    public ModulesPortalClient()
+        : this(null, null, null, null, null)
+    {
+    }
+
     /// <summary>Creates a client for a module repository and optional authenticated push/yank API.</summary>
-    /// <param name="repositoryAddress">Repository base address (defaults to <see cref="ModuleProtocolConstants.DefaultRepositoryAddress"/>).</param>
-    /// <param name="apiAddress">Authenticated API base address (defaults to <see cref="ModuleProtocolConstants.DefaultApiAddress"/>).</param>
+    /// <param name="repositoryAddress">Repository base address (defaults to <see cref="ModuleProtocolConstants.DefaultRepositoryAddress"/> when null).</param>
+    /// <param name="apiAddress">Authenticated API base address (defaults to <see cref="ModuleProtocolConstants.DefaultApiAddress"/> when null).</param>
     /// <param name="handler">Optional custom <see cref="HttpMessageHandler"/> for testing or proxy configuration.</param>
     /// <param name="token">Optional Personal Access Token for authenticated API calls.</param>
     /// <param name="userAgent">Optional User-Agent header value.</param>
     public ModulesPortalClient(
-        Uri? repositoryAddress = null,
-        Uri? apiAddress = null,
-        HttpMessageHandler? handler = null,
-        string? token = null,
-        string? userAgent = null)
+        Uri? repositoryAddress,
+        Uri? apiAddress,
+        HttpMessageHandler? handler,
+        string? token,
+        string? userAgent)
     {
         RepositoryAddress = NormalizeBaseAddress(repositoryAddress ?? ModuleProtocolConstants.DefaultRepositoryAddress, "repository");
         ApiAddress = NormalizeBaseAddress(apiAddress ?? ModuleProtocolConstants.DefaultApiAddress, "API");
@@ -85,6 +91,18 @@ public sealed class ModulesPortalClient : IDisposable
     }
 
     /// <summary>
+    /// Fetches and validates <c>&lt;group&gt;/&lt;name&gt;/index.json</c>, returning <see langword="null"/> on 404.
+    /// </summary>
+    /// <param name="group">The module's group.</param>
+    /// <param name="name">The module's name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public Task<ModuleIndexFetchResult?> GetIndexAsync(
+        string group,
+        string name,
+        CancellationToken cancellationToken = default) =>
+        GetIndexAsync(group, name, null, cancellationToken);
+
+    /// <summary>
     /// Fetches and validates <c>&lt;group&gt;/&lt;name&gt;/index.json</c>, returning <see langword="null"/> on 404
     /// or a <c>NotModified</c> result on 304 when <paramref name="etag"/> matches.
     /// </summary>
@@ -95,7 +113,7 @@ public sealed class ModulesPortalClient : IDisposable
     public async Task<ModuleIndexFetchResult?> GetIndexAsync(
         string group,
         string name,
-        string? etag = null,
+        string? etag,
         CancellationToken cancellationToken = default)
     {
         var path = IndexPath(group, name);
@@ -343,7 +361,7 @@ public sealed class ModulesPortalClient : IDisposable
         var raw = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return JsonSerializer.Deserialize(raw, ModuleProtocolJsonContext.Default.ModuleNamespaceStatus)
+            return JsonSerializer.Deserialize<ModuleNamespaceStatus>(raw, ModuleProtocolJson.Options)
                 ?? throw new ModuleProtocolException($"{uri} returned an empty namespace status.");
         }
         catch (JsonException ex)
@@ -351,6 +369,18 @@ public sealed class ModulesPortalClient : IDisposable
             throw new ModuleProtocolException($"{uri} returned invalid namespace JSON: {ex.Message}", ex);
         }
     }
+
+    /// <summary>
+    /// Validates and publishes a module version (manifest and archive) using the configured PAT.
+    /// </summary>
+    /// <param name="manifest">The module version manifest.</param>
+    /// <param name="archivePath">Local path to the <c>.tazel.tar.xz</c> archive.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public Task PushAsync(
+        ModuleManifest manifest,
+        string archivePath,
+        CancellationToken cancellationToken = default) =>
+        PushAsync(manifest, archivePath, null, cancellationToken);
 
     /// <summary>
     /// Validates and publishes a module version (manifest, archive, and optional CycloneDX SBOM) using the configured PAT.
@@ -362,7 +392,7 @@ public sealed class ModulesPortalClient : IDisposable
     public async Task PushAsync(
         ModuleManifest manifest,
         string archivePath,
-        string? sbomJson = null,
+        string? sbomJson,
         CancellationToken cancellationToken = default)
     {
         RequireToken();
@@ -374,7 +404,7 @@ public sealed class ModulesPortalClient : IDisposable
 
         var uri = BuildApiUri(
             $"v1/modules/{Uri.EscapeDataString(manifest.Group)}/{Uri.EscapeDataString(manifest.Name)}/{Uri.EscapeDataString(manifest.Version)}");
-        var manifestJson = JsonSerializer.Serialize(manifest, ModuleProtocolJsonContext.Default.ModuleManifest);
+        var manifestJson = JsonSerializer.Serialize(manifest, ModuleProtocolJson.Options);
 
         using var multipart = new MultipartFormDataContent();
         using var manifestContent = new StringContent(manifestJson, Encoding.UTF8, "application/json");
@@ -432,7 +462,7 @@ public sealed class ModulesPortalClient : IDisposable
 
         var uri = BuildApiUri(
             $"v1/modules/{Uri.EscapeDataString(group)}/{Uri.EscapeDataString(name)}/{Uri.EscapeDataString(version)}/yank");
-        var payload = JsonSerializer.Serialize(new ModuleYankRequest(reason.Trim()), ModuleProtocolJsonContext.Default.ModuleYankRequest);
+        var payload = JsonSerializer.Serialize(new ModuleYankRequest(reason.Trim()), ModuleProtocolJson.Options);
         using var request = CreateAuthenticatedRequest(HttpMethod.Post, uri);
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         request.Content = content;
@@ -548,7 +578,7 @@ public sealed class ModulesPortalClient : IDisposable
     {
         try
         {
-            return JsonSerializer.Deserialize(raw, ModuleProtocolJsonContext.Default.ModuleIndex)
+            return JsonSerializer.Deserialize<ModuleIndex>(raw, ModuleProtocolJson.Options)
                 ?? throw new ModuleProtocolException($"{uri} returned an empty module index.");
         }
         catch (JsonException ex)
@@ -561,7 +591,7 @@ public sealed class ModulesPortalClient : IDisposable
     {
         try
         {
-            return JsonSerializer.Deserialize(raw, ModuleProtocolJsonContext.Default.ModuleManifest)
+            return JsonSerializer.Deserialize<ModuleManifest>(raw, ModuleProtocolJson.Options)
                 ?? throw new ModuleProtocolException($"{uri} returned an empty module manifest.");
         }
         catch (JsonException ex)

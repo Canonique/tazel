@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Progmasoft.Tazel.Portal.ModulesProtocol;
@@ -17,25 +18,25 @@ public static class ModuleProtocolConstants
     public static Uri DefaultApiAddress { get; } = new("https://api.tazel.net");
 
     /// <summary>The JSON Schema identifier for a module's <c>index.json</c>.</summary>
-    public const string IndexSchema = "https://schemastore.progmasoft.com/tazel-module-index.json";
+    public static string IndexSchema => "https://schemastore.progmasoft.com/tazel-module-index.json";
 
     /// <summary>The JSON Schema identifier for a module version's <c>manifest.json</c>.</summary>
-    public const string ManifestSchema = "https://schemastore.progmasoft.com/tazel-module-manifest.json";
+    public static string ManifestSchema => "https://schemastore.progmasoft.com/tazel-module-manifest.json";
 
     /// <summary>The current schema version of module indexes and manifests.</summary>
-    public const int CurrentSchemaVersion = 1;
+    public static int CurrentSchemaVersion => 1;
 
     /// <summary>Maximum allowed compressed archive size on Tazel Portal Modules (30 MiB).</summary>
-    public const long MaxArchiveSizeBytes = 30L * 1024 * 1024;
+    public static long MaxArchiveSizeBytes => 30L * 1024 * 1024;
 
     /// <summary>The manifest file role identifying the module source archive.</summary>
-    public const string ArchiveFileRole = "archive";
+    public static string ArchiveFileRole => "archive";
 
     /// <summary>The manifest file role identifying the CycloneDX SBOM.</summary>
-    public const string SbomFileRole = "sbom";
+    public static string SbomFileRole => "sbom";
 
     /// <summary>The required file extension for a module archive.</summary>
-    public const string ArchiveExtension = ".tazel.tar.xz";
+    public static string ArchiveExtension => ".tazel.tar.xz";
 }
 
 /// <summary>A module dependency declared by a module version.</summary>
@@ -169,13 +170,14 @@ public sealed record ModuleNamespaceStatus(
     [property: JsonPropertyName("allowed")] bool Allowed,
     [property: JsonPropertyName("reason")] string? Reason);
 
-/// <summary>Source-generated JSON serialization context for <c>Progmasoft.Tazel.Portal.ModulesProtocol</c>.</summary>
-[JsonSourceGenerationOptions(
-    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    PropertyNameCaseInsensitive = false,
-    WriteIndented = false)]
-[JsonSerializable(typeof(ModuleIndex))]
-[JsonSerializable(typeof(ModuleManifest))]
-[JsonSerializable(typeof(ModuleYankRequest))]
-[JsonSerializable(typeof(ModuleNamespaceStatus))]
-public sealed partial class ModuleProtocolJsonContext : JsonSerializerContext;
+/// <summary>Shared JSON serialization options for <c>Progmasoft.Tazel.Portal.ModulesProtocol</c>.</summary>
+public static class ModuleProtocolJson
+{
+    /// <summary>Default <see cref="JsonSerializerOptions"/> matching Tazel Portal Modules JSON contracts.</summary>
+    public static JsonSerializerOptions Options { get; } = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNameCaseInsensitive = false,
+        WriteIndented = false,
+    };
+}

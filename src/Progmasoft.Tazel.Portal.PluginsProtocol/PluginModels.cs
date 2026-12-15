@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Progmasoft.Tazel.Portal.PluginsProtocol;
@@ -17,25 +18,25 @@ public static class PluginProtocolConstants
     public static Uri DefaultApiAddress { get; } = new("https://api.tazel.net");
 
     /// <summary>The JSON Schema identifier for a plugin's <c>index.json</c>.</summary>
-    public const string IndexSchema = "https://schemastore.progmasoft.com/tazel-plugin-index.json";
+    public static string IndexSchema => "https://schemastore.progmasoft.com/tazel-plugin-index.json";
 
     /// <summary>The JSON Schema identifier for a plugin version's <c>manifest.json</c>.</summary>
-    public const string ManifestSchema = "https://schemastore.progmasoft.com/tazel-plugin-manifest.json";
+    public static string ManifestSchema => "https://schemastore.progmasoft.com/tazel-plugin-manifest.json";
 
     /// <summary>The current schema version of plugin indexes and manifests.</summary>
-    public const int CurrentSchemaVersion = 1;
+    public static int CurrentSchemaVersion => 1;
 
     /// <summary>Maximum allowed compressed archive size on Tazel Portal Plugins (30 MiB).</summary>
-    public const long MaxArchiveSizeBytes = 30L * 1024 * 1024;
+    public static long MaxArchiveSizeBytes => 30L * 1024 * 1024;
 
     /// <summary>The manifest file role identifying the plugin archive.</summary>
-    public const string ArchiveFileRole = "archive";
+    public static string ArchiveFileRole => "archive";
 
     /// <summary>The manifest file role identifying the CycloneDX SBOM.</summary>
-    public const string SbomFileRole = "sbom";
+    public static string SbomFileRole => "sbom";
 
     /// <summary>The required file extension for a plugin archive.</summary>
-    public const string ArchiveExtension = ".tazel.tar.xz";
+    public static string ArchiveExtension => ".tazel.tar.xz";
 }
 
 /// <summary>A plugin dependency declared by a plugin version.</summary>
@@ -173,13 +174,14 @@ public sealed record PluginNamespaceStatus(
     [property: JsonPropertyName("allowed")] bool Allowed,
     [property: JsonPropertyName("reason")] string? Reason);
 
-/// <summary>Source-generated JSON serialization context for <c>Progmasoft.Tazel.Portal.PluginsProtocol</c>.</summary>
-[JsonSourceGenerationOptions(
-    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    PropertyNameCaseInsensitive = false,
-    WriteIndented = false)]
-[JsonSerializable(typeof(PluginIndex))]
-[JsonSerializable(typeof(PluginManifest))]
-[JsonSerializable(typeof(PluginYankRequest))]
-[JsonSerializable(typeof(PluginNamespaceStatus))]
-public sealed partial class PluginProtocolJsonContext : JsonSerializerContext;
+/// <summary>Shared JSON serialization options for <c>Progmasoft.Tazel.Portal.PluginsProtocol</c>.</summary>
+public static class PluginProtocolJson
+{
+    /// <summary>Default <see cref="JsonSerializerOptions"/> matching Tazel Portal Plugins JSON contracts.</summary>
+    public static JsonSerializerOptions Options { get; } = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNameCaseInsensitive = false,
+        WriteIndented = false,
+    };
+}
