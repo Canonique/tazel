@@ -99,7 +99,7 @@ public sealed class PluginsPortalClient : IDisposable
     public Task<PluginIndexFetchResult?> GetIndexAsync(
         string group,
         string name,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken) =>
         GetIndexAsync(group, name, null, cancellationToken);
 
     /// <summary>
@@ -114,7 +114,7 @@ public sealed class PluginsPortalClient : IDisposable
         string group,
         string name,
         string? etag,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         var path = IndexPath(group, name);
         var uri = BuildRepositoryUri(path);
