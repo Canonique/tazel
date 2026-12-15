@@ -33,6 +33,7 @@ internal static class ShellCompletion
         "--noproject-options",
         "--nooptions",
         "--message-format",
+        "--message-language",
         "--help",
         "-h",
     ];
@@ -200,6 +201,12 @@ internal static class ShellCompletion
                         COMPREPLY=( $(compgen -P "${prefix}${sep}" -W "rich-stdio script-friendly-stdio jsonl xml" -- "${cur#*[:=]}") )
                         return 0
                         ;;
+                    --message-language=*|--message-language:*)
+                        local prefix="${cur%%[:=]*}"
+                        local sep="${cur:${#prefix}:1}"
+                        COMPREPLY=( $(compgen -P "${prefix}${sep}" -W "auto en-us fr-fr pt-br de-de ko-kr zu-za en-au ru-ru" -- "${cur#*[:=]}") )
+                        return 0
+                        ;;
                     --mode=*|--mode:*)
                         local prefix="${cur%%[:=]*}"
                         local sep="${cur:${#prefix}:1}"
@@ -234,6 +241,10 @@ internal static class ShellCompletion
                         COMPREPLY=( $(compgen -W "rich-stdio script-friendly-stdio jsonl xml" -- "$cur") )
                         return 0
                         ;;
+                    --message-language)
+                        COMPREPLY=( $(compgen -W "auto en-us fr-fr pt-br de-de ko-kr zu-za en-au ru-ru" -- "$cur") )
+                        return 0
+                        ;;
                     --mode)
                         COMPREPLY=( $(compgen -W "debug release" -- "$cur") )
                         return 0
@@ -258,7 +269,7 @@ internal static class ShellCompletion
                 local i
                 for (( i = 1; i < COMP_CWORD; i++ )); do
                     case "${COMP_WORDS[i]}" in
-                        --color|--progress|--dotnet-settings|--message-format|--mode|--platform|--jobs|--feature|--nofeature|--compiler-options|--c-compiler-options|--cpp-compiler-options|--linker-options|--zig-compiler-options|--remote-cache|--remote-executor|--remote-download-outputs|--remote-jobs|--output|--output-dir|-o|--algorithm)
+                        --color|--progress|--dotnet-settings|--message-format|--message-language|--mode|--platform|--jobs|--feature|--nofeature|--compiler-options|--c-compiler-options|--cpp-compiler-options|--linker-options|--zig-compiler-options|--remote-cache|--remote-executor|--remote-download-outputs|--remote-jobs|--output|--output-dir|-o|--algorithm)
                             (( i++ ))
                             ;;
                         -*) ;;
@@ -364,7 +375,7 @@ internal static class ShellCompletion
                 COMPREPLY=( $(compgen -W "$words" -- "$cur") )
                 if (( ${#COMPREPLY[@]} == 1 )); then
                     case "${COMPREPLY[0]}" in
-                        --color|--progress|--dotnet-settings|--message-format|--mode|--platform|--jobs|--feature|--nofeature|--compiler-options|--c-compiler-options|--cpp-compiler-options|--linker-options|--zig-compiler-options|--output|--output-dir|--algorithm)
+                        --color|--progress|--dotnet-settings|--message-format|--message-language|--mode|--platform|--jobs|--feature|--nofeature|--compiler-options|--c-compiler-options|--cpp-compiler-options|--linker-options|--zig-compiler-options|--output|--output-dir|--algorithm)
                             compopt -o nospace 2>/dev/null || true
                             ;;
                     esac
@@ -403,6 +414,7 @@ internal static class ShellCompletion
         sb.AppendLine("        '--noproject-options[Do not read the project tazel_options.txt files]'");
         sb.AppendLine("        '--nooptions[Read no tazel_options.txt]'");
         sb.AppendLine("        '--message-format[Message output format]:format:(rich-stdio script-friendly-stdio jsonl xml)'");
+        sb.AppendLine("        '--message-language[Message language]:language:(auto en-us fr-fr pt-br de-de ko-kr zu-za en-au ru-ru)'");
         sb.AppendLine("        '(-h --help)'{-h,--help}'[Show help]'");
         sb.AppendLine("    )");
         sb.AppendLine();

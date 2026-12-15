@@ -601,6 +601,8 @@ internal static class Help
           --nooptions                   read no tazel_options.txt
           --message-format rich-stdio|script-friendly-stdio|jsonl|xml
                                         how messages are printed; default: rich-stdio
+          --message-language auto|en-us|fr-fr|pt-br|de-de|ko-kr|zu-za|en-au|ru-ru
+                                        language of messages; default: auto (system locale, fallback en-us)
           --help, -h                    the help of the command
         """;
 

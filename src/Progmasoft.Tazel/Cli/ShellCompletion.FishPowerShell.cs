@@ -39,7 +39,7 @@ internal static class FishPowerShellCompletions
         sb.AppendLine("            continue");
         sb.AppendLine("        end");
         sb.AppendLine("        switch $t");
-        sb.AppendLine("            case --color --progress --dotnet-settings --message-format --mode --platform --jobs --feature --nofeature --compiler-options --c-compiler-options --cpp-compiler-options --linker-options --zig-compiler-options --output --output-dir -o --algorithm");
+        sb.AppendLine("            case --color --progress --dotnet-settings --message-format --message-language --mode --platform --jobs --feature --nofeature --compiler-options --c-compiler-options --cpp-compiler-options --linker-options --zig-compiler-options --output --output-dir -o --algorithm");
         sb.AppendLine("                set skip 1");
         sb.AppendLine("                continue");
         sb.AppendLine("            case '-*'");
@@ -69,6 +69,7 @@ internal static class FishPowerShellCompletions
         sb.AppendLine("complete -c tazel -l noproject-options -d 'Do not read the project tazel_options.txt files'");
         sb.AppendLine("complete -c tazel -l nooptions -d 'Read no tazel_options.txt'");
         AppendFishValueOption(sb, null, "message-format", "rich-stdio script-friendly-stdio jsonl xml", "Message output format");
+        AppendFishValueOption(sb, null, "message-language", "auto en-us fr-fr pt-br de-de ko-kr zu-za en-au ru-ru", "Message language");
         sb.AppendLine("complete -c tazel -s h -l help -d 'Show help'");
         sb.AppendLine();
         sb.AppendLine("# Commands");
@@ -181,7 +182,7 @@ internal static class FishPowerShellCompletions
                     $elements += $el.Extent.Text
                 }
 
-                $valueOpts = @('--color', '--progress', '--dotnet-settings', '--message-format', '--mode', '--platform', '--jobs', '--feature', '--nofeature', '--compiler-options', '--c-compiler-options', '--cpp-compiler-options', '--linker-options', '--zig-compiler-options', '--output', '--output-dir', '-o', '--algorithm')
+                $valueOpts = @('--color', '--progress', '--dotnet-settings', '--message-format', '--message-language', '--mode', '--platform', '--jobs', '--feature', '--nofeature', '--compiler-options', '--c-compiler-options', '--cpp-compiler-options', '--linker-options', '--zig-compiler-options', '--output', '--output-dir', '-o', '--algorithm')
                 $cmd = $null
                 $subcmd = $null
                 $skipNext = $false
@@ -222,6 +223,8 @@ internal static class FishPowerShellCompletions
                     $candidates = @('always', 'auto', 'never')
                 } elseif ($prev -eq '--message-format') {
                     $candidates = @('rich-stdio', 'script-friendly-stdio', 'jsonl', 'xml')
+                } elseif ($prev -eq '--message-language') {
+                    $candidates = @('auto', 'en-us', 'fr-fr', 'pt-br', 'de-de', 'ko-kr', 'zu-za', 'en-au', 'ru-ru')
                 } elseif ($prev -eq '--mode') {
                     $candidates = @('debug', 'release')
                 } elseif ($prev -eq '--algorithm') {

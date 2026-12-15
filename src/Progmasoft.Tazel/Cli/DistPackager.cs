@@ -121,11 +121,11 @@ internal static class DistPackager
             ? [(Name: bundleName, Targets: slice.Planned)]
             : slice.Planned.Select(entry => (Name: entry.Target.Label.Name, Targets: new List<(ProjectTarget Target, TargetProducts Products)> { entry })).ToList();
 
+        var context = new DistRunContext(outputDir, command, signingKey, timestamp, reporter, tazelVersion);
         var count = 0;
         foreach (var (artifactName, targets) in groups)
         {
-            await WriteOneArtifactAsync(
-                slice, artifactName, targets, outputDir, command, signingKey, timestamp, reporter, tazelVersion, cancel).ConfigureAwait(false);
+            await WriteOneArtifactAsync(slice, artifactName, targets, context, cancel).ConfigureAwait(false);
             count++;
         }
 
@@ -171,47 +171,54 @@ internal static class DistPackager
         return resolved;
     }
 
+    private sealed record DistRunContext(
+        string OutputDir,
+        DistCommand Command,
+        CacheKey? SigningKey,
+        DateTimeOffset Timestamp,
+        Reporter Reporter,
+        Version TazelVersion);
+
+    private sealed record CollectedDist(
+        List<DistEntry> Entries,
+        List<LoadedModule> Modules,
+        List<(string Name, string FilePath)> BundledLibraries,
+        bool MissingLicenseAllowed);
+
     private static async Task WriteOneArtifactAsync(
         Commands.MatrixSlice slice,
         string artifactName,
         IReadOnlyList<(ProjectTarget Target, TargetProducts Products)> targets,
-        string outputDir,
-        DistCommand command,
-        CacheKey? signingKey,
-        DateTimeOffset timestamp,
-        Reporter reporter,
-        Version tazelVersion,
+        DistRunContext context,
         CancellationToken cancel)
     {
         var version = slice.Workspace.Main.Info.Version.ToNormalizedString();
         var isWindows = slice.Platform.Os == Os.Windows;
         var baseName = $"{artifactName}-{version}-{slice.Platform.Name()}";
         var extension = isWindows ? ".zip" : ".tar.xz";
-        var archivePath = Path.Combine(outputDir, baseName + extension);
+        var archivePath = Path.Combine(context.OutputDir, baseName + extension);
 
-        var (entries, modules, bundledLibs, missingLicenseAllowed) =
-            await CollectEntriesAsync(slice, targets, isWindows, command.AllowMissingLicenseText, cancel).ConfigureAwait(false);
+        var collected = await CollectEntriesAsync(slice, targets, isWindows, context.Command.AllowMissingLicenseText, cancel)
+            .ConfigureAwait(false);
 
-        WriteArchiveFile(archivePath, baseName, entries, isWindows, timestamp);
-        if (command.CheckReproducible)
+        WriteArchiveFile(archivePath, baseName, collected.Entries, isWindows, context.Timestamp);
+        if (context.Command.CheckReproducible)
         {
-            VerifyReproducible(outputDir, baseName, extension, archivePath, entries, isWindows, timestamp);
+            VerifyReproducible(context.OutputDir, baseName, extension, archivePath, collected.Entries, isWindows, context.Timestamp);
         }
 
         var archiveSha256 = ComputeFileSha256(archivePath);
         await File.WriteAllTextAsync(archivePath + ".sha256sums", Sha256Sums.SumsLine(archivePath), cancel).ConfigureAwait(false);
 
-        var sbom = BuildSbom(
-            slice, artifactName, version, Path.GetFileName(archivePath), archiveSha256,
-            modules, bundledLibs, missingLicenseAllowed, tazelVersion);
+        var sbom = BuildSbom(slice, artifactName, version, Path.GetFileName(archivePath), archiveSha256, collected, context.TazelVersion);
         await File.WriteAllTextAsync(archivePath + ".cdx.json", DistSbom.Render(sbom), cancel).ConfigureAwait(false);
 
-        if (signingKey is not null)
+        if (context.SigningKey is not null)
         {
-            await WriteSignatureAsync(archivePath, signingKey, cancel).ConfigureAwait(false);
+            await WriteSignatureAsync(archivePath, context.SigningKey, cancel).ConfigureAwait(false);
         }
 
-        reporter.Status($"packaged {DisplayPath(archivePath, slice.Workspace.Main.Root)} ({entries.Count} files)");
+        context.Reporter.Status($"packaged {DisplayPath(archivePath, slice.Workspace.Main.Root)} ({collected.Entries.Count} files)");
     }
 
     private static void VerifyReproducible(
@@ -272,11 +279,7 @@ internal static class DistPackager
         }
     }
 
-    private static async Task<(
-        List<DistEntry> Entries,
-        List<LoadedModule> Modules,
-        List<(string Name, string FilePath)> BundledLibraries,
-        bool MissingLicenseAllowed)> CollectEntriesAsync(
+    private static async Task<CollectedDist> CollectEntriesAsync(
         Commands.MatrixSlice slice,
         IReadOnlyList<(ProjectTarget Target, TargetProducts Products)> targets,
         bool isWindows,
@@ -291,7 +294,7 @@ internal static class DistPackager
         }
 
         var missingLicenseAllowed = await state.AddLicensesAndNoticesAsync(allowMissingLicenseText, cancel).ConfigureAwait(false);
-        return (state.Entries, state.Modules, state.BundledLibraries, missingLicenseAllowed);
+        return new CollectedDist(state.Entries, state.Modules, state.BundledLibraries, missingLicenseAllowed);
     }
 
     private static DistSbomInput BuildSbom(
@@ -300,13 +303,11 @@ internal static class DistPackager
         string version,
         string archiveFileName,
         string archiveSha256,
-        IReadOnlyList<LoadedModule> modules,
-        IReadOnlyList<(string Name, string FilePath)> bundledLibs,
-        bool missingLicenseAllowed,
+        CollectedDist collected,
         Version tazelVersion)
     {
         var components = new List<DistSbomComponent>();
-        foreach (var mod in modules.OrderBy(m => $"{m.Info.Group}.{m.Info.Name}", StringComparer.Ordinal))
+        foreach (var mod in collected.Modules.OrderBy(m => $"{m.Info.Group}.{m.Info.Name}", StringComparer.Ordinal))
         {
             var modVer = mod.Info.Version.ToNormalizedString();
             components.Add(new DistSbomComponent(
@@ -319,7 +320,7 @@ internal static class DistPackager
                 $"pkg:generic/{mod.Info.Group}/{mod.Info.Name}@{modVer}"));
         }
 
-        foreach (var (libName, libPath) in bundledLibs.OrderBy(l => l.Name, StringComparer.Ordinal))
+        foreach (var (libName, libPath) in collected.BundledLibraries.OrderBy(l => l.Name, StringComparer.Ordinal))
         {
             components.Add(new DistSbomComponent(
                 "library",
@@ -346,7 +347,7 @@ internal static class DistPackager
             slice.Mode.ToString().ToLowerInvariant(),
             slice.Workspace.Main.Info.Definition.License,
             tazelVersion.ToString(3),
-            missingLicenseAllowed,
+            collected.MissingLicenseAllowed,
             components,
             toolchains);
     }

@@ -1240,14 +1240,9 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         var first = slices[0];
         var cacheSettings = first.Workspace.Main.Globals.cache?.Settings;
         var digests = new Digests();
-        var cacheRemote = RemoteOf(flags.NoRemote, flags.RemoteCache, cacheSettings?.Remote, "--remote-cache", flags.Remote);
-        var executorRemote = RemoteOf(flags.NoRemote, flags.RemoteExecutor, first.Workspace.Main.Globals.execution?.Settings.Remote,
-            "--remote-executor", flags.Remote);
-        using var remoteCache = cacheRemote is null ? null : RemoteServices.OpenStore(cacheRemote, flags.Remote, reporter.Warning);
-        var remoteActions = remoteCache is null ? null : RemoteActionsOf(remoteCache, cacheRemote!.Settings, digests);
-        using var executorClient = executorRemote is null
-            ? null
-            : RemoteServices.OpenReapi(executorRemote, flags.Remote.ExecHeaders, flags.Remote.Timeout, flags.Remote);
+        var (remoteCache, remoteActions) = OpenDistRemoteCache(flags, cacheSettings?.Remote, digests);
+        using var ownedRemoteCache = remoteCache;
+        using var executorClient = OpenDistReapiClient(flags, first.Workspace.Main.Globals.execution?.Settings.Remote);
         var execution = CreateDistRemoteExecution(executorClient, digests, flags);
         var reasons = new RebuildReasonLog();
         var timeline = new BuildTimeline();
@@ -1277,6 +1272,27 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
 
         return executor;
+    }
+
+    private (IRemoteStore? Store, RemoteActions? Actions) OpenDistRemoteCache(
+        BuildFlags flags, Dsl.Module.Prelude.Remote? settings, Digests digests)
+    {
+        var remote = RemoteOf(flags.NoRemote, flags.RemoteCache, settings, "--remote-cache", flags.Remote);
+        if (remote is null)
+        {
+            return (null, null);
+        }
+
+        var store = RemoteServices.OpenStore(remote, flags.Remote, reporter.Warning);
+        return (store, RemoteActionsOf(store, remote.Settings, digests));
+    }
+
+    private static ReapiClient? OpenDistReapiClient(BuildFlags flags, Dsl.Module.Prelude.Remote? settings)
+    {
+        var remote = RemoteOf(flags.NoRemote, flags.RemoteExecutor, settings, "--remote-executor", flags.Remote);
+        return remote is null
+            ? null
+            : RemoteServices.OpenReapi(remote, flags.Remote.ExecHeaders, flags.Remote.Timeout, flags.Remote);
     }
 
     private RemoteExecution? CreateDistRemoteExecution(ReapiClient? executorClient, Digests digests, BuildFlags flags) =>

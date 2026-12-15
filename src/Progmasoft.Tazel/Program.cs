@@ -56,20 +56,24 @@ internal static class Program
         }
         catch (CommandLineException error)
         {
-            using var early = new Reporter(CommandLine.FormatOf(arguments), output, When.Auto, quiet: false, When.Never);
+            var earlyFormat = CommandLine.FormatOf(arguments);
+            var earlyLanguage = MessageLanguages.ResolveEffective(CommandLine.LanguageOf(arguments), null, earlyFormat);
+            using var early = new Reporter(earlyFormat, output, When.Auto, quiet: false, When.Never, earlyLanguage);
             early.Error(ErrorCodes.CommandLine, error.Message, HelpFor(arguments), Jokes.ForCommandLine(error.Message));
             return UsageError;
         }
 
+        // Before anything reads tazel_options.txt, message-language and dotnet-settings included.
+        Dsl.Options.TazelOptionsFile.Skipped = command.SkippedOptions;
+        var configuredLanguage = TryReadConfiguredLanguage(directory);
+        var effectiveLanguage = MessageLanguages.ResolveEffective(command.Output.Language, configuredLanguage, command.Output.Format);
         using var reporter = new Reporter(command.Output.Format, output, command.Output.Color, command.Output.Quiet,
-            command.Output.Progress);
+            command.Output.Progress, effectiveLanguage);
         foreach (var warning in command.Warnings)
         {
             reporter.Warning(warning);
         }
 
-        // Before anything reads tazel_options.txt, the dotnet-settings of ApplyDotnetSettings included.
-        Dsl.Options.TazelOptionsFile.Skipped = command.SkippedOptions;
         try
         {
             ApplyDotnetSettings(command, directory);
@@ -195,6 +199,18 @@ internal static class Program
         }
 
         return null;
+    }
+
+    private static MessageLanguage? TryReadConfiguredLanguage(string directory)
+    {
+        try
+        {
+            return TazelOptionsFile.Effective(directory).Options.MessageLanguage;
+        }
+        catch (TazelOptionsException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Where to read about the command that was typed.</summary>
