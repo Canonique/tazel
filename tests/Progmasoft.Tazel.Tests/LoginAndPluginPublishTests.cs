@@ -89,7 +89,9 @@ public sealed class LoginAndPluginPublishTests
                 Assert.False(File.Exists(storePath));
             }
 
-            using (PortalCredentials.OverrideForTests(storePath, name => name == PortalCredentials.EnvironmentVariable ? envToken : null))
+            Assert.Equal("TAZEL_PAT_KEY", PortalCredentials.EnvironmentVariable);
+
+            using (PortalCredentials.OverrideForTests(storePath, name => name == "TAZEL_PAT_KEY" ? envToken : null))
             {
                 Assert.Equal(envToken, PortalCredentials.Resolve(LoopbackApi));
             }

@@ -134,12 +134,12 @@ internal static class PortalToken
 }
 
 /// <summary>
-/// Resolves, stores, and removes Portal Personal Access Tokens. Checks <c>TAZEL_TOKEN</c> first (for CI),
+/// Resolves, stores, and removes Portal Personal Access Tokens. Checks <c>TAZEL_PAT_KEY</c> first (for CI),
 /// then falls back to <c>$TAZEL_HOME/User/credentials</c> written with mode <c>0600</c> on Unix.
 /// </summary>
 internal static class PortalCredentials
 {
-    public const string EnvironmentVariable = "TAZEL_TOKEN";
+    public const string EnvironmentVariable = "TAZEL_PAT_KEY";
     public const string FileName = "credentials";
 
     private static readonly AsyncLocal<string?> StoreFileOverride = new();
@@ -163,7 +163,7 @@ internal static class PortalCredentials
         });
     }
 
-    /// <summary>Resolves a PAT for <paramref name="apiAddress"/>, preferring <c>TAZEL_TOKEN</c> over stored credentials.</summary>
+    /// <summary>Resolves a PAT for <paramref name="apiAddress"/>, preferring <c>TAZEL_PAT_KEY</c> over stored credentials.</summary>
     public static string? Resolve(Uri apiAddress)
     {
         ArgumentNullException.ThrowIfNull(apiAddress);
