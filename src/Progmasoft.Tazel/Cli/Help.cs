@@ -512,7 +512,8 @@ internal static class Help
 
             Reads a Personal Access Token (tazel_pat_...) from a masked prompt (* per character) or from standard
             input when redirected (`echo "$TOKEN" | tazel login`). Never pass a token as a command-line argument.
-            Stores the token in $TAZEL_HOME/User/credentials with mode 0600 on Unix. In CI, set TAZEL_TOKEN instead.
+            Stores the token in $TAZEL_HOME/User/credentials with mode 0600 on Unix. In CI, set TAZEL_PAT_KEY instead
+            (takes precedence over stored credentials).
             """),
         ["logout"] = new("tazel logout: remove the locally stored Tazel Portal Personal Access Token.", """
             tazel logout [--api <url>]
@@ -532,7 +533,7 @@ internal static class Help
                         is another plugin; --allow-programs lets its steps run programs through Tazel
               untrust   stops trusting a plugin, named by its group and name or its SHA-256
               trusted   lists the trusted plugins: id, version, SHA-256 and what each may do
-              push      publishes a plugin archive to Tazel Portal Plugins using your PAT (tazel login / TAZEL_TOKEN);
+              push      publishes a plugin archive to Tazel Portal Plugins using your PAT (TAZEL_PAT_KEY / tazel login);
                         use `-- --name.tazel.tar.xz` for filenames starting with `--`
               yank      withdraws a published plugin version with a mandatory --reason
               unyank    restores a yanked plugin version
