@@ -353,7 +353,7 @@ public sealed class ModulesPortalClient : IDisposable
     {
         RequireToken();
         ModuleProtocolValidation.ValidateGroup(group);
-        var uri = BuildApiUri($"v1/modules/namespaces/{Uri.EscapeDataString(group)}");
+        var uri = BuildApiUri($"v1/portal/namespaces/{Uri.EscapeDataString(group)}");
         using var request = CreateAuthenticatedRequest(HttpMethod.Get, uri);
         using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, uri, cancellationToken).ConfigureAwait(false);
@@ -402,8 +402,7 @@ public sealed class ModulesPortalClient : IDisposable
 
         var (archiveEntry, sbomEntry) = ValidateLocalPushInputs(manifest, archivePath, sbomJson);
 
-        var uri = BuildApiUri(
-            $"v1/modules/{Uri.EscapeDataString(manifest.Group)}/{Uri.EscapeDataString(manifest.Name)}/{Uri.EscapeDataString(manifest.Version)}");
+        var uri = BuildApiUri("v1/portal/modules/push");
         var manifestJson = JsonSerializer.Serialize(manifest, ModuleProtocolJson.Options);
 
         using var multipart = new MultipartFormDataContent();
@@ -460,9 +459,8 @@ public sealed class ModulesPortalClient : IDisposable
             throw new ModuleProtocolException("A non-empty public reason is required to yank a module version.");
         }
 
-        var uri = BuildApiUri(
-            $"v1/modules/{Uri.EscapeDataString(group)}/{Uri.EscapeDataString(name)}/{Uri.EscapeDataString(version)}/yank");
-        var payload = JsonSerializer.Serialize(new ModuleYankRequest(reason.Trim()), ModuleProtocolJson.Options);
+        var uri = BuildApiUri("v1/portal/modules/yank");
+        var payload = JsonSerializer.Serialize(new ModuleYankRequest(group, name, version, reason.Trim()), ModuleProtocolJson.Options);
         using var request = CreateAuthenticatedRequest(HttpMethod.Post, uri);
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         request.Content = content;
@@ -486,9 +484,11 @@ public sealed class ModulesPortalClient : IDisposable
         ModuleProtocolValidation.ValidateName(name);
         ModuleProtocolValidation.ValidateVersion(version);
 
-        var uri = BuildApiUri(
-            $"v1/modules/{Uri.EscapeDataString(group)}/{Uri.EscapeDataString(name)}/{Uri.EscapeDataString(version)}/unyank");
+        var uri = BuildApiUri("v1/portal/modules/unyank");
+        var payload = JsonSerializer.Serialize(new ModuleUnyankRequest(group, name, version), ModuleProtocolJson.Options);
         using var request = CreateAuthenticatedRequest(HttpMethod.Post, uri);
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        request.Content = content;
         using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, uri, cancellationToken).ConfigureAwait(false);
     }

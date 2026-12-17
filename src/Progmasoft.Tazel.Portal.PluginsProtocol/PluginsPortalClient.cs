@@ -353,7 +353,7 @@ public sealed class PluginsPortalClient : IDisposable
     {
         RequireToken();
         PluginProtocolValidation.ValidateGroup(group);
-        var uri = BuildApiUri($"v1/plugins/namespaces/{Uri.EscapeDataString(group)}");
+        var uri = BuildApiUri($"v1/portal/namespaces/{Uri.EscapeDataString(group)}");
         using var request = CreateAuthenticatedRequest(HttpMethod.Get, uri);
         using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, uri, cancellationToken).ConfigureAwait(false);
@@ -402,8 +402,7 @@ public sealed class PluginsPortalClient : IDisposable
 
         var (archiveEntry, sbomEntry) = ValidateLocalPushInputs(manifest, archivePath, sbomJson);
 
-        var uri = BuildApiUri(
-            $"v1/plugins/{Uri.EscapeDataString(manifest.Group)}/{Uri.EscapeDataString(manifest.Name)}/{Uri.EscapeDataString(manifest.Version)}");
+        var uri = BuildApiUri("v1/portal/plugins/push");
         var manifestJson = JsonSerializer.Serialize(manifest, PluginProtocolJson.Options);
 
         using var multipart = new MultipartFormDataContent();
@@ -460,9 +459,8 @@ public sealed class PluginsPortalClient : IDisposable
             throw new PluginProtocolException("A non-empty public reason is required to yank a plugin version.");
         }
 
-        var uri = BuildApiUri(
-            $"v1/plugins/{Uri.EscapeDataString(group)}/{Uri.EscapeDataString(name)}/{Uri.EscapeDataString(version)}/yank");
-        var payload = JsonSerializer.Serialize(new PluginYankRequest(reason.Trim()), PluginProtocolJson.Options);
+        var uri = BuildApiUri("v1/portal/plugins/yank");
+        var payload = JsonSerializer.Serialize(new PluginYankRequest(group, name, version, reason.Trim()), PluginProtocolJson.Options);
         using var request = CreateAuthenticatedRequest(HttpMethod.Post, uri);
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         request.Content = content;
@@ -486,9 +484,11 @@ public sealed class PluginsPortalClient : IDisposable
         PluginProtocolValidation.ValidateName(name);
         PluginProtocolValidation.ValidateVersion(version);
 
-        var uri = BuildApiUri(
-            $"v1/plugins/{Uri.EscapeDataString(group)}/{Uri.EscapeDataString(name)}/{Uri.EscapeDataString(version)}/unyank");
+        var uri = BuildApiUri("v1/portal/plugins/unyank");
+        var payload = JsonSerializer.Serialize(new PluginUnyankRequest(group, name, version), PluginProtocolJson.Options);
         using var request = CreateAuthenticatedRequest(HttpMethod.Post, uri);
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        request.Content = content;
         using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, uri, cancellationToken).ConfigureAwait(false);
     }
