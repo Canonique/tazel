@@ -160,10 +160,25 @@ public sealed record PluginDownloadResult(
     string Sha256,
     long Size);
 
-/// <summary>Request payload for yanking a published plugin version.</summary>
+/// <summary>Body of <c>POST /v1/portal/plugins/yank</c>: the version to yank and why.</summary>
+/// <param name="Group">The plugin's group.</param>
+/// <param name="Name">The plugin's name.</param>
+/// <param name="Version">The version to yank.</param>
 /// <param name="Reason">Required public reason explaining why the version is being yanked.</param>
 public sealed record PluginYankRequest(
+    [property: JsonPropertyName("group")] string Group,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("version")] string Version,
     [property: JsonPropertyName("reason")] string Reason);
+
+/// <summary>Body of <c>POST /v1/portal/plugins/unyank</c>: the version whose yank is reversed.</summary>
+/// <param name="Group">The plugin's group.</param>
+/// <param name="Name">The plugin's name.</param>
+/// <param name="Version">The version to restore.</param>
+public sealed record PluginUnyankRequest(
+    [property: JsonPropertyName("group")] string Group,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("version")] string Version);
 
 /// <summary>Response from the read-only namespace authorization check before pushing.</summary>
 /// <param name="Group">The namespace group that was checked.</param>

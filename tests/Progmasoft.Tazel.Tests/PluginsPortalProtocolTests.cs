@@ -332,21 +332,25 @@ public sealed class PluginsPortalProtocolTests
             [(HttpMethod.Get, "/com.example.plugins/sample/versions/1.0.0/com.example.plugins.sample-1.0.0.tazel.tar.xz")] = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archiveBytes) }),
             [(HttpMethod.Get, "/com.example.plugins/sample/versions/1.0.0/com.example.plugins.sample-1.0.0.cdx.json")] = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(sbomBytes) }),
             [(HttpMethod.Get, "/com.example.plugins/sample/index.json.sig")] = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ed25519:plugin-sig", Encoding.UTF8, "text/plain") }),
-            [(HttpMethod.Get, "/v1/plugins/namespaces/com.example.plugins")] = (_, _) => Task.FromResult(JsonResponse(JsonSerializer.Serialize(new PluginNamespaceStatus("com.example.plugins", true, null), PluginProtocolJson.Options))),
-            [(HttpMethod.Post, "/v1/plugins/com.example.plugins/sample/1.0.0")] = (_, _) =>
+            [(HttpMethod.Get, "/v1/portal/namespaces/com.example.plugins")] = (_, _) => Task.FromResult(JsonResponse(JsonSerializer.Serialize(new PluginNamespaceStatus("com.example.plugins", true, null), PluginProtocolJson.Options))),
+            [(HttpMethod.Post, "/v1/portal/plugins/push")] = (_, _) =>
             {
                 state.Pushed = true;
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created));
             },
-            [(HttpMethod.Post, "/v1/plugins/com.example.plugins/sample/1.0.0/yank")] = (_, _) =>
+            [(HttpMethod.Post, "/v1/portal/plugins/yank")] = async (req, ct) =>
             {
+                var yank = JsonSerializer.Deserialize<PluginYankRequest>(await req.Content!.ReadAsStringAsync(ct).ConfigureAwait(false), PluginProtocolJson.Options)!;
+                Assert.Equal(("com.example.plugins", "sample", "1.0.0"), (yank.Group, yank.Name, yank.Version));
                 state.Yanked = true;
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+                return new HttpResponseMessage(HttpStatusCode.OK);
             },
-            [(HttpMethod.Post, "/v1/plugins/com.example.plugins/sample/1.0.0/unyank")] = (_, _) =>
+            [(HttpMethod.Post, "/v1/portal/plugins/unyank")] = async (req, ct) =>
             {
+                var unyank = JsonSerializer.Deserialize<PluginUnyankRequest>(await req.Content!.ReadAsStringAsync(ct).ConfigureAwait(false), PluginProtocolJson.Options)!;
+                Assert.Equal(("com.example.plugins", "sample", "1.0.0"), (unyank.Group, unyank.Name, unyank.Version));
                 state.Unyanked = true;
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+                return new HttpResponseMessage(HttpStatusCode.OK);
             },
         };
 

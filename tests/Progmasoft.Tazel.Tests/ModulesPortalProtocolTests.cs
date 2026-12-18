@@ -332,24 +332,29 @@ public sealed class ModulesPortalProtocolTests
             [(HttpMethod.Get, "/com.example/dep/index.json.sig")] = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ed25519:sig-bytes", Encoding.UTF8, "text/plain") }),
             [(HttpMethod.Get, "/com.example/dep/versions/0.9.0/com.example.dep-0.9.0.tazel.tar.xz")] = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archiveBytes) }),
             [(HttpMethod.Get, "/com.example/dep/versions/0.9.0/com.example.dep-0.9.0.cdx.json")] = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(sbomBytes) }),
-            [(HttpMethod.Get, "/v1/modules/namespaces/com.example")] = (_, _) => Task.FromResult(JsonResponse(JsonSerializer.Serialize(new ModuleNamespaceStatus("com.example", true, null), ModuleProtocolJson.Options))),
-            [(HttpMethod.Post, "/v1/modules/com.example/dep/0.9.0")] = async (req, ct) =>
+            [(HttpMethod.Get, "/v1/portal/namespaces/com.example")] = (_, _) => Task.FromResult(JsonResponse(JsonSerializer.Serialize(new ModuleNamespaceStatus("com.example", true, null), ModuleProtocolJson.Options))),
+            [(HttpMethod.Post, "/v1/portal/modules/push")] = async (req, ct) =>
             {
                 state.PushedAuth = req.Headers.Authorization?.ToString() ?? "";
                 var body = await req.Content!.ReadAsStringAsync(ct).ConfigureAwait(false);
                 Assert.Contains("manifest.json", body, StringComparison.Ordinal);
                 return new HttpResponseMessage(HttpStatusCode.Created);
             },
-            [(HttpMethod.Post, "/v1/modules/com.example/dep/0.9.0/yank")] = async (req, ct) =>
+            [(HttpMethod.Post, "/v1/portal/modules/yank")] = async (req, ct) =>
             {
                 var body = await req.Content!.ReadAsStringAsync(ct).ConfigureAwait(false);
-                state.YankedReason = JsonSerializer.Deserialize<ModuleYankRequest>(body, ModuleProtocolJson.Options)!.Reason;
+                var yank = JsonSerializer.Deserialize<ModuleYankRequest>(body, ModuleProtocolJson.Options)!;
+                Assert.Equal(("com.example", "dep", "0.9.0"), (yank.Group, yank.Name, yank.Version));
+                state.YankedReason = yank.Reason;
                 return new HttpResponseMessage(HttpStatusCode.OK);
             },
-            [(HttpMethod.Post, "/v1/modules/com.example/dep/0.9.0/unyank")] = (_, _) =>
+            [(HttpMethod.Post, "/v1/portal/modules/unyank")] = async (req, ct) =>
             {
+                var body = await req.Content!.ReadAsStringAsync(ct).ConfigureAwait(false);
+                var unyank = JsonSerializer.Deserialize<ModuleUnyankRequest>(body, ModuleProtocolJson.Options)!;
+                Assert.Equal(("com.example", "dep", "0.9.0"), (unyank.Group, unyank.Name, unyank.Version));
                 state.UnyankedCalled = true;
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+                return new HttpResponseMessage(HttpStatusCode.OK);
             },
         };
 

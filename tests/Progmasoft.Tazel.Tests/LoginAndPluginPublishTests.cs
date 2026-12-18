@@ -215,9 +215,9 @@ public sealed class LoginAndPluginPublishTests
                 Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "yank", "bad-id@1.0.0", false, Reason: "x", ApiAddress: LoopbackApi), ct));
             }
 
-            Assert.Contains("POST /v1/plugins/com.example.plugins/sample/1.0.0", seen);
-            Assert.Contains("POST /v1/plugins/com.example.plugins/sample/1.0.0/yank", seen);
-            Assert.Contains("POST /v1/plugins/com.example.plugins/sample/1.0.0/unyank", seen);
+            Assert.Contains("POST /v1/portal/plugins/push", seen);
+            Assert.Contains("POST /v1/portal/plugins/yank", seen);
+            Assert.Contains("POST /v1/portal/plugins/unyank", seen);
 
             Assert.Throws<PluginProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample"));
             Assert.Throws<PluginProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample@1.0.0@extra"));
