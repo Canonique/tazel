@@ -114,7 +114,7 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
 
         var version = tazel.ToString(3);
         var name = $"tazel-microvm-{version}-x86_64.tazel.tar.xz";
-        var url = $"https://github.com/Progmasoft/tazel/releases/download/tazel-{version}/{name}";
+        var url = $"https://github.com/Canonique/tazel/releases/download/tazel-{version}/{name}";
         status($"fetching the MicroVM image {name}");
         var downloads = directory + ".download";
         Directory.CreateDirectory(downloads);
