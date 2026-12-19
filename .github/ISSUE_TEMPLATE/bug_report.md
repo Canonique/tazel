@@ -10,10 +10,10 @@ SPDX-License-Identifier: MIT
 -->
 
 Before filing, check the latest commit on `main` and the
-[documentation](https://github.com/Progmasoft/tazel/tree/main/docs).
+[documentation](https://github.com/Canonique/tazel/tree/main/docs).
 Please do not post tokens, private keys, or private build data.
-Send security vulnerabilities privately to `support@progmasoft.com` or through
-GitHub Security Advisories.
+Report security vulnerabilities privately through GitHub's private vulnerability
+reporting (the Security tab, "Report a vulnerability") or to `contact@canonique.co`.
 
 ## Affected surface
 
