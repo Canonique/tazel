@@ -63,11 +63,11 @@ Plugin managers are supported directly from this repository:
 
 - **Oh My Zsh:** clone into `$ZSH_CUSTOM/plugins/tazel` and add `tazel` to `plugins=(...)` in `~/.zshrc`:
   ```sh
-  git clone https://github.com/Progmasoft/tazel.git "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/tazel"
+  git clone https://github.com/Canonique/tazel.git "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/tazel"
   ```
 - **Fisher (Fish):**
   ```fish
-  fisher install Progmasoft/tazel
+  fisher install Canonique/tazel
   ```
 
 ## Options

@@ -20,7 +20,7 @@ Tazel ships with the libraries below. Their licenses are in [LICENSES/](LICENSES
 | [Grpc.Net.Client](https://github.com/grpc/grpc-dotnet) and Grpc.Core.Api | Apache-2.0 | Copyright 2019 The gRPC Authors |
 | [AWSSDK.S3](https://github.com/aws/aws-sdk-net) and AWSSDK.Core | Apache-2.0 | Copyright Amazon.com, Inc. or its affiliates |
 | [StackExchange.Redis](https://github.com/StackExchange/StackExchange.Redis) and RESPite | MIT | Copyright (c) 2014 Stack Exchange |
-| [Progmasoft.LibZstd.NET](https://github.com/Progmasoft/libzstd.net) and Progmasoft.InvokeLibZstd.NET | BSD-3-Clause | Copyright (c) 2026 Progmasoft |
+| [Progmasoft.LibZstd.NET](https://github.com/Canonique/libzstd.net) and Progmasoft.InvokeLibZstd.NET | BSD-3-Clause | Copyright (c) 2026 Progmasoft |
 | [Zstandard (libzstd)](https://github.com/facebook/zstd), carried by Progmasoft.InvokeLibZstd.NET and used under BSD-3-Clause only | BSD-3-Clause | Copyright (c) Meta Platforms, Inc. and affiliates |
 
 The libraries that only build and test Tazel (xUnit, CsCheck, Snapshooter, Coverlet, BenchmarkDotNet, SharpFuzz,
