@@ -17,6 +17,13 @@ public readonly record struct NodeKey(string Kind, string Name)
     public override string ToString() => $"{Kind}:{Name}";
 }
 
+/// <summary>Implemented by evaluated node values that supply a deterministic content hash for change pruning.</summary>
+public interface IContentHashable
+{
+    /// <summary>Deterministic 128-bit content hash of this value.</summary>
+    ContentHash ContentHash { get; }
+}
+
 /// <summary>128-bit content digest used to detect value changes and prune downstream re-evaluation.</summary>
 [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
 public readonly record struct ContentHash(ulong High, ulong Low)
@@ -43,6 +50,7 @@ public readonly record struct ContentHash(ulong High, ulong Low)
     {
         null => new ContentHash(0, 0),
         ContentHash existing => existing,
+        IContentHashable hashable => hashable.ContentHash,
         byte[] bytes => FromBytes(bytes),
         string text => FromString(text),
         IFormattable formattable => FromString($"{value.GetType().FullName}:{formattable.ToString(null, CultureInfo.InvariantCulture)}"),

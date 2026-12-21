@@ -45,6 +45,7 @@ internal sealed class ActionGraph
     private const string CommandsEntry = "commands";
 
     private readonly GraphEngine _engine = new();
+    private readonly PlanGraph _planner;
     private readonly Digests _digests;
     private readonly string _path;
     private readonly List<(long Revision, long Seconds)> _commands = [];
@@ -56,6 +57,7 @@ internal sealed class ActionGraph
     {
         _path = path;
         _digests = digests;
+        _planner = new PlanGraph(_engine);
         // Reading a file's state is cheap enough that cancellation is not checked.
         _engine.RegisterInputResolver(FileKind, (key, previousStamp, previousHash, _) =>
             ValueTask.FromResult(Resolve(key.Name, previousStamp, previousHash)));
@@ -97,6 +99,17 @@ internal sealed class ActionGraph
 
     /// <summary>The node of <paramref name="action"/>.</summary>
     public static NodeKey NodeOf(BuildAction action) => new(ActionKind, ActionStore.IdOf(action));
+
+    /// <summary>The planning node of <paramref name="label"/> under <paramref name="layout"/>.</summary>
+    public static NodeKey PlanNodeOf(OutputLayout layout, Label.TargetLabel label) => PlanGraph.PlanNodeOf(layout, label);
+
+    /// <summary>
+    /// Plans <paramref name="targets"/> incrementally inside Cadre Celeste, reusing cached results for green planning
+    /// nodes and pruning downstream re-planning when a re-evaluated dependency yields the same content hash.
+    /// </summary>
+    public Task<List<(ProjectTarget Target, TargetProducts Products)>> PlanAsync(
+        Planner planner, IReadOnlyList<ProjectTarget> targets, CancellationToken cancel) =>
+        _planner.PlanAsync(planner, targets, cancel);
 
     /// <summary>
     /// Whether <paramref name="action"/> is current by the graph: its key, the actions it reads and every file it read or
@@ -164,17 +177,20 @@ internal sealed class ActionGraph
     {
         var snapshot = _engine.Snapshot();
         var recent = _commands.Where(command => now - command.Seconds < (long)UnusedFor.TotalSeconds).ToList();
-        // An action last verified before the first recent command was not asked for by any of them.
+        // An action or plan node last verified before the first recent command was not asked for by any of them.
         var cutoff = recent.Count == 0 ? long.MaxValue : recent.Min(command => command.Revision);
         var kept = snapshot.Nodes
-            .Where(node => node.Key.Kind == ActionKind && node.VerifiedAt >= cutoff)
+            .Where(node => node.Key.Kind is ActionKind or PlanGraph.PlanKind && node.VerifiedAt >= cutoff)
             .ToList();
-        var keptIds = kept.Select(node => node.Key.Name).ToHashSet(StringComparer.Ordinal);
+        var keptActionIds = kept
+            .Where(node => node.Key.Kind == ActionKind)
+            .Select(node => node.Key.Name)
+            .ToHashSet(StringComparer.Ordinal);
         var referenced = kept.SelectMany(node => node.Dependencies).ToHashSet();
         var others = snapshot.Nodes.Where(node => node.Key.Kind switch
         {
-            ActionKind => false,
-            KeyKind => keptIds.Contains(node.Key.Name),
+            ActionKind or PlanGraph.PlanKind => false,
+            KeyKind => keptActionIds.Contains(node.Key.Name),
             _ => referenced.Contains(node.Key),
         });
         return snapshot with
@@ -218,6 +234,7 @@ internal sealed class ActionGraph
             return (null, previousHash, stamp);
         }
 
+        _digests.Forget(path);
         var digest = _digests.Of(path);
         var racy = DateTime.UtcNow - touched < RacyWindow;
         return (digest, ContentHash.FromString(digest ?? "unreadable"), racy ? null : stamp);

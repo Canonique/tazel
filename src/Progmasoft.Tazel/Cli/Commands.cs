@@ -663,14 +663,18 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         Planner Planner,
         List<(ProjectTarget Target, TargetProducts Products)> Planned);
 
-    private async Task<(List<MatrixSlice> Slices, List<BuildAction> Goals)> PlanMatrixSlicesAsync(
+    private async Task<(List<MatrixSlice> Slices, List<BuildAction> Goals, Digests Digests, ActionGraph? Graph)> PlanMatrixSlicesAsync(
         IReadOnlyList<string> labels,
         BuildFlags flags,
         BuildKind kind,
-        IReadOnlyList<(Platform Platform, BuildMode Mode)> matrix)
+        IReadOnlyList<(Platform Platform, BuildMode Mode)> matrix,
+        CancellationToken cancel)
     {
         var slices = new List<MatrixSlice>();
         var allGoals = new List<BuildAction>();
+        var digests = new Digests();
+        ActionGraph? graph = null;
+        var graphOpened = false;
         var warned = false;
         foreach (var (platform, mode) in matrix)
         {
@@ -690,7 +694,19 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             CheckResources(selected, buildOptions);
             var chooser = new ToolchainChooser(workspace, platform);
             var planner = new Planner(workspace, buildOptions, chooser);
-            var planned = selected.Select(target => (Target: target, Products: planner.Plan(target))).ToList();
+            if (!graphOpened)
+            {
+                graphOpened = true;
+                var localCache = workspace.Main.Globals.cache?.Settings.Local ?? true;
+                if (localCache && buildOptions.CachePolicy != CachePolicy.NoCache)
+                {
+                    graph = ActionGraph.Open(planner.Layout.Full(ModuleFiles.StateDirectory), digests, reporter.Status);
+                }
+            }
+
+            var planned = graph is not null
+                ? await graph.PlanAsync(planner, selected, cancel).ConfigureAwait(false)
+                : selected.Select(target => (Target: target, Products: planner.Plan(target))).ToList();
             planner.CheckCommandLineFeatures(planner.AllUsedCCToolchains);
             var sliceGoals = planned.Select(entry => entry.Products.Main).OfType<BuildAction>().Distinct().ToList();
             if (OutputChecks.Problems(sliceGoals, planner.Layout) is { Count: > 0 } collisions)
@@ -702,7 +718,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             slices.Add(new MatrixSlice(platform, mode, workspace, buildOptions, chooser, planner, planned));
         }
 
-        return (slices, allGoals.Distinct().ToList());
+        return (slices, allGoals.Distinct().ToList(), digests, graph);
     }
 
     private async Task<int> RunMatrixBuildAsync(
@@ -712,12 +728,11 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         IReadOnlyList<(Platform Platform, BuildMode Mode)> matrix,
         CancellationToken cancel)
     {
-        var (slices, distinctGoals) = await PlanMatrixSlicesAsync(labels, flags, kind, matrix).ConfigureAwait(false);
+        var (slices, distinctGoals, digests, graph) = await PlanMatrixSlicesAsync(labels, flags, kind, matrix, cancel).ConfigureAwait(false);
         var totalTargets = slices.Sum(slice => slice.Planned.Count);
         reporter.Status($"building {totalTargets} target{(totalTargets == 1 ? "" : "s")} across {matrix.Count} configurations");
         var first = slices[0];
         var cacheSettings = first.Workspace.Main.Globals.cache?.Settings;
-        var digests = new Digests();
         var cacheRemote = RemoteOf(flags.NoRemote, flags.RemoteCache, cacheSettings?.Remote, "--remote-cache", flags.Remote);
         var executorRemote = RemoteOf(flags.NoRemote, flags.RemoteExecutor, first.Workspace.Main.Globals.execution?.Settings.Remote,
             "--remote-executor", flags.Remote);
@@ -734,9 +749,6 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         var timeline = new BuildTimeline();
         using var store = ActionStore.Open(first.Planner.Layout.Full(ModuleFiles.StateDirectory), reporter.Status);
         var localCache = cacheSettings?.Local ?? true;
-        var graph = localCache && first.Options.CachePolicy != CachePolicy.NoCache
-            ? ActionGraph.Open(first.Planner.Layout.Full(ModuleFiles.StateDirectory), digests, reporter.Status)
-            : null;
         var actionCache = new ActionCache(digests, store, enabled: localCache);
         if (flags.RemoteRequired)
         {
@@ -926,7 +938,16 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
     {
         var chooser = new ToolchainChooser(workspace, buildOptions.Platform);
         var planner = new Planner(workspace, buildOptions, chooser);
-        var planned = selected.Select(target => (Target: target, Products: planner.Plan(target))).ToList();
+        var cacheSettings = workspace.Main.Globals.cache?.Settings;
+        var digests = new Digests();
+        // The Cadre Celeste graph is a cache too: --nocache and a module without a local cache neither read nor write it.
+        var localCache = cacheSettings?.Local ?? true;
+        var graph = localCache && buildOptions.CachePolicy != CachePolicy.NoCache
+            ? ActionGraph.Open(planner.Layout.Full(ModuleFiles.StateDirectory), digests, reporter.Status)
+            : null;
+        var planned = graph is not null
+            ? await graph.PlanAsync(planner, selected, cancel).ConfigureAwait(false)
+            : selected.Select(target => (Target: target, Products: planner.Plan(target))).ToList();
         planner.CheckCommandLineFeatures(planner.AllUsedCCToolchains);
         var goals = planned.Select(entry => entry.Products.Main).OfType<BuildAction>().Distinct().ToList();
         if (OutputChecks.Problems(goals, planner.Layout) is { Count: > 0 } collisions)
@@ -935,8 +956,6 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
 
         reporter.Status($"building {selected.Count} target{(selected.Count == 1 ? "" : "s")}");
-        var cacheSettings = workspace.Main.Globals.cache?.Settings;
-        var digests = new Digests();
         var cacheRemote = RemoteOf(flags.NoRemote, flags.RemoteCache, cacheSettings?.Remote, "--remote-cache", flags.Remote);
         var executorRemote = RemoteOf(flags.NoRemote, flags.RemoteExecutor, workspace.Main.Globals.execution?.Settings.Remote,
             "--remote-executor", flags.Remote);
@@ -952,11 +971,6 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         var reasons = new RebuildReasonLog();
         var timeline = new BuildTimeline();
         using var store = ActionStore.Open(planner.Layout.Full(ModuleFiles.StateDirectory), reporter.Status);
-        // The Cadre Celeste graph is a cache too: --nocache and a module without a local cache neither read nor write it.
-        var localCache = cacheSettings?.Local ?? true;
-        var graph = localCache && buildOptions.CachePolicy != CachePolicy.NoCache
-            ? ActionGraph.Open(planner.Layout.Full(ModuleFiles.StateDirectory), digests, reporter.Status)
-            : null;
         var actionCache = new ActionCache(digests, store, enabled: localCache);
         if (flags.RemoteRequired)
         {
@@ -1177,7 +1191,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         var matrix = await PlatformChoice.ResolveMatrixAsync(effectiveFlags, options.Platform, workingDirectory, TazelVersion)
             .ConfigureAwait(false);
 
-        var (slices, distinctGoals) = await PlanMatrixSlicesAsync(labels, effectiveFlags, BuildKind.Build, matrix)
+        var (slices, distinctGoals, _, _) = await PlanMatrixSlicesAsync(labels, effectiveFlags, BuildKind.Build, matrix, cancel)
             .ConfigureAwait(false);
         var buildFlags = command.AllowPartial ? effectiveFlags with { KeepGoing = true } : effectiveFlags;
         var executor = await RunDistBuildAsync(slices, distinctGoals, buildFlags, cancel).ConfigureAwait(false);
