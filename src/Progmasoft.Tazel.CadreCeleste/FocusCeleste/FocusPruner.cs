@@ -47,118 +47,17 @@ internal static class FocusPruner
 
         var idBound = interner.Count;
         var (offsets, rdeps) = BuildTransientCsr(nodes, idBound);
-
-        // 1. Identify working-set seed inputs (W).
-        var active = new BitArray(idBound);
-        var queue = new Queue<int>();
-        foreach (var (id, node) in nodes)
-        {
-            if (node.IsInput && IsWorkingSetInput(interner.GetKey(id), workingSet, moduleRoot))
-            {
-                active[id] = true;
-                queue.Enqueue(id);
-            }
-        }
-
-        // 2. Active-set BFS over transient CSR reverse edges (A).
-        while (queue.Count > 0)
-        {
-            var current = queue.Dequeue();
-            var start = offsets[current];
-            var end = offsets[current + 1];
-            for (var i = start; i < end; i++)
-            {
-                var parentId = rdeps[i];
-                if (!active[parentId])
-                {
-                    active[parentId] = true;
-                    queue.Enqueue(parentId);
-                }
-            }
-        }
-
-        // 3. Frontier discovery (F = direct dependencies of A not in A).
-        var frontier = new BitArray(idBound);
-        var frontierDepsById = new Dictionary<int, List<int>>();
-        var activeCount = 0;
-        var activeDirs = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var (id, node) in nodes)
-        {
-            if (!active[id])
-            {
-                continue;
-            }
-
-            activeCount++;
-            if (TryDirectoryOf(interner.GetKey(id), moduleRoot) is { } dir)
-            {
-                activeDirs.Add(dir);
-            }
-
-            foreach (var depId in node.Dependencies)
-            {
-                if (depId < idBound && !active[depId] && nodes.ContainsKey(depId))
-                {
-                    frontier[depId] = true;
-                    if (!frontierDepsById.TryGetValue(depId, out var callers))
-                    {
-                        callers = [];
-                        frontierDepsById[depId] = callers;
-                    }
-
-                    callers.Add(id);
-                }
-            }
-        }
-
-        // 4. Verification-set extraction from pruned file inputs (P ∩ V_file) and in-place prune.
-        var verificationPaths = new List<string>();
-        var toRemove = new List<int>();
-        var frontierCount = 0;
-        foreach (var (id, node) in nodes)
-        {
-            if (active[id])
-            {
-                continue;
-            }
-
-            if (frontier[id])
-            {
-                frontierCount++;
-                node.IsFrontier = true;
-                node.Dependencies = [];
-                continue;
-            }
-
-            toRemove.Add(id);
-            if (node.IsInput)
-            {
-                var key = interner.GetKey(id);
-                if (string.Equals(key.Kind, FileKind, StringComparison.Ordinal) &&
-                    WorkingSet.TryNormalizeRelative(key.Name, moduleRoot) is { } canonical)
-                {
-                    verificationPaths.Add(canonical);
-                }
-            }
-        }
-
-        var frontierDependencies = new Dictionary<NodeKey, IReadOnlyList<NodeKey>>(frontierDepsById.Count);
-        foreach (var (frontierId, callerIds) in frontierDepsById)
-        {
-            var frontierKey = interner.GetKey(frontierId);
-            var callers = callerIds
-                .Select(interner.GetKey)
-                .OrderBy(key => key.ToString(), StringComparer.Ordinal)
-                .ToArray();
-            frontierDependencies[frontierKey] = callers;
-        }
+        var active = FindActiveSet(nodes, interner, workingSet, moduleRoot, idBound, offsets, rdeps);
+        var (frontier, frontierDepsById, activeCount, activeDirs) = DiscoverFrontier(nodes, interner, moduleRoot, idBound, active);
+        var (frontierCount, toRemove, verificationPaths) = SealFrontierAndCollectPruned(nodes, interner, moduleRoot, active, frontier);
+        var frontierDependencies = MaterializeFrontierDependencies(interner, frontierDepsById);
 
         foreach (var prunedId in toRemove)
         {
             nodes.Remove(prunedId);
         }
 
-        // 5. Compact KeyInterner when dead interned keys exceed 50% of total interned IDs.
+        // Compact KeyInterner when dead interned keys exceed 50% of total interned IDs.
         var compacted = false;
         var deadKeys = interner.Count - nodes.Count;
         if (interner.Count > 0 && deadKeys * 2 > interner.Count)
@@ -180,6 +79,158 @@ internal static class FocusPruner
             Elapsed: stopwatch.Elapsed,
             CompactedInterner: compacted);
         return (plan, verificationSet);
+    }
+
+    private static BitArray FindActiveSet(
+        Dictionary<int, GraphEngine.NodeRecord> nodes,
+        KeyInterner interner,
+        WorkingSet workingSet,
+        string? moduleRoot,
+        int idBound,
+        int[] offsets,
+        int[] rdeps)
+    {
+        var active = new BitArray(idBound);
+        var queue = new Queue<int>();
+        foreach (var (id, node) in nodes)
+        {
+            if (node.IsInput && IsWorkingSetInput(interner.GetKey(id), workingSet, moduleRoot))
+            {
+                active[id] = true;
+                queue.Enqueue(id);
+            }
+        }
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            var start = offsets[current];
+            var end = offsets[current + 1];
+            for (var i = start; i < end; i++)
+            {
+                var parentId = rdeps[i];
+                if (!active[parentId])
+                {
+                    active[parentId] = true;
+                    queue.Enqueue(parentId);
+                }
+            }
+        }
+
+        return active;
+    }
+
+    private static (BitArray Frontier, Dictionary<int, List<int>> FrontierDepsById, int ActiveCount, SortedSet<string> ActiveDirs)
+        DiscoverFrontier(
+            Dictionary<int, GraphEngine.NodeRecord> nodes,
+            KeyInterner interner,
+            string? moduleRoot,
+            int idBound,
+            BitArray active)
+    {
+        var frontier = new BitArray(idBound);
+        var frontierDepsById = new Dictionary<int, List<int>>();
+        var activeCount = 0;
+        var activeDirs = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var (id, node) in nodes)
+        {
+            if (!active[id])
+            {
+                continue;
+            }
+
+            activeCount++;
+            if (TryDirectoryOf(interner.GetKey(id), moduleRoot) is { } dir)
+            {
+                activeDirs.Add(dir);
+            }
+
+            RecordFrontierEdges(nodes, idBound, active, frontier, frontierDepsById, id, node.Dependencies);
+        }
+
+        return (frontier, frontierDepsById, activeCount, activeDirs);
+    }
+
+    private static void RecordFrontierEdges(
+        Dictionary<int, GraphEngine.NodeRecord> nodes,
+        int idBound,
+        BitArray active,
+        BitArray frontier,
+        Dictionary<int, List<int>> frontierDepsById,
+        int parentId,
+        int[] dependencies)
+    {
+        foreach (var depId in dependencies)
+        {
+            if (depId < idBound && !active[depId] && nodes.ContainsKey(depId))
+            {
+                frontier[depId] = true;
+                if (!frontierDepsById.TryGetValue(depId, out var callers))
+                {
+                    callers = [];
+                    frontierDepsById[depId] = callers;
+                }
+
+                callers.Add(parentId);
+            }
+        }
+    }
+
+    private static (int FrontierCount, List<int> ToRemove, List<string> VerificationPaths) SealFrontierAndCollectPruned(
+        Dictionary<int, GraphEngine.NodeRecord> nodes,
+        KeyInterner interner,
+        string? moduleRoot,
+        BitArray active,
+        BitArray frontier)
+    {
+        var verificationPaths = new List<string>();
+        var toRemove = new List<int>();
+        var frontierCount = 0;
+        foreach (var (id, node) in nodes)
+        {
+            if (active[id])
+            {
+                continue;
+            }
+
+            if (frontier[id])
+            {
+                frontierCount++;
+                node.IsFrontier = true;
+                node.Dependencies = [];
+                continue;
+            }
+
+            toRemove.Add(id);
+            if (node.IsInput && TryCanonicalFilePath(interner.GetKey(id), moduleRoot) is { } canonical)
+            {
+                verificationPaths.Add(canonical);
+            }
+        }
+
+        return (frontierCount, toRemove, verificationPaths);
+    }
+
+    private static string? TryCanonicalFilePath(NodeKey key, string? moduleRoot) =>
+        string.Equals(key.Kind, FileKind, StringComparison.Ordinal)
+            ? WorkingSet.TryNormalizeRelative(key.Name, moduleRoot)
+            : null;
+
+    private static Dictionary<NodeKey, IReadOnlyList<NodeKey>> MaterializeFrontierDependencies(
+        KeyInterner interner,
+        Dictionary<int, List<int>> frontierDepsById)
+    {
+        var result = new Dictionary<NodeKey, IReadOnlyList<NodeKey>>(frontierDepsById.Count);
+        foreach (var (frontierId, callerIds) in frontierDepsById)
+        {
+            var frontierKey = interner.GetKey(frontierId);
+            result[frontierKey] = callerIds
+                .Select(interner.GetKey)
+                .OrderBy(key => key.ToString(), StringComparer.Ordinal)
+                .ToArray();
+        }
+
+        return result;
     }
 
     private static (int[] Offsets, int[] RDeps) BuildTransientCsr(Dictionary<int, GraphEngine.NodeRecord> nodes, int idBound)

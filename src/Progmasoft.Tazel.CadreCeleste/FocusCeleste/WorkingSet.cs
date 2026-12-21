@@ -66,10 +66,37 @@ public sealed class WorkingSet
     {
         ArgumentNullException.ThrowIfNull(rawEntries);
 
+        var entries = new SortedSet<string>(StringComparer.Ordinal);
+        var (hasAuto, hasExplicit, coversWholeModule) = ParseRawTokens(rawEntries, entries);
+
+        if (!hasAuto && !hasExplicit)
+        {
+            return strict
+                ? throw new ArgumentException("--working-set-strict requires a non-empty --working-set", nameof(strict))
+                : Empty;
+        }
+
+        if (hasAuto && targetPackages is not null && AddDerivedTargetPackages(targetPackages, entries))
+        {
+            coversWholeModule = true;
+        }
+
+        var mode = (hasAuto, hasExplicit) switch
+        {
+            (true, true) => WorkingSetMode.Union,
+            (true, false) => WorkingSetMode.Auto,
+            _ => WorkingSetMode.Explicit,
+        };
+
+        return new WorkingSet(mode, coversWholeModule ? [] : [.. entries], strict, coversWholeModule);
+    }
+
+    private static (bool HasAuto, bool HasExplicit, bool CoversWholeModule) ParseRawTokens(
+        IEnumerable<string> rawEntries, SortedSet<string> entries)
+    {
         var hasAuto = false;
         var hasExplicit = false;
         var coversWholeModule = false;
-        var entries = new SortedSet<string>(StringComparer.Ordinal);
 
         foreach (var raw in rawEntries)
         {
@@ -78,13 +105,8 @@ public sealed class WorkingSet
                 continue;
             }
 
-            foreach (var part in raw.Split(',', StringSplitOptions.TrimEntries))
+            foreach (var part in raw.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             {
-                if (part.Length == 0)
-                {
-                    continue;
-                }
-
                 if (string.Equals(part, "auto", StringComparison.Ordinal))
                 {
                     hasAuto = true;
@@ -104,40 +126,26 @@ public sealed class WorkingSet
             }
         }
 
-        if (!hasAuto && !hasExplicit)
+        return (hasAuto, hasExplicit, coversWholeModule);
+    }
+
+    private static bool AddDerivedTargetPackages(IEnumerable<string> targetPackages, SortedSet<string> entries)
+    {
+        var coversWholeModule = false;
+        foreach (var target in targetPackages)
         {
-            if (strict)
+            var derived = DerivePackageDirectory(target);
+            if (derived.Length == 0)
             {
-                throw new ArgumentException("--working-set-strict requires a non-empty --working-set", nameof(strict));
+                coversWholeModule = true;
             }
-
-            return Empty;
-        }
-
-        if (hasAuto && targetPackages is not null)
-        {
-            foreach (var target in targetPackages)
+            else
             {
-                var derived = DerivePackageDirectory(target);
-                if (derived.Length == 0)
-                {
-                    coversWholeModule = true;
-                }
-                else
-                {
-                    entries.Add(derived);
-                }
+                entries.Add(derived);
             }
         }
 
-        var mode = (hasAuto, hasExplicit) switch
-        {
-            (true, true) => WorkingSetMode.Union,
-            (true, false) => WorkingSetMode.Auto,
-            _ => WorkingSetMode.Explicit,
-        };
-
-        return new WorkingSet(mode, coversWholeModule ? [] : [.. entries], strict, coversWholeModule);
+        return coversWholeModule;
     }
 
     /// <summary>
