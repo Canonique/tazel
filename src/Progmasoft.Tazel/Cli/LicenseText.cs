@@ -26,7 +26,7 @@ internal static class LicenseText
         new("Grpc.Net.Client and Grpc.Core.Api", "Apache-2.0", "https://github.com/grpc/grpc-dotnet"),
         new("AWSSDK.S3 and AWSSDK.Core", "Apache-2.0", "https://github.com/aws/aws-sdk-net"),
         new("StackExchange.Redis and RESPite", "MIT", "https://github.com/StackExchange/StackExchange.Redis"),
-        new("Progmasoft.LibZstd.NET and Progmasoft.InvokeLibZstd.NET", "BSD-3-Clause", "https://github.com/Progmasoft/libzstd.net"),
+        new("Progmasoft.LibZstd.NET and Progmasoft.InvokeLibZstd.NET", "BSD-3-Clause", "https://github.com/Canonique/libzstd.net"),
         new("Zstandard (libzstd), used under BSD-3-Clause only", "BSD-3-Clause", "https://github.com/facebook/zstd"),
     ];
 
@@ -45,8 +45,8 @@ internal static class LicenseText
             lib => $"  - {lib.Name}: {lib.License} ({lib.Source})"));
         return $"""
             Tazel
-            License: MIT (https://github.com/Progmasoft/tazel/blob/main/LICENSE.txt)
-            Patent grant: Progmasoft Patent Grant 1.1 (https://github.com/Progmasoft/tazel/blob/main/PATENTS.md)
+            License: MIT (https://github.com/Canonique/tazel/blob/main/LICENSE.txt)
+            Patent grant: Progmasoft Patent Grant 1.1 (https://github.com/Canonique/tazel/blob/main/PATENTS.md)
             Copyright (c) 2026 Progmasoft <support@progmasoft.com>
 
             Shipped third-party libraries:
@@ -61,8 +61,8 @@ internal static class LicenseText
         return $"""
             # Tazel License
 
-            - **License:** MIT ([LICENSE.txt](https://github.com/Progmasoft/tazel/blob/main/LICENSE.txt))
-            - **Patent grant:** Progmasoft Patent Grant 1.1 ([PATENTS.md](https://github.com/Progmasoft/tazel/blob/main/PATENTS.md))
+            - **License:** MIT ([LICENSE.txt](https://github.com/Canonique/tazel/blob/main/LICENSE.txt))
+            - **Patent grant:** Progmasoft Patent Grant 1.1 ([PATENTS.md](https://github.com/Canonique/tazel/blob/main/PATENTS.md))
             - **Copyright:** 2026 Progmasoft `<support@progmasoft.com>`
 
             ## Shipped third-party libraries
@@ -79,8 +79,8 @@ internal static class LicenseText
         builder.AppendLine("Tazel License");
         builder.AppendLine("=============");
         builder.AppendLine();
-        builder.AppendLine(":License: MIT (https://github.com/Progmasoft/tazel/blob/main/LICENSE.txt)");
-        builder.AppendLine(":Patent grant: Progmasoft Patent Grant 1.1 (https://github.com/Progmasoft/tazel/blob/main/PATENTS.md)");
+        builder.AppendLine(":License: MIT (https://github.com/Canonique/tazel/blob/main/LICENSE.txt)");
+        builder.AppendLine(":Patent grant: Progmasoft Patent Grant 1.1 (https://github.com/Canonique/tazel/blob/main/PATENTS.md)");
         builder.AppendLine(":Copyright: 2026 Progmasoft <support@progmasoft.com>");
         builder.AppendLine();
         builder.AppendLine("Shipped third-party libraries");
