@@ -50,6 +50,10 @@ public sealed class CliDumpCommandsBranchCoverageTests : IDisposable
         DumpCommands.ValidateFilter("action:.*");
         Assert.Throws<CommandLineException>(() => DumpCommands.ValidateFilter(new string('a', DumpCommands.MaxFilterLength + 1)));
         Assert.Throws<CommandLineException>(() => DumpCommands.ValidateFilter("[unclosed"));
+        Assert.Equal(CadreCelesteDumpView.Summary, DumpCommands.ParseView("summary"));
+        Assert.Throws<CommandLineException>(() => DumpCommands.ParseView("nonexistent"));
+        Assert.Equal("summary", DumpCommands.ViewName(CadreCelesteDumpView.Summary));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DumpCommands.ViewName((CadreCelesteDumpView)999));
 
         // Outside a module
         var outside = Path.Combine(Path.GetTempPath(), $"tazel-dump-out-{Guid.NewGuid():N}");

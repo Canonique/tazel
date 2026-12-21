@@ -54,28 +54,27 @@ internal static class QueryOutput
             [QueryFormat.Build] = (r, t, _) => WriteCsxTargets(r, t),
         };
 
-    /// <summary>Parses a <c>--output</c> format name into a strongly typed <see cref="QueryFormat"/>.</summary>
-    public static bool TryParseFormat(string text, out QueryFormat format)
+    private static readonly Dictionary<string, QueryFormat> FormatsByName = new(StringComparer.Ordinal)
     {
-        switch (text)
-        {
-            case "label": format = QueryFormat.Label; return true;
-            case "labelkind": format = QueryFormat.LabelKind; return true;
-            case "build": format = QueryFormat.Build; return true;
-            case "package": format = QueryFormat.Package; return true;
-            case "location": format = QueryFormat.Location; return true;
-            case "graph": format = QueryFormat.Graph; return true;
-            case "xml": format = QueryFormat.Xml; return true;
-            case "proto": format = QueryFormat.Proto; return true;
-            case "streamedproto": format = QueryFormat.StreamedProto; return true;
-            case "streamed-jsonproto": format = QueryFormat.StreamedJsonProto; return true;
-            case "csx": format = QueryFormat.Csx; return true;
-            case "C#": format = QueryFormat.CSharp; return true;
-            case "minrank": format = QueryFormat.MinRank; return true;
-            case "maxrank": format = QueryFormat.MaxRank; return true;
-            default: format = default; return false;
-        }
-    }
+        ["label"] = QueryFormat.Label,
+        ["labelkind"] = QueryFormat.LabelKind,
+        ["build"] = QueryFormat.Build,
+        ["package"] = QueryFormat.Package,
+        ["location"] = QueryFormat.Location,
+        ["graph"] = QueryFormat.Graph,
+        ["xml"] = QueryFormat.Xml,
+        ["proto"] = QueryFormat.Proto,
+        ["streamedproto"] = QueryFormat.StreamedProto,
+        ["streamed-jsonproto"] = QueryFormat.StreamedJsonProto,
+        ["csx"] = QueryFormat.Csx,
+        ["C#"] = QueryFormat.CSharp,
+        ["minrank"] = QueryFormat.MinRank,
+        ["maxrank"] = QueryFormat.MaxRank,
+    };
+
+    /// <summary>Parses a <c>--output</c> format name into a strongly typed <see cref="QueryFormat"/>.</summary>
+    public static bool TryParseFormat(string text, out QueryFormat format) =>
+        FormatsByName.TryGetValue(text, out format);
 
     /// <summary>Writes formatted target results for <c>query</c> or <c>cquery</c>.</summary>
     public static void WriteTargets(

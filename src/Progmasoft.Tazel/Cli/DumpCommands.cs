@@ -46,35 +46,33 @@ internal sealed class DumpCommands(Reporter reporter, string workingDirectory)
     public static readonly IReadOnlyList<string> CadreCelesteViews =
         ["false", "summary", "count", "value", "deps", "rdeps", "funcgraph", "active-dirs", "active-dirs-frontier-deps"];
 
-    /// <summary>Parses a <c>--cadre-celeste</c> view name into a strongly typed <see cref="CadreCelesteDumpView"/>.</summary>
-    public static CadreCelesteDumpView ParseView(string text) => text switch
+    private static readonly Dictionary<string, CadreCelesteDumpView> ViewsByName = new(StringComparer.Ordinal)
     {
-        "false" => CadreCelesteDumpView.False,
-        "summary" => CadreCelesteDumpView.Summary,
-        "count" => CadreCelesteDumpView.Count,
-        "value" => CadreCelesteDumpView.Value,
-        "deps" => CadreCelesteDumpView.Deps,
-        "rdeps" => CadreCelesteDumpView.RDeps,
-        "funcgraph" => CadreCelesteDumpView.FuncGraph,
-        "active-dirs" => CadreCelesteDumpView.ActiveDirs,
-        "active-dirs-frontier-deps" => CadreCelesteDumpView.ActiveDirsFrontierDeps,
-        _ => throw new CommandLineException($"unsupported --cadre-celeste view '{text}'"),
+        ["false"] = CadreCelesteDumpView.False,
+        ["summary"] = CadreCelesteDumpView.Summary,
+        ["count"] = CadreCelesteDumpView.Count,
+        ["value"] = CadreCelesteDumpView.Value,
+        ["deps"] = CadreCelesteDumpView.Deps,
+        ["rdeps"] = CadreCelesteDumpView.RDeps,
+        ["funcgraph"] = CadreCelesteDumpView.FuncGraph,
+        ["active-dirs"] = CadreCelesteDumpView.ActiveDirs,
+        ["active-dirs-frontier-deps"] = CadreCelesteDumpView.ActiveDirsFrontierDeps,
     };
 
+    private static readonly Dictionary<CadreCelesteDumpView, string> NamesByView =
+        ViewsByName.ToDictionary(pair => pair.Value, pair => pair.Key);
+
+    /// <summary>Parses a <c>--cadre-celeste</c> view name into a strongly typed <see cref="CadreCelesteDumpView"/>.</summary>
+    public static CadreCelesteDumpView ParseView(string text) =>
+        ViewsByName.TryGetValue(text, out var view)
+            ? view
+            : throw new CommandLineException($"unsupported --cadre-celeste view '{text}'");
+
     /// <summary>Returns the canonical CLI / JSON view name for <paramref name="view"/>.</summary>
-    public static string ViewName(CadreCelesteDumpView view) => view switch
-    {
-        CadreCelesteDumpView.False => "false",
-        CadreCelesteDumpView.Summary => "summary",
-        CadreCelesteDumpView.Count => "count",
-        CadreCelesteDumpView.Value => "value",
-        CadreCelesteDumpView.Deps => "deps",
-        CadreCelesteDumpView.RDeps => "rdeps",
-        CadreCelesteDumpView.FuncGraph => "funcgraph",
-        CadreCelesteDumpView.ActiveDirs => "active-dirs",
-        CadreCelesteDumpView.ActiveDirsFrontierDeps => "active-dirs-frontier-deps",
-        _ => throw new ArgumentOutOfRangeException(nameof(view), view, "Unknown Cadre Celeste dump view."),
-    };
+    public static string ViewName(CadreCelesteDumpView view) =>
+        NamesByView.TryGetValue(view, out var name)
+            ? name
+            : throw new ArgumentOutOfRangeException(nameof(view), view, "Unknown Cadre Celeste dump view.");
 
     /// <summary>Validates an optional <c>--filter</c> regex under the 16 KiB / 250 ms limits.</summary>
     public static void ValidateFilter(string? filter)
