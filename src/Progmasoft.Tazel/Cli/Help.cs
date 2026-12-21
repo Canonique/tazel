@@ -21,6 +21,8 @@ internal static class Help
           --memory-load-scheduling      start local actions by the machine's measured memory in use
           --local-resources Name=Value  what local actions may use at once: CPU, Memory or a declared resource;
                                         CPU=host-cpus-1, Memory=host-ram*0.5, GPU=2 (tazel_options.txt too)
+          --working-set <path>[,...]    Focus Celeste working-set paths (or auto); empty (--working-set=) disables it
+          --working-set-strict          fail immediately on out-of-working-set edits intersecting the verification set
           --keep-going                  go on with what does not depend on a failed action
           --recompile                   compile every source again; links follow from what changed
           --nocache                     run every action and test; read and write no cache

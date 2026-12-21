@@ -864,6 +864,27 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
     }
 
+    /// <summary>
+    /// Resolves the effective Focus Celeste <see cref="CadreCeleste.FocusCeleste.WorkingSet"/> from merged
+    /// <c>tazel_options.txt</c> and CLI flags, rejecting <c>--working-set-strict</c> when the merged working set is empty.
+    /// </summary>
+    internal static CadreCeleste.FocusCeleste.WorkingSet ResolveWorkingSet(
+        TazelOptions options, BuildFlags flags, IReadOnlyList<string> targetLabels)
+    {
+        var mergedEntries = flags.WorkingSetDisabled
+            ? (IReadOnlyList<string>)[]
+            : [.. options.WorkingSet, .. flags.WorkingSet];
+        var strict = flags.WorkingSetStrict || options.WorkingSetStrict;
+        try
+        {
+            return CadreCeleste.FocusCeleste.WorkingSet.Parse(mergedEntries, targetLabels, strict);
+        }
+        catch (ArgumentException error)
+        {
+            throw new CommandLineException(error.Message, error);
+        }
+    }
+
     private static BuildOptions OptionsOf(
         BuildFlags flags,
         Dsl.Module.Prelude.ExecutionSettings? execution,
@@ -936,6 +957,8 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         Workspace workspace, BuildOptions buildOptions, BuildFlags flags, List<ProjectTarget> selected, BuildKind kind,
         CancellationToken cancel)
     {
+        var (tazelOptions, _) = TazelOptionsFile.Effective(workingDirectory);
+        _ = ResolveWorkingSet(tazelOptions, flags, [.. selected.Select(target => target.Label.ToString())]);
         var chooser = new ToolchainChooser(workspace, buildOptions.Platform);
         var planner = new Planner(workspace, buildOptions, chooser);
         var cacheSettings = workspace.Main.Globals.cache?.Settings;

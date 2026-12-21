@@ -76,6 +76,15 @@ internal sealed record BuildFlags
     /// <summary><c>--local-resources</c>: entries in order, after those of <c>tazel_options.txt</c>.</summary>
     public IReadOnlyList<Driver.LocalResource> LocalResources { get; init; } = [];
 
+    /// <summary><c>--working-set</c>: Focus Celeste working-set entries in order, after those of <c>tazel_options.txt</c>.</summary>
+    public IReadOnlyList<string> WorkingSet { get; init; } = [];
+
+    /// <summary><c>--working-set=</c>: explicitly disables Focus Celeste, overriding <c>tazel_options.txt</c>.</summary>
+    public bool WorkingSetDisabled { get; init; }
+
+    /// <summary><c>--working-set-strict</c>: fail immediately when an external edit intersects the verification set.</summary>
+    public bool WorkingSetStrict { get; init; }
+
     public bool KeepGoing { get; init; }
 
     /// <summary><c>--recompile</c>: every compilation runs.</summary>

@@ -307,6 +307,32 @@ internal static class CommandMakers
         }
     }
 
+    private static (List<string> Entries, bool Disabled) WorkingSetOf(ScannedCommand scanned)
+    {
+        var raw = scanned.All("working-set").ToList();
+        if (raw.Count == 0)
+        {
+            return ([], false);
+        }
+
+        if (raw.All(entry => entry.Length == 0))
+        {
+            return ([], true);
+        }
+
+        var entries = raw.Where(entry => entry.Length > 0).ToList();
+        try
+        {
+            _ = CadreCeleste.FocusCeleste.WorkingSet.Parse(entries);
+        }
+        catch (ArgumentException error)
+        {
+            throw new CommandLineException(error.Message, error);
+        }
+
+        return (entries, false);
+    }
+
     private static bool ParseDumpBool(ScannedCommand scanned, string option) =>
         !string.Equals(scanned.Last(option), "false", StringComparison.OrdinalIgnoreCase);
 
@@ -771,6 +797,8 @@ internal static class CommandMakers
 
         var test = TestOptionsOf(scanned);
         var resources = LocalResourcesOf(scanned);
+        var (workingSet, workingSetDisabled) = WorkingSetOf(scanned);
+        var workingSetStrict = scanned.Has("working-set-strict");
 
         var platforms = PlatformsOf(scanned.All("platform"));
         var modes = ModesOf(scanned.All("mode"));
@@ -778,6 +806,9 @@ internal static class CommandMakers
         var flags = new BuildFlags
         {
             LocalResources = resources,
+            WorkingSet = workingSet,
+            WorkingSetDisabled = workingSetDisabled,
+            WorkingSetStrict = workingSetStrict,
             CpuLoadScheduling = scanned.Has("cpu-load-scheduling"),
             MemoryLoadScheduling = scanned.Has("memory-load-scheduling"),
             IoPriority = scanned.Last("io-priority") switch

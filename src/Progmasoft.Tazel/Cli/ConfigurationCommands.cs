@@ -73,6 +73,10 @@ internal sealed class ConfigurationCommands(Reporter reporter, string workingDir
             "What local actions may use at once: CPU, Memory, or a resource a target declares. A value is a number (a size " +
             "for Memory), or host-cpus, host-cores or host-ram, with -<number> or *<number> after it if you like. Merged " +
             "name by name across the layers, before those of --local-resources."),
+        new("working-set", "a list of module-relative paths or \"auto\": [ \"src/app\" \"libs/core\" ]", "none",
+            "Focus Celeste working-set paths (or \"auto\" to derive from requested target packages), applied before --working-set."),
+        new("working-set-strict", "true or false", "false",
+            "Fail the build immediately when an external edit intersects the Focus Celeste verification set. Valid only with a non-empty working-set."),
     ];
 
     public int Options(OptionsCommand command) => command.Action switch
@@ -185,6 +189,9 @@ internal sealed class ConfigurationCommands(Reporter reporter, string workingDir
         "platform" => options.Platform?.Name() ?? $"this machine's, {Driver.Host.Platform.Name()}",
         "local-resources" => options.LocalResources.Count == 0 ? "none"
             : "[ " + string.Join(' ', options.LocalResources.Select(r => $"\"{r.Name}={r.Value}\"")) + " ]",
+        "working-set" => options.WorkingSet.Count == 0 ? "none"
+            : "[ " + string.Join(' ', options.WorkingSet.Select(entry => $"\"{entry}\"")) + " ]",
+        "working-set-strict" => options.WorkingSetStrict ? "true" : "false",
         _ => options.DotnetSettings.Count == 0 ? "none"
             : "[ " + string.Join(' ', Runtime.DotnetSettings.Effective(options.DotnetSettings, []).Values.Select(s => $"\"{s.Name}={Value(s)}\"")) + " ]",
     };
@@ -214,7 +221,7 @@ internal sealed class ConfigurationCommands(Reporter reporter, string workingDir
     private int OptionUpdate(string name, string value, LayerKind? scope, bool create)
     {
         CheckName(name);
-        var written = name is "dotnet-settings" or "local-resources"
+        var written = name is "dotnet-settings" or "local-resources" or "working-set"
             ? "[ " + string.Join(' ', SplitList(value).Select(entry => $"\"{entry}\"")) + " ]"
             : value;
         string file;
