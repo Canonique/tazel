@@ -19,10 +19,10 @@ public sealed class DumpAndIdeTests
     public void ParsesDumpAndIdeCompdbCommands()
     {
         var dump = Assert.IsType<DumpCommand>(CommandLine.Parse(["dump", "--cadre-celeste=deps", "--watcher=false", "-o", "json"]));
-        Assert.Equal("deps", dump.CadreCelesteView);
+        Assert.Equal(CadreCelesteDumpView.Deps, dump.CadreCelesteView);
         Assert.False(dump.IncludeWatcher);
         Assert.True(dump.IncludeDaemon);
-        Assert.Equal("json", dump.Format);
+        Assert.Equal(DumpFormat.Json, dump.Format);
 
         var compdb = Assert.IsType<IdeCompdbCommand>(CommandLine.Parse(["ide", "compdb", "//app:hello", "-o", "out.json"]));
         Assert.Equal(["//app:hello"], compdb.Labels);

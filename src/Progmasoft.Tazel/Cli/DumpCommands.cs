@@ -36,7 +36,8 @@ internal sealed class DumpCommands(Reporter reporter, string workingDirectory)
     }
 
     // Views of nodes the graph of builds does not have yet: functions and directories come with the daemon slice.
-    private static readonly HashSet<string> NotKept = new(StringComparer.Ordinal) { "funcgraph", "active-dirs", "active-dirs-frontier-deps" };
+    private static readonly HashSet<CadreCelesteDumpView> NotKept =
+        [CadreCelesteDumpView.FuncGraph, CadreCelesteDumpView.ActiveDirs, CadreCelesteDumpView.ActiveDirsFrontierDeps];
 
     public const int MaxFilterLength = 16 * 1024;
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(250);
@@ -44,6 +45,36 @@ internal sealed class DumpCommands(Reporter reporter, string workingDirectory)
 
     public static readonly IReadOnlyList<string> CadreCelesteViews =
         ["false", "summary", "count", "value", "deps", "rdeps", "funcgraph", "active-dirs", "active-dirs-frontier-deps"];
+
+    /// <summary>Parses a <c>--cadre-celeste</c> view name into a strongly typed <see cref="CadreCelesteDumpView"/>.</summary>
+    public static CadreCelesteDumpView ParseView(string text) => text switch
+    {
+        "false" => CadreCelesteDumpView.False,
+        "summary" => CadreCelesteDumpView.Summary,
+        "count" => CadreCelesteDumpView.Count,
+        "value" => CadreCelesteDumpView.Value,
+        "deps" => CadreCelesteDumpView.Deps,
+        "rdeps" => CadreCelesteDumpView.RDeps,
+        "funcgraph" => CadreCelesteDumpView.FuncGraph,
+        "active-dirs" => CadreCelesteDumpView.ActiveDirs,
+        "active-dirs-frontier-deps" => CadreCelesteDumpView.ActiveDirsFrontierDeps,
+        _ => throw new CommandLineException($"unsupported --cadre-celeste view '{text}'"),
+    };
+
+    /// <summary>Returns the canonical CLI / JSON view name for <paramref name="view"/>.</summary>
+    public static string ViewName(CadreCelesteDumpView view) => view switch
+    {
+        CadreCelesteDumpView.False => "false",
+        CadreCelesteDumpView.Summary => "summary",
+        CadreCelesteDumpView.Count => "count",
+        CadreCelesteDumpView.Value => "value",
+        CadreCelesteDumpView.Deps => "deps",
+        CadreCelesteDumpView.RDeps => "rdeps",
+        CadreCelesteDumpView.FuncGraph => "funcgraph",
+        CadreCelesteDumpView.ActiveDirs => "active-dirs",
+        CadreCelesteDumpView.ActiveDirsFrontierDeps => "active-dirs-frontier-deps",
+        _ => throw new ArgumentOutOfRangeException(nameof(view), view, "Unknown Cadre Celeste dump view."),
+    };
 
     /// <summary>Validates an optional <c>--filter</c> regex under the 16 KiB / 250 ms limits.</summary>
     public static void ValidateFilter(string? filter)
@@ -84,7 +115,7 @@ internal sealed class DumpCommands(Reporter reporter, string workingDirectory)
             return 1;
         }
 
-        if (string.Equals(command.Format, "json", StringComparison.OrdinalIgnoreCase))
+        if (command.Format == DumpFormat.Json)
         {
             WriteJson(command, config, status);
             return 0;
@@ -132,12 +163,12 @@ internal sealed class DumpCommands(Reporter reporter, string workingDirectory)
             };
         }
 
-        if (!string.Equals(command.CadreCelesteView, "false", StringComparison.OrdinalIgnoreCase))
+        if (command.CadreCelesteView != CadreCelesteDumpView.False)
         {
             var (graph, where) = Graph(command.Filter);
             payload["cadreCeleste"] = new
             {
-                view = command.CadreCelesteView,
+                view = ViewName(command.CadreCelesteView),
                 filter = command.Filter,
                 label = command.Label,
                 graph = graph is null ? null : where,
@@ -148,7 +179,7 @@ internal sealed class DumpCommands(Reporter reporter, string workingDirectory)
                 kinds = graph?.Nodes.GroupBy(node => node.Key.Kind, StringComparer.Ordinal)
                     .OrderBy(group => group.Key, StringComparer.Ordinal)
                     .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal),
-                dependencies = graph is not null && command.CadreCelesteView == "deps"
+                dependencies = graph is not null && command.CadreCelesteView == CadreCelesteDumpView.Deps
                     ? graph.Nodes.OrderBy(node => node.Key.ToString(), StringComparer.Ordinal)
                         .Select(node => new { key = node.Key.ToString(), on = node.Dependencies.Select(dep => dep.ToString()).ToList() })
                         .ToList()
@@ -165,7 +196,7 @@ internal sealed class DumpCommands(Reporter reporter, string workingDirectory)
     }
 
     /// <summary>The text lines of the Cadre Celeste section for <paramref name="view"/>.</summary>
-    internal static IReadOnlyList<string> GraphLines(string workingDirectory, string view, string? filter)
+    internal static IReadOnlyList<string> GraphLines(string workingDirectory, CadreCelesteDumpView view, string? filter)
     {
         var (graph, where) = Graph(workingDirectory, filter);
         if (graph is null)
@@ -173,13 +204,14 @@ internal sealed class DumpCommands(Reporter reporter, string workingDirectory)
             return [where];
         }
 
+        var name = ViewName(view);
         if (NotKept.Contains(view))
         {
-            return [$"{view}: not kept; the graph of builds ({where}) holds actions, their keys and files, and function and " +
+            return [$"{name}: not kept; the graph of builds ({where}) holds actions, their keys and files, and function and " +
                 "directory nodes come with the daemon"];
         }
 
-        return [$"graph: {where}", .. graph.Format(view).ReplaceLineEndings("\n").Split('\n')];
+        return [$"graph: {where}", .. graph.Format(name).ReplaceLineEndings("\n").Split('\n')];
     }
 
     private (GraphSnapshot? Graph, string Where) Graph(string? filter) => Graph(workingDirectory, filter);
@@ -258,9 +290,9 @@ internal sealed class DumpCommands(Reporter reporter, string workingDirectory)
             reporter.Plain("    any other resource a target declares: unlimited");
         }
 
-        if (!string.Equals(command.CadreCelesteView, "false", StringComparison.OrdinalIgnoreCase))
+        if (command.CadreCelesteView != CadreCelesteDumpView.False)
         {
-            reporter.Strong($"cadre-celeste ({command.CadreCelesteView})");
+            reporter.Strong($"cadre-celeste ({ViewName(command.CadreCelesteView)})");
             foreach (var line in GraphLines(workingDirectory, command.CadreCelesteView, command.Filter))
             {
                 reporter.Plain($"  {line}");

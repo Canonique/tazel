@@ -62,12 +62,12 @@ public sealed class CliCommandMakersBranchCoverageTests
     public void TrashCommandsCoverActionsArityAndFlags()
     {
         var list = Assert.IsType<TrashCommand>(CommandLine.Parse(["trash", "list"]));
-        Assert.Equal("list", list.Action);
+        Assert.Equal(TrashAction.List, list.Action);
         Assert.Null(list.Fingerprint);
         Assert.Null(list.OlderThan);
 
         var size = Assert.IsType<TrashCommand>(CommandLine.Parse(["trash", "size"]));
-        Assert.Equal("size", size.Action);
+        Assert.Equal(TrashAction.Size, size.Action);
 
         var restore = Assert.IsType<TrashCommand>(CommandLine.Parse(["trash", "restore", "abc123"]));
         Assert.Equal("abc123", restore.Fingerprint);
@@ -90,16 +90,16 @@ public sealed class CliCommandMakersBranchCoverageTests
     public void LogDumpIdeAndQueryCommandsCoverBranches()
     {
         var why = Assert.IsType<LogCommand>(CommandLine.Parse(["log", "why", "//:a"]));
-        Assert.Equal("why", why.Action);
+        Assert.Equal(LogAction.Why, why.Action);
         Assert.Equal("//:a", why.Argument);
-        Assert.Equal("cache", Assert.IsType<LogCommand>(CommandLine.Parse(["log", "cache"])).Action);
+        Assert.Equal(LogAction.Cache, Assert.IsType<LogCommand>(CommandLine.Parse(["log", "cache"])).Action);
         Assert.Contains("takes one target label", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["log", "why"])).Message, StringComparison.Ordinal);
         Assert.Contains("did you mean cache?", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["log", "cach"])).Message, StringComparison.Ordinal);
         Assert.Contains("tazel log takes", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["log"])).Message, StringComparison.Ordinal);
         Assert.Contains("tazel log takes", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["log", "zzzz"])).Message, StringComparison.Ordinal);
 
         var dump = Assert.IsType<DumpCommand>(CommandLine.Parse(["dump", "--output", "json", "--daemon", "false", "--watcher", "true", "--scripts", "false", "--executor", "false", "--memory", "false", "--cadre-celeste", "summary"]));
-        Assert.Equal("json", dump.Format);
+        Assert.Equal(DumpFormat.Json, dump.Format);
         Assert.False(dump.IncludeDaemon);
         Assert.True(dump.IncludeWatcher);
         Assert.Contains("takes no 'extra'", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["dump", "extra"])).Message, StringComparison.Ordinal);
@@ -128,7 +128,7 @@ public sealed class CliCommandMakersBranchCoverageTests
         Assert.Equal(ModulesAction.Graph, graph.Action);
         Assert.True(graph.Locked && graph.Frozen && graph.Offline);
         Assert.Equal(2, graph.Depth);
-        Assert.Equal("markdown", graph.Format);
+        Assert.Equal(ModulesFormat.Markdown, graph.Format);
 
         Assert.Equal(ModulesAction.Deps, Assert.IsType<ModulesCommand>(CommandLine.Parse(["modules", "deps", "g:m"])).Action);
         Assert.Equal(ModulesAction.Explain, Assert.IsType<ModulesCommand>(CommandLine.Parse(["modules", "explain", "g:m"])).Action);
@@ -278,7 +278,7 @@ public sealed class CliCommandMakersBranchCoverageTests
         Assert.Contains("cannot be used together", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["doc", "--short", "--long"])).Message, StringComparison.Ordinal);
 
         Assert.True(Assert.IsType<PluginsCommand>(CommandLine.Parse(["plugins", "trust", "a.tar.xz", "--allow-programs"])).AllowPrograms);
-        Assert.Equal("untrust", Assert.IsType<PluginsCommand>(CommandLine.Parse(["plugins", "untrust", "g.p"])).Action);
+        Assert.Equal(PluginsAction.Untrust, Assert.IsType<PluginsCommand>(CommandLine.Parse(["plugins", "untrust", "g.p"])).Action);
         Assert.Null(Assert.IsType<PluginsCommand>(CommandLine.Parse(["plugins", "trusted"])).Argument);
         Assert.Contains("did you mean trust?", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins", "trst"])).Message, StringComparison.Ordinal);
         Assert.Contains("tazel plugins takes", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins"])).Message, StringComparison.Ordinal);

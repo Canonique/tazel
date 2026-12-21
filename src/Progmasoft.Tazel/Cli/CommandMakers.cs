@@ -127,42 +127,50 @@ internal static class CommandMakers
         : throw new CommandLineException("tazel git takes add: tazel git add" +
             (scanned.Positional.Count > 0 && Suggestions.Nearest(scanned.Positional[0], ["add"]) is { } near ? $"; did you mean {near}?" : ""));
 
+    private static readonly Dictionary<string, TrashAction> TrashActionMap = new(StringComparer.Ordinal)
+    {
+        ["list"] = Progmasoft.Tazel.Cli.TrashAction.List,
+        ["size"] = Progmasoft.Tazel.Cli.TrashAction.Size,
+        ["restore"] = Progmasoft.Tazel.Cli.TrashAction.Restore,
+        ["empty"] = Progmasoft.Tazel.Cli.TrashAction.Empty,
+    };
+
     private static readonly string[] TrashActions = ["list", "size", "restore", "empty"];
 
     private static TrashCommand MakeTrash(ScannedCommand scanned, OutputOptions output)
     {
-        var action = TrashAction(scanned.Positional);
-        TrashArity(action, scanned.Positional.Count);
-        if (action != "empty" && (scanned.Has("older-than") || scanned.Has("dry-run")))
+        var (action, raw) = ParseTrashAction(scanned.Positional);
+        TrashArity(action, raw, scanned.Positional.Count);
+        if (action != Progmasoft.Tazel.Cli.TrashAction.Empty && (scanned.Has("older-than") || scanned.Has("dry-run")))
         {
             throw new CommandLineException("--older-than and --dry-run belong to tazel trash empty");
         }
 
-        var fingerprint = action == "restore" ? scanned.Positional[1] : null;
+        var fingerprint = action == Progmasoft.Tazel.Cli.TrashAction.Restore ? scanned.Positional[1] : null;
         return new TrashCommand(output, action, fingerprint, OlderThan(scanned.Last("older-than")), scanned.Has("dry-run"));
     }
 
-    private static string TrashAction(IReadOnlyList<string> positional)
+    private static (TrashAction Action, string Raw) ParseTrashAction(IReadOnlyList<string> positional)
     {
-        var action = positional.Count > 0 ? positional[0] : null;
-        if (action is not null && TrashActions.Contains(action, StringComparer.Ordinal))
+        var raw = positional.Count > 0 ? positional[0] : null;
+        if (raw is not null && TrashActionMap.TryGetValue(raw, out var action))
         {
-            return action;
+            return (action, raw);
         }
 
-        var near = action is null ? null : Suggestions.Nearest(action, TrashActions);
+        var near = raw is null ? null : Suggestions.Nearest(raw, TrashActions);
         throw new CommandLineException(
             $"tazel trash takes {string.Join(", ", TrashActions)}{(near is null ? "" : $"; did you mean {near}?")}");
     }
 
-    private static void TrashArity(string action, int count)
+    private static void TrashArity(TrashAction action, string raw, int count)
     {
-        var expected = action == "restore" ? 2 : 1;
+        var expected = action == Progmasoft.Tazel.Cli.TrashAction.Restore ? 2 : 1;
         if (count != expected)
         {
-            throw new CommandLineException(action == "restore"
+            throw new CommandLineException(action == Progmasoft.Tazel.Cli.TrashAction.Restore
                 ? "tazel trash restore takes one fingerprint, as tazel trash list shows it"
-                : $"tazel trash {action} takes no other word");
+                : $"tazel trash {raw} takes no other word");
         }
     }
 
@@ -178,12 +186,25 @@ internal static class CommandMakers
             : throw new CommandLineException($"--older-than takes a whole number of days, not '{days}'");
     }
 
+    private static readonly Dictionary<string, LogAction> LogActionMap = new(StringComparer.Ordinal)
+    {
+        ["cache"] = LogAction.Cache,
+        ["workspace"] = LogAction.Workspace,
+        ["what-ran"] = LogAction.WhatRan,
+        ["what-failed"] = LogAction.WhatFailed,
+        ["what-up"] = LogAction.WhatUp,
+        ["snoop"] = LogAction.Snoop,
+        ["daemon"] = LogAction.Daemon,
+        ["registries"] = LogAction.Registries,
+        ["why"] = LogAction.Why,
+    };
+
     private static Command MakeLog(ScannedCommand scanned, OutputOptions output)
     {
         var actions = new[] { "cache", "workspace", "what-ran", "what-failed", "what-up", "snoop", "daemon", "registries", "why" };
         if (scanned.Positional is ["why", var label])
         {
-            return new LogCommand(output, "why", label);
+            return new LogCommand(output, LogAction.Why, label);
         }
 
         if (scanned.Positional is ["why", ..])
@@ -191,9 +212,9 @@ internal static class CommandMakers
             throw new CommandLineException("tazel log why takes one target label: tazel log why //app:greeter");
         }
 
-        if (scanned.Positional.Count == 1 && actions.Contains(scanned.Positional[0], StringComparer.Ordinal))
+        if (scanned.Positional.Count == 1 && LogActionMap.TryGetValue(scanned.Positional[0], out var action))
         {
-            return new LogCommand(output, scanned.Positional[0]);
+            return new LogCommand(output, action);
         }
 
         var near = scanned.Positional.Count > 0 ? Suggestions.Nearest(scanned.Positional[0], actions) : null;
@@ -208,19 +229,20 @@ internal static class CommandMakers
             throw new CommandLineException($"tazel dump takes no '{scanned.Positional[0]}'");
         }
 
-        var format = (scanned.Last("output") ?? "text").ToLowerInvariant();
-        if (format is not ("text" or "json"))
+        var rawFormat = (scanned.Last("output") ?? "text").ToLowerInvariant();
+        var format = rawFormat switch
         {
-            var near = Suggestions.Nearest(format, ["text", "json"]);
-            throw new CommandLineException(
-                $"tazel dump --output takes text or json{(near is null ? "" : $"; did you mean {near}?")}");
-        }
+            "text" => DumpFormat.Text,
+            "json" => DumpFormat.Json,
+            _ => throw new CommandLineException(
+                $"tazel dump --output takes text or json{(Suggestions.Nearest(rawFormat, ["text", "json"]) is { } near ? $"; did you mean {near}?" : "")}"),
+        };
 
         var filter = scanned.Last("filter");
         DumpCommands.ValidateFilter(filter);
         return new DumpCommand(
             output,
-            scanned.Last("cadre-celeste") ?? "summary",
+            DumpCommands.ParseView(scanned.Last("cadre-celeste") ?? "summary"),
             ParseDumpBool(scanned, "daemon"),
             ParseDumpBool(scanned, "watcher"),
             ParseDumpBool(scanned, "scripts"),
@@ -349,9 +371,12 @@ internal static class CommandMakers
             scanned.Last("invert"),
             depth,
             scanned.Last("path"),
-            scanned.Last("format") is null or "text" or "markdown"
-                ? scanned.Last("format") ?? "text"
-                : throw new CommandLineException($"tazel modules takes --format text or markdown, not '{scanned.Last("format")}'"));
+            scanned.Last("format") switch
+            {
+                null or "text" => ModulesFormat.Text,
+                "markdown" => ModulesFormat.Markdown,
+                var bad => throw new CommandLineException($"tazel modules takes --format text or markdown, not '{bad}'"),
+            });
     }
 
     private static void ValidateModulesArgs(ModulesAction action, List<string> args)
@@ -431,17 +456,17 @@ internal static class CommandMakers
             throw new CommandLineException($"tazel {scanned.Command} needs an expression, such as deps(//app:greeter)");
         }
 
-        var format = scanned.Last("output") ?? "label";
-        var allowed = QueryOutput.AllowedFormats;
-        if (!allowed.Contains(format, StringComparer.Ordinal))
+        var rawFormat = scanned.Last("output") ?? "label";
+        if (!QueryOutput.TryParseFormat(rawFormat, out var format))
         {
-            var near = format == "label_kind" ? "labelkind"
-                : format == "streamed_proto" ? "streamedproto"
-                : format == "streamed_jsonproto" ? "streamed-jsonproto"
-                : format == "starlark" ? "csx"
-                : Suggestions.Nearest(format, allowed);
+            var allowed = QueryOutput.AllowedFormats;
+            var near = rawFormat == "label_kind" ? "labelkind"
+                : rawFormat == "streamed_proto" ? "streamedproto"
+                : rawFormat == "streamed_jsonproto" ? "streamed-jsonproto"
+                : rawFormat == "starlark" ? "csx"
+                : Suggestions.Nearest(rawFormat, allowed);
             throw new CommandLineException(
-                $"--output takes {string.Join(", ", allowed)}, not '{format}'" +
+                $"--output takes {string.Join(", ", allowed)}, not '{rawFormat}'" +
                 (near is null ? "" : $"; did you mean --output {near}?"));
         }
 
@@ -996,7 +1021,13 @@ internal static class CommandMakers
         }
 
         RejectPublishOptions(scanned, word);
-        return new PluginsCommand(output, word, wanted == 2 ? scanned.Positional[1] : null, scanned.Has("allow-programs"));
+        var action = word switch
+        {
+            "trust" => PluginsAction.Trust,
+            "untrust" => PluginsAction.Untrust,
+            _ => PluginsAction.Trusted,
+        };
+        return new PluginsCommand(output, action, wanted == 2 ? scanned.Positional[1] : null, scanned.Has("allow-programs"));
     }
 
     private static PluginsCommand MakePluginsPush(ScannedCommand scanned, OutputOptions output)
@@ -1015,7 +1046,7 @@ internal static class CommandMakers
 
         return new PluginsCommand(
             output,
-            "push",
+            PluginsAction.Push,
             archive,
             AllowPrograms: false,
             ApiAddress: ParseOptionalApiUri(scanned.Last("api")),
@@ -1025,21 +1056,21 @@ internal static class CommandMakers
 
     private static PluginsCommand MakePluginsYank(ScannedCommand scanned, OutputOptions output, bool isYank)
     {
-        var action = isYank ? "yank" : "unyank";
+        var actionWord = isYank ? "yank" : "unyank";
         if (scanned.Positional.Count != 2)
         {
-            throw new CommandLineException($"tazel plugins {action} takes <group>.<name>@<version>");
+            throw new CommandLineException($"tazel plugins {actionWord} takes <group>.<name>@<version>");
         }
 
         if (scanned.Has("allow-programs") || scanned.Has("manifest") || scanned.Has("sbom"))
         {
-            throw new CommandLineException($"--allow-programs, --manifest, and --sbom do not apply to tazel plugins {action}");
+            throw new CommandLineException($"--allow-programs, --manifest, and --sbom do not apply to tazel plugins {actionWord}");
         }
 
         var reason = ValidateYankReason(scanned, isYank);
         return new PluginsCommand(
             output,
-            action,
+            isYank ? PluginsAction.Yank : PluginsAction.Unyank,
             scanned.Positional[1],
             AllowPrograms: false,
             Reason: reason,
