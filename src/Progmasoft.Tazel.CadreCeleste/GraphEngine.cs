@@ -8,6 +8,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Progmasoft.Tazel.CadreCeleste.FocusCeleste;
 
 namespace Progmasoft.Tazel.CadreCeleste;
 
@@ -57,12 +58,66 @@ public sealed class GraphEngine
     private long _greenHits;
     private long _redEvaluations;
     private long _prunedEvaluations;
+    private FocusPlan? _focusPlan;
 
     /// <summary>When false (<c>--notrack-inc-state</c>), dependency lists are not retained and every evaluation runs fresh.</summary>
     public bool TrackIncrementalState { get; set; } = true;
 
     /// <summary>Current global revision counter.</summary>
     public long Revision => Volatile.Read(ref _revision);
+
+    /// <summary>Active Focus Celeste plan, or null when unfocused.</summary>
+    public FocusPlan? ActiveFocusPlan
+    {
+        get
+        {
+            lock (_stateGate)
+            {
+                return _focusPlan;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Applies Focus Celeste pruning to the in-memory graph for <paramref name="workingSet"/>, sealing frontier nodes,
+    /// evicting pruned nodes behind the frontier, and returning the summary plan plus compact verification set.
+    /// </summary>
+    public (FocusPlan Plan, VerificationSet VerificationSet) ApplyFocus(WorkingSet workingSet, string? moduleRoot = null)
+    {
+        ArgumentNullException.ThrowIfNull(workingSet);
+        lock (_stateGate)
+        {
+            var result = FocusPruner.Prune(_nodes, _interner, workingSet, moduleRoot);
+            _focusPlan = workingSet.IsActive ? result.Plan : null;
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// Clears Focus Celeste state and evicts sealed frontier nodes (whose dependency lists were cleared during pruning)
+    /// so they re-evaluate cleanly or restore from SQLite on the next build.
+    /// </summary>
+    public void ClearFocus()
+    {
+        lock (_stateGate)
+        {
+            var frontierIds = new List<int>();
+            foreach (var (id, node) in _nodes)
+            {
+                if (node.IsFrontier)
+                {
+                    frontierIds.Add(id);
+                }
+            }
+
+            foreach (var id in frontierIds)
+            {
+                _nodes.Remove(id);
+            }
+
+            _focusPlan = null;
+        }
+    }
 
     /// <summary>Registers an async evaluator for all nodes of <paramref name="kind"/>.</summary>
     public void Register(string kind, NodeEvaluator evaluator)
@@ -269,6 +324,16 @@ public sealed class GraphEngine
             _nodes.TryGetValue(depId, out dependency);
         }
 
+        if (dependency is { IsFrontier: true })
+        {
+            lock (_stateGate)
+            {
+                dependency.VerifiedAt = revision;
+            }
+
+            return dependency.ChangedAt <= verifiedAt;
+        }
+
         var depKey = _interner.GetKey(depId);
         var isInput = dependency is null ? _inputResolvers.ContainsKey(depKey.Kind) : dependency.IsInput;
         if (isInput)
@@ -376,7 +441,10 @@ public sealed class GraphEngine
                 Volatile.Read(ref _greenHits),
                 Volatile.Read(ref _redEvaluations),
                 Volatile.Read(ref _prunedEvaluations),
-                entries);
+                entries)
+            {
+                Focus = _focusPlan,
+            };
         }
     }
 
@@ -661,6 +729,17 @@ public sealed class GraphEngine
             _nodes.TryGetValue(id, out previous);
         }
 
+        if (previous is { IsFrontier: true } && (previous.ValuePresent || previous.Error is not null))
+        {
+            Interlocked.Increment(ref _greenHits);
+            lock (_stateGate)
+            {
+                previous.VerifiedAt = targetRevision;
+            }
+
+            return previous;
+        }
+
         if (previous is { IsInput: true })
         {
             return await VerifyInputAsync(key, previous, targetRevision, cancel).ConfigureAwait(false);
@@ -877,7 +956,7 @@ public sealed class GraphEngine
         }
     }
 
-    private sealed class NodeRecord
+    internal sealed class NodeRecord
     {
         public required int Id { get; init; }
         public required bool IsInput { get; init; }
@@ -895,5 +974,8 @@ public sealed class GraphEngine
 
         /// <summary>Whether the node's hash is known from an evaluation, now or restored, even without its value.</summary>
         public bool Evaluated { get; set; }
+
+        /// <summary>Whether Focus Celeste sealed this node as an immutable frontier boundary.</summary>
+        public bool IsFrontier { get; set; }
     }
 }

@@ -3,8 +3,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
+using Progmasoft.Tazel.CadreCeleste.FocusCeleste;
 
 namespace Progmasoft.Tazel.CadreCeleste;
 
@@ -40,6 +42,9 @@ public sealed record GraphSnapshot(
     /// </summary>
     public long Generation { get; init; }
 
+    /// <summary>Active Focus Celeste plan at the time of the snapshot, or null when unfocused.</summary>
+    public FocusPlan? Focus { get; init; }
+
     /// <summary>Formats the snapshot according to a <c>tazel dump --cadre-celeste=&lt;view&gt;</c> mode.</summary>
     public string Format(string view)
     {
@@ -51,12 +56,70 @@ public sealed record GraphSnapshot(
             "deps" => FormatDeps(),
             "rdeps" => FormatReverseDeps(),
             "value" => FormatValues(),
+            "active-dirs" => FormatActiveDirs(),
+            "active-dirs-frontier-deps" => FormatActiveDirsFrontierDeps(),
             _ => FormatSummary(),
         };
     }
 
-    private string FormatSummary() =>
-        $"revision: {Revision}\nnodes:    {Nodes.Count}\ngreen:    {GreenHits} (in the last command)\nred:      {RedEvaluations} (in the last command)\npruned:   {PrunedEvaluations} (in the last command)";
+    private string FormatSummary()
+    {
+        var baseSummary =
+            $"revision: {Revision}\nnodes:    {Nodes.Count}\ngreen:    {GreenHits} (in the last command)\nred:      {RedEvaluations} (in the last command)\npruned:   {PrunedEvaluations} (in the last command)";
+        if (Focus is not { WorkingSet.IsActive: true } focus)
+        {
+            return baseSummary;
+        }
+
+        var mode = focus.WorkingSet.Mode.ToString().ToLowerInvariant();
+        var strict = focus.WorkingSet.Strict ? " strict" : "";
+        return baseSummary +
+            $"\nfocus:    mode={mode}{strict} active={focus.ActiveCount} frontier={focus.FrontierCount} pruned={focus.PrunedCount} verification={focus.VerificationSetCount}";
+    }
+
+    private string FormatActiveDirs()
+    {
+        if (Focus is not { WorkingSet.IsActive: true } focus)
+        {
+            return "focus celeste: inactive";
+        }
+
+        var sb = new StringBuilder();
+        var mode = focus.WorkingSet.Mode.ToString().ToLowerInvariant();
+        var strict = focus.WorkingSet.Strict ? " strict" : "";
+        sb.AppendLine(CultureInfo.InvariantCulture, $"focus celeste: mode={mode}{strict}");
+        sb.AppendLine("working-set:");
+        foreach (var entry in focus.WorkingSet.Entries)
+        {
+            sb.AppendLine($"  {entry}");
+        }
+
+        sb.AppendLine("active-dirs:");
+        foreach (var dir in focus.ActiveDirectories)
+        {
+            sb.AppendLine($"  {dir}");
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    private string FormatActiveDirsFrontierDeps()
+    {
+        if (Focus is not { WorkingSet.IsActive: true } focus)
+        {
+            return "focus celeste: inactive";
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine(CultureInfo.InvariantCulture,
+            $"active={focus.ActiveCount} frontier={focus.FrontierCount} pruned={focus.PrunedCount} verification={focus.VerificationSetCount}");
+        foreach (var (frontierKey, callers) in focus.FrontierDependencies.OrderBy(pair => pair.Key.ToString(), StringComparer.Ordinal))
+        {
+            sb.AppendLine($"{frontierKey} <- [{string.Join(", ", callers)}]");
+        }
+
+        return sb.ToString().TrimEnd();
+    }
 
     private string FormatCounts()
     {

@@ -119,4 +119,37 @@ internal sealed class KeyInterner
             return _toKey[id];
         }
     }
+
+    public Dictionary<int, int> Compact(IReadOnlySet<int> liveIds)
+    {
+        lock (_gate)
+        {
+            var remap = new Dictionary<int, int>(liveIds.Count);
+            var nextToKey = new List<NodeKey>(liveIds.Count);
+            var nextToId = new Dictionary<NodeKey, int>(liveIds.Count);
+            for (var oldId = 0; oldId < _toKey.Count; oldId++)
+            {
+                if (!liveIds.Contains(oldId))
+                {
+                    continue;
+                }
+
+                var key = _toKey[oldId];
+                var newId = nextToKey.Count;
+                nextToKey.Add(key);
+                nextToId[key] = newId;
+                remap[oldId] = newId;
+            }
+
+            _toKey.Clear();
+            _toKey.AddRange(nextToKey);
+            _toId.Clear();
+            foreach (var (key, id) in nextToId)
+            {
+                _toId[key] = id;
+            }
+
+            return remap;
+        }
+    }
 }
