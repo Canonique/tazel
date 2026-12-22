@@ -21,6 +21,10 @@ internal static class Help
           --memory-load-scheduling      start local actions by the machine's measured memory in use
           --local-resources Name=Value  what local actions may use at once: CPU, Memory or a declared resource;
                                         CPU=host-cpus-1, Memory=host-ram*0.5, GPU=2 (tazel_options.txt too)
+          --working-set <path>[,...]    what you work on, or auto for the packages asked for: Focus Celeste keeps only what
+                                        its edits can change in memory; empty (--working-set=) takes back what was given
+                                        before (no effect until the daemon keeps the graph between commands)
+          --working-set-strict          fail on an edit outside the working set instead of loading the graph again
           --keep-going                  go on with what does not depend on a failed action
           --recompile                   compile every source again; links follow from what changed
           --nocache                     run every action and test; read and write no cache

@@ -729,6 +729,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         CancellationToken cancel)
     {
         var (slices, distinctGoals, digests, graph) = await PlanMatrixSlicesAsync(labels, flags, kind, matrix, cancel).ConfigureAwait(false);
+        CheckWorkingSet(flags, slices.SelectMany(slice => slice.Planned.Select(entry => entry.Target)));
         var totalTargets = slices.Sum(slice => slice.Planned.Count);
         reporter.Status($"building {totalTargets} target{(totalTargets == 1 ? "" : "s")} across {matrix.Count} configurations");
         var first = slices[0];
@@ -864,6 +865,39 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
     }
 
+    /// <summary>
+    /// Resolves the effective Focus Celeste <see cref="CadreCeleste.FocusCeleste.WorkingSet"/> from merged
+    /// <c>tazel_options.txt</c> and CLI flags, rejecting <c>--working-set-strict</c> when the merged working set is empty. A
+    /// <c>working-set-strict</c> of <c>tazel_options.txt</c> goes with the entries <c>--working-set=</c> takes back.
+    /// </summary>
+    internal static CadreCeleste.FocusCeleste.WorkingSet ResolveWorkingSet(
+        TazelOptions options, BuildFlags flags, IReadOnlyList<string> targetLabels)
+    {
+        IReadOnlyList<string> mergedEntries = flags.WorkingSetDisabled ? flags.WorkingSet : [.. options.WorkingSet, .. flags.WorkingSet];
+        var takenBack = flags.WorkingSetDisabled && mergedEntries.Count == 0;
+        var strict = flags.WorkingSetStrict || (options.WorkingSetStrict && !takenBack);
+        try
+        {
+            return CadreCeleste.FocusCeleste.WorkingSet.Parse(mergedEntries, targetLabels, strict);
+        }
+        catch (ArgumentException error)
+        {
+            throw new CommandLineException(error.Message, error);
+        }
+    }
+
+    // Checks the working set of a build and says what it does. Focus Celeste prunes a graph that stays in memory, and every
+    // command, the daemon's too, opens the graph from its file and drops it at the end: until the daemon keeps it there is
+    // nothing to prune, nor an edit behind a pruned part for --working-set-strict to refuse.
+    private void CheckWorkingSet(BuildFlags flags, IEnumerable<ProjectTarget> targets)
+    {
+        var (options, _) = TazelOptionsFile.Effective(workingDirectory);
+        if (ResolveWorkingSet(options, flags, [.. targets.Select(target => target.Label.ToString())]).IsActive)
+        {
+            reporter.Status("--working-set changes nothing yet: no graph is kept in memory between commands");
+        }
+    }
+
     private static BuildOptions OptionsOf(
         BuildFlags flags,
         Dsl.Module.Prelude.ExecutionSettings? execution,
@@ -936,6 +970,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         Workspace workspace, BuildOptions buildOptions, BuildFlags flags, List<ProjectTarget> selected, BuildKind kind,
         CancellationToken cancel)
     {
+        CheckWorkingSet(flags, selected);
         var chooser = new ToolchainChooser(workspace, buildOptions.Platform);
         var planner = new Planner(workspace, buildOptions, chooser);
         var cacheSettings = workspace.Main.Globals.cache?.Settings;

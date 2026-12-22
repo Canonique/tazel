@@ -69,6 +69,8 @@ internal static class CommandLine
         new("mode", OptionKind.List, ["debug", "release"], Building),
         new("jobs", OptionKind.Value, null, Building),
         new("local-resources", OptionKind.ListAlways, null, [.. Building, "dump"]),
+        new("working-set", OptionKind.ListAlways, null, Building),
+        new("working-set-strict", OptionKind.Flag, null, Building),
         new("io-priority", OptionKind.Value, ["normal", "low", "idle"], Building),
         new("cpu-load-scheduling", OptionKind.Flag, null, Building),
         new("memory-load-scheduling", OptionKind.Flag, null, Building),
@@ -489,7 +491,7 @@ internal static class CommandLine
             Check(option, values, $"--{name} ");
         }
 
-        if (values.Any(value => value.Length == 0))
+        if (values.Any(value => value.Length == 0) && !(name == "working-set" && values is [""]))
         {
             throw new CommandLineException($"--{name} has an empty value");
         }

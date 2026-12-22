@@ -72,6 +72,18 @@ public sealed record TazelOptions
     /// many MiB; default 10240 (10 GiB). Read only from the user's own <c>tazel_options.txt</c>.
     /// </summary>
     public int TrashMaxSizeMiB { get; init; } = 10240;
+
+    /// <summary>
+    /// <c>working-set: [ "src/app" "auto" ];</c>: Focus Celeste working-set paths (or <c>auto</c>), applied before
+    /// <c>--working-set</c>; empty by default.
+    /// </summary>
+    public IReadOnlyList<string> WorkingSet { get; init; } = [];
+
+    /// <summary>
+    /// <c>working-set-strict</c>: fail immediately when an out-of-working-set edit intersects the verification set;
+    /// default false. Valid only when merged options specify a non-empty <c>working-set</c>.
+    /// </summary>
+    public bool WorkingSetStrict { get; init; }
 }
 
 /// <summary>The options that hold in a directory, with the layer each came from and the layers read.</summary>
@@ -155,7 +167,7 @@ public static class TazelOptionsFile
 
     private static readonly string[] Keys =
         ["sandboxing-with-microvm", "microvm-network", "microvm-memory", "microvm-cpus", "platform", "message-language",
-            "dotnet-settings", "local-resources", "trash-max-age", "trash-max-size"];
+            "dotnet-settings", "local-resources", "trash-max-age", "trash-max-size", "working-set", "working-set-strict"];
 
     /// <summary>The options only the user's own <c>tazel_options.txt</c> may set: a project cannot change them.</summary>
     public static IReadOnlyList<string> UserOnly { get; } = ["trash-max-age", "trash-max-size"];
@@ -322,6 +334,8 @@ public static class TazelOptionsFile
                     "message-language" => merged with { MessageLanguage = options.MessageLanguage },
                     "trash-max-age" => merged with { TrashMaxAgeDays = options.TrashMaxAgeDays },
                     "trash-max-size" => merged with { TrashMaxSizeMiB = options.TrashMaxSizeMiB },
+                    "working-set" => merged with { WorkingSet = options.WorkingSet },
+                    "working-set-strict" => merged with { WorkingSetStrict = options.WorkingSetStrict },
                     _ => merged,
                 };
             }
@@ -392,6 +406,17 @@ public static class TazelOptionsFile
                     continue;
                 }
 
+                if (key.Text == "working-set")
+                {
+                    options = options with { WorkingSet = WorkingSetList() };
+                    if (_position < tokens.Count)
+                    {
+                        Take(TokenKind.Semicolon, "';' after the list of working-set");
+                    }
+
+                    continue;
+                }
+
                 if (key.Text == "dotnet-settings")
                 {
                     options = options with { DotnetSettings = SettingsList() };
@@ -419,6 +444,7 @@ public static class TazelOptionsFile
                     "microvm-cpus" => options with { MicroVMCpus = Amount(value, 1, MaxCpus, "processors") },
                     "trash-max-age" => options with { TrashMaxAgeDays = Whole(value, 0, MaxTrashAgeDays, "days") },
                     "trash-max-size" => options with { TrashMaxSizeMiB = Whole(value, 0, MaxTrashSizeMiB, "MiB") },
+                    "working-set-strict" => options with { WorkingSetStrict = Boolean(value) },
                     "message-language" => options with { MessageLanguage = MessageLanguageOf(value) },
                     _ => options with { Platform = PlatformOf(value) },
                 };
@@ -497,6 +523,40 @@ public static class TazelOptionsFile
 
             _position++;
             return resources;
+        }
+
+        // [ "src/app" "auto" ]: strings in any of the quotes, no commas between them.
+        private IReadOnlyList<string> WorkingSetList()
+        {
+            var open = Take(TokenKind.BracketOpen, "'[' to open the list of working-set");
+            var entries = new List<string>();
+            while (_position < tokens.Count && tokens[_position].Kind == TokenKind.String)
+            {
+                var entry = tokens[_position++];
+                try
+                {
+                    _ = CadreCeleste.FocusCeleste.WorkingSet.Parse([entry.Text]);
+                    entries.Add(entry.Text);
+                }
+                catch (ArgumentException error)
+                {
+                    throw Fail(Output.ErrorCodes.OptionsDotnetSetting, entry, error.Message, "this working-set entry",
+                        "write module-relative paths or \"auto\", such as [ \"src/app\" \"libs/core\" ]",
+                        "Focus Celeste only tracks paths inside the module root.");
+                }
+            }
+
+            if (_position >= tokens.Count || tokens[_position].Kind != TokenKind.BracketClose)
+            {
+                var at = _position < tokens.Count ? tokens[_position] : tokens[_position - 1];
+                throw Fail(Output.ErrorCodes.OptionsDotnetSetting, at,
+                    $"the list of working-set, opened at line {open.Line}, holds strings and ends with ]", "here",
+                    "put each working-set entry in quotes, with no commas, and close the list with ]",
+                    "A list without its ] is a sentence without its full stop.");
+            }
+
+            _position++;
+            return entries;
         }
 
         private TazelOptionsException Fail(string code, Token token, string message, string label, string help, string joke) =>

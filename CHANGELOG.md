@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- `--working-set <path>[,...]` (or `auto`) and `--working-set-strict`, also as `working-set` and `working-set-strict` in
+  `tazel_options.txt`, for Focus Celeste. They are read and checked, and change nothing until the daemon keeps the graph
+  in memory between commands.
 - `--cpu-load-scheduling` and `--memory-load-scheduling`: local actions start by the machine's measured load, under
   the `CPU` and `Memory` of `--local-resources` (Linux and Windows).
 - `--io-priority normal|low|idle` for the disk work of Tazel and of what it starts (Linux `ioprio_set`, macOS
