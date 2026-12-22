@@ -51,7 +51,7 @@ The [documentation](docs/README.md) covers the project files, the commands and h
 
 ## Installing Tazel
 
-Tazel runs on the .NET 10 runtime. Each [release](https://github.com/Progmasoft/tazel/releases) has an archive for
+Tazel runs on the .NET 10 runtime. Each [release](https://github.com/Canonique/tazel/releases) has an archive for
 Linux (`linux-x64`, `linux-arm64`, and `linux-musl-x64`, `linux-musl-arm64` for musl systems such as Alpine), macOS
 (`osx-arm64`, `osx-x64`) and Windows (`win-x64`, `win-arm64`), and a `.sha256sums` file to check them against:
 

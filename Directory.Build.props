@@ -18,7 +18,7 @@
     <Copyright>Copyright (c) 2026 Progmasoft</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://tazel.net</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/Progmasoft/tazel</RepositoryUrl>
+    <RepositoryUrl>https://github.com/Canonique/tazel</RepositoryUrl>
     <Version>0.7.0</Version>
     <IsPackable>false</IsPackable>
     <!-- Tazel speaks English; the compilers' message translations are left out of what it ships. -->

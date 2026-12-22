@@ -217,7 +217,26 @@ internal enum QueryKind
     AQuery,
 }
 
-internal sealed record QueryCommand(OutputOptions Output, QueryKind Kind, string Expression, BuildFlags Flags, string Format)
+/// <summary>Output format of <c>tazel query</c>, <c>cquery</c>, and <c>aquery</c>.</summary>
+internal enum QueryFormat
+{
+    Label,
+    LabelKind,
+    Build,
+    Package,
+    Location,
+    Graph,
+    Xml,
+    Proto,
+    StreamedProto,
+    StreamedJsonProto,
+    Csx,
+    CSharp,
+    MinRank,
+    MaxRank,
+}
+
+internal sealed record QueryCommand(OutputOptions Output, QueryKind Kind, string Expression, BuildFlags Flags, QueryFormat Format)
     : Command(Output);
 
 internal sealed record FetchCommand(OutputOptions Output, bool Locked = false, bool Frozen = false, bool Offline = false) : Command(Output)
@@ -240,6 +259,13 @@ internal enum ModulesAction
     Verify,
 }
 
+/// <summary>Output format of <c>tazel modules</c>.</summary>
+internal enum ModulesFormat
+{
+    Text,
+    Markdown,
+}
+
 /// <summary><c>tazel modules &lt;action&gt;</c>: dependency resolution, lockfile inspection, export, diff, merge, and verification.</summary>
 internal sealed record ModulesCommand(
     OutputOptions Output,
@@ -253,7 +279,7 @@ internal sealed record ModulesCommand(
     string? Invert,
     int? Depth,
     string? Path,
-    string Format) : Command(Output);
+    ModulesFormat Format) : Command(Output);
 
 /// <summary><c>tazel update</c>: updates project and system dependencies.</summary>
 internal sealed record UpdateCommand(OutputOptions Output, bool Locked, bool Frozen, bool Offline) : Command(Output);
@@ -297,23 +323,67 @@ internal sealed record InitCommand(OutputOptions Output, bool Force) : Command(O
 /// <summary><c>tazel git add</c>: stages the module's files with system <c>git</c>.</summary>
 internal sealed record GitAddCommand(OutputOptions Output) : Command(Output);
 
+/// <summary>Subcommand of <c>tazel trash</c>.</summary>
+internal enum TrashAction
+{
+    List,
+    Size,
+    Restore,
+    Empty,
+}
+
 /// <summary><c>tazel trash list|size|restore &lt;fingerprint&gt;|empty [--older-than &lt;days&gt;] [--dry-run]</c>.</summary>
-internal sealed record TrashCommand(OutputOptions Output, string Action, string? Fingerprint, TimeSpan? OlderThan, bool DryRun)
+internal sealed record TrashCommand(OutputOptions Output, TrashAction Action, string? Fingerprint, TimeSpan? OlderThan, bool DryRun)
     : Command(Output);
 
 /// <summary><c>tazel trace [--output &lt;file&gt;]</c>: the critical path of the last build, and its timeline.</summary>
 internal sealed record TraceCommand(OutputOptions Output, string? OutputFile) : Command(Output);
 
+/// <summary>Subcommand of <c>tazel log</c>.</summary>
+internal enum LogAction
+{
+    Cache,
+    Workspace,
+    WhatRan,
+    WhatFailed,
+    WhatUp,
+    Snoop,
+    Daemon,
+    Registries,
+    Why,
+}
+
 /// <summary><c>tazel log &lt;action&gt;</c>: read-only inspection of workspace, cache, runs, daemon, and registries.</summary>
-internal sealed record LogCommand(OutputOptions Output, string Action, string? Argument = null) : Command(Output);
+internal sealed record LogCommand(OutputOptions Output, LogAction Action, string? Argument = null) : Command(Output);
 
 /// <summary><c>tazel doctor</c>: read-only environment diagnostics with actionable hints.</summary>
 internal sealed record DoctorCommand(OutputOptions Output) : Command(Output);
 
+/// <summary>View requested by <c>tazel dump --cadre-celeste</c>.</summary>
+internal enum CadreCelesteDumpView
+{
+    False,
+    Summary,
+    Count,
+    Value,
+    Deps,
+    RDeps,
+    FuncGraph,
+    ActiveDirs,
+    ActiveDirsFrontierDeps,
+}
+
+/// <summary>Output format of <c>tazel dump</c>.</summary>
+internal enum DumpFormat
+{
+    Text,
+    Json,
+}
+
 /// <summary><c>tazel dump</c>: inspects the running daemon and Cadre Celeste state.</summary>
 internal sealed record DumpCommand(
     OutputOptions Output,
-    string CadreCelesteView,
+    CadreCelesteDumpView CadreCelesteView,
     bool IncludeDaemon,
     bool IncludeWatcher,
     bool IncludeScripts,
@@ -321,7 +391,7 @@ internal sealed record DumpCommand(
     bool IncludeMemory,
     string? Filter,
     string? Label,
-    string Format) : Command(Output)
+    DumpFormat Format) : Command(Output)
 {
     /// <summary><c>--local-resources</c>, for the limits <c>--executor</c> shows.</summary>
     public IReadOnlyList<Driver.LocalResource> LocalResources { get; init; } = [];
@@ -356,13 +426,24 @@ internal sealed record LoginCommand(OutputOptions Output, Uri? ApiAddress) : Com
 /// <summary><c>tazel logout [--api &lt;url&gt;]</c>: removes the stored Tazel Portal Personal Access Token.</summary>
 internal sealed record LogoutCommand(OutputOptions Output, Uri? ApiAddress) : Command(Output);
 
+/// <summary>Subcommand of <c>tazel plugins</c>.</summary>
+internal enum PluginsAction
+{
+    Trust,
+    Untrust,
+    Trusted,
+    Push,
+    Yank,
+    Unyank,
+}
+
 /// <summary>
 /// <c>tazel plugins trust|untrust|trusted|push|yank|unyank</c>: manages local plugin trust policy and
 /// authenticated publishing to Tazel Portal Plugins.
 /// </summary>
 internal sealed record PluginsCommand(
     OutputOptions Output,
-    string Action,
+    PluginsAction Action,
     string? Argument,
     bool AllowPrograms,
     string? Reason = null,

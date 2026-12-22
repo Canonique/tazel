@@ -165,7 +165,7 @@ internal static class Program
     private static void ApplyDotnetSettings(Command command, string directory)
     {
         if (command is HelpCommand or ExplainCommand or VersionCommand or LicenseCommand or ShellCompletionCommand or DotnetWhatIsCommand or DaemonCommand or DoctorCommand or DumpCommand or NewCommand or InitCommand ||
-            command is LogCommand { Action: "daemon" or "registries" or "what-up" or "snoop" })
+            command is LogCommand { Action: LogAction.Daemon or LogAction.Registries or LogAction.WhatUp or LogAction.Snoop })
         {
             return;
         }

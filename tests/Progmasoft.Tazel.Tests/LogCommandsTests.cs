@@ -12,18 +12,18 @@ namespace Progmasoft.Tazel.Tests;
 public sealed class LogCommandsTests
 {
     [Theory]
-    [InlineData("cache")]
-    [InlineData("workspace")]
-    [InlineData("what-ran")]
-    [InlineData("what-failed")]
-    [InlineData("what-up")]
-    [InlineData("snoop")]
-    [InlineData("daemon")]
-    [InlineData("registries")]
-    public void CommandLineParsesAllLogSubcommands(string action)
+    [InlineData("cache", nameof(LogAction.Cache))]
+    [InlineData("workspace", nameof(LogAction.Workspace))]
+    [InlineData("what-ran", nameof(LogAction.WhatRan))]
+    [InlineData("what-failed", nameof(LogAction.WhatFailed))]
+    [InlineData("what-up", nameof(LogAction.WhatUp))]
+    [InlineData("snoop", nameof(LogAction.Snoop))]
+    [InlineData("daemon", nameof(LogAction.Daemon))]
+    [InlineData("registries", nameof(LogAction.Registries))]
+    public void CommandLineParsesAllLogSubcommands(string action, string expectedName)
     {
         var cmd = Assert.IsType<LogCommand>(CommandLine.Parse(["log", action]));
-        Assert.Equal(action, cmd.Action);
+        Assert.Equal(Enum.Parse<LogAction>(expectedName), cmd.Action);
     }
 
     [Fact]

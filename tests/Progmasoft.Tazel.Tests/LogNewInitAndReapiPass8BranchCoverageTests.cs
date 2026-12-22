@@ -57,19 +57,19 @@ public sealed class LogNewInitAndReapiPass8BranchCoverageTests : IDisposable
         var logs = new LogCommands(rep, sub, TestVersion);
 
         // Unknown action & missing why argument
-        Assert.Throws<CommandLineException>(() => logs.Run("unknown-action"));
-        Assert.Throws<CommandLineException>(() => logs.Run("why", null));
+        Assert.Throws<CommandLineException>(() => logs.Run((LogAction)999));
+        Assert.Throws<CommandLineException>(() => logs.Run(LogAction.Why, null));
 
         // All read-only dispatch arms on a fresh module (empty .tazel state)
-        Assert.Equal(0, logs.Run("workspace"));
-        Assert.Equal(0, logs.Run("cache"));
-        Assert.Equal(0, logs.Run("daemon"));
-        Assert.Equal(0, logs.Run("registries"));
-        Assert.Equal(0, logs.Run("what-ran"));
-        Assert.Equal(0, logs.Run("what-failed"));
-        Assert.Equal(0, logs.Run("what-up"));
-        Assert.Equal(0, logs.Run("snoop"));
-        Assert.Equal(0, logs.Run("why", ":app"));
+        Assert.Equal(0, logs.Run(LogAction.Workspace));
+        Assert.Equal(0, logs.Run(LogAction.Cache));
+        Assert.Equal(0, logs.Run(LogAction.Daemon));
+        Assert.Equal(0, logs.Run(LogAction.Registries));
+        Assert.Equal(0, logs.Run(LogAction.WhatRan));
+        Assert.Equal(0, logs.Run(LogAction.WhatFailed));
+        Assert.Equal(0, logs.Run(LogAction.WhatUp));
+        Assert.Equal(0, logs.Run(LogAction.Snoop));
+        Assert.Equal(0, logs.Run(LogAction.Why, ":app"));
 
         // Write RebuildReasons with null Was digest to hit Short(null)
         var state = Path.Combine(dir, ModuleFiles.StateDirectory);
@@ -77,7 +77,7 @@ public sealed class LogNewInitAndReapiPass8BranchCoverageTests : IDisposable
         RebuildReasons.Write(state, [
             new RebuildReason("//pkg:app", "compile //pkg:app", RebuildCause.InputChanged, Path.Combine(dir, "a.c"), null, new string('a', 64), []),
         ]);
-        Assert.Equal(0, logs.Run("why", ":app"));
+        Assert.Equal(0, logs.Run(LogAction.Why, ":app"));
         Assert.Contains("none -> aaaaaaaaaaaa", sw.ToString(), StringComparison.Ordinal);
     }
 

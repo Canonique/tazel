@@ -120,18 +120,18 @@ public sealed class LoginAndPluginPublishTests
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["logout", "extra"]));
 
         var push = Assert.IsType<PluginsCommand>(CommandLine.Parse(["plugins", "push", "--", "--weird.tazel.tar.xz"]));
-        Assert.Equal("push", push.Action);
+        Assert.Equal(PluginsAction.Push, push.Action);
         Assert.Equal("--weird.tazel.tar.xz", push.Argument);
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins", "push"]));
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins", "push", "a.tazel.tar.xz", "--reason", "no"]));
 
         var yank = Assert.IsType<PluginsCommand>(CommandLine.Parse(["plugins", "yank", "--reason", "broken", "com.example.plugins.sample@1.0.0"]));
-        Assert.Equal("yank", yank.Action);
+        Assert.Equal(PluginsAction.Yank, yank.Action);
         Assert.Equal("broken", yank.Reason);
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins", "yank", "com.example.plugins.sample@1.0.0"]));
 
         var unyank = Assert.IsType<PluginsCommand>(CommandLine.Parse(["plugins", "unyank", "com.example.plugins.sample@1.0.0"]));
-        Assert.Equal("unyank", unyank.Action);
+        Assert.Equal(PluginsAction.Unyank, unyank.Action);
         Assert.Equal("com.example.plugins.sample@1.0.0", unyank.Argument);
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins", "unyank", "com.example.plugins.sample", "1.0.0"]));
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["plugins", "yank", "--reason", "broken", "com.example.plugins.sample", "1.0.0"]));
@@ -201,18 +201,18 @@ public sealed class LoginAndPluginPublishTests
 
             using (PortalCredentials.OverrideForTests(storePath, _ => null))
             {
-                Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "push", archivePath, false, ApiAddress: LoopbackApi), ct));
-                Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "push", "missing.tazel.tar.xz", false, ApiAddress: LoopbackApi), ct));
+                Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Push, archivePath, false, ApiAddress: LoopbackApi), ct));
+                Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Push, "missing.tazel.tar.xz", false, ApiAddress: LoopbackApi), ct));
 
                 PortalCredentials.Save(LoopbackApi, token);
-                Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "push", archivePath, false, ApiAddress: LoopbackApi, SbomPath: sbomPath), ct));
+                Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Push, archivePath, false, ApiAddress: LoopbackApi, SbomPath: sbomPath), ct));
 
                 var manifestPath = WriteExplicitManifest(tempDir, archivePath);
-                Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "push", archivePath, false, ApiAddress: LoopbackApi, ManifestPath: manifestPath), ct));
+                Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Push, archivePath, false, ApiAddress: LoopbackApi, ManifestPath: manifestPath), ct));
 
-                Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "yank", "com.example.plugins.sample@1.0.0", false, Reason: "superseded", ApiAddress: LoopbackApi), ct));
-                Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "unyank", "com.example.plugins.sample@1.0.0", false, ApiAddress: LoopbackApi), ct));
-                Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, "yank", "bad-id@1.0.0", false, Reason: "x", ApiAddress: LoopbackApi), ct));
+                Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Yank, "com.example.plugins.sample@1.0.0", false, Reason: "superseded", ApiAddress: LoopbackApi), ct));
+                Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Unyank, "com.example.plugins.sample@1.0.0", false, ApiAddress: LoopbackApi), ct));
+                Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Yank, "bad-id@1.0.0", false, Reason: "x", ApiAddress: LoopbackApi), ct));
             }
 
             Assert.Contains("POST /v1/portal/plugins/push", seen);

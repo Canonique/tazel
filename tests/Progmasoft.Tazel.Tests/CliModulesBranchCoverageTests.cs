@@ -42,7 +42,7 @@ public sealed class CliModulesBranchCoverageTests : IDisposable
         new(MessageFormat.ScriptFriendlyStdio, TextWriter.Null, When.Never, quiet: false, When.Never);
 
     private static ModulesCommand MakeCmd(ModulesAction action, params string[] args) =>
-        new(PlainOutput, action, args, false, false, false, false, false, null, null, null, "text");
+        new(PlainOutput, action, args, false, false, false, false, false, null, null, null, ModulesFormat.Text);
 
     private static LockDocument SampleDoc(
         IReadOnlyList<LockRequest>? requests = null,
@@ -105,7 +105,7 @@ public sealed class CliModulesBranchCoverageTests : IDisposable
         Assert.Equal(1, await cmds.RunAsync(MakeCmd(ModulesAction.Diff, "missing.sqlite3"), ct));
         Assert.Equal(0, await cmds.RunAsync(MakeCmd(ModulesAction.Diff, aPath, aPath), ct));
         Assert.Equal(1, await cmds.RunAsync(MakeCmd(ModulesAction.Diff, aPath, bPath), ct));
-        Assert.Equal(1, await cmds.RunAsync(MakeCmd(ModulesAction.Diff, aPath, bPath) with { Format = "markdown" }, ct));
+        Assert.Equal(1, await cmds.RunAsync(MakeCmd(ModulesAction.Diff, aPath, bPath) with { Format = ModulesFormat.Markdown }, ct));
 
         // Unknown action falls back to 1
         Assert.Equal(1, await cmds.RunAsync(MakeCmd((ModulesAction)999), ct));

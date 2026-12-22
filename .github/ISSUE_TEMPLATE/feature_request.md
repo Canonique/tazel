@@ -9,7 +9,7 @@ SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
 SPDX-License-Identifier: MIT
 -->
 
-Read the [documentation](https://github.com/Progmasoft/tazel/tree/main/docs)
+Read the [documentation](https://github.com/Canonique/tazel/tree/main/docs)
 before proposing a change so the proposal fits Tazel's CLI, DSL, and
 architecture conventions.
 
