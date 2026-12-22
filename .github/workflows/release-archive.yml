@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           # The newest 10.0 SDK, with every security fix; global.json only sets the lowest one (10.0.100).
-          dotnet-version: 11.0.x
+          dotnet-version: 10.0.x
           global-json-file: global.json
 
       - name: Check the version
