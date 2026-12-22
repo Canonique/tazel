@@ -1,16 +1,25 @@
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Ferme de Compilation: Tazel's own remote cache and execution server. -->
+<!--
+  Ferme de Compilation: Tazel's own remote cache and execution server. It is a program of its own, tazel-ferme, which
+  tazel starts, so that only a machine that runs one needs the ASP.NET Core runtime.
+-->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <OutputType>Exe</OutputType>
     <RootNamespace>Canonique.Tazel.FermeDeCompilation</RootNamespace>
+    <AssemblyName>tazel-ferme</AssemblyName>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Grpc.AspNetCore" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="tazel" />
+    <ProjectReference Include="../Canonique.Tazel.Reapi/Canonique.Tazel.Reapi.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Canonique.Tazel.Tests" />
   </ItemGroup>
 </Project>

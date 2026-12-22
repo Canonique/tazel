@@ -10,7 +10,7 @@ namespace Canonique.Tazel.FermeDeCompilation;
 /// The name of a blob: the SHA-256 of its bytes, as 64 lower-case hexadecimal digits, and how many they are. Only
 /// <see cref="TryCreate"/> makes one, so a digest is safe to name a file with.
 /// </summary>
-public readonly record struct BlobDigest
+internal readonly record struct BlobDigest
 {
     private BlobDigest(string hash, long size)
     {

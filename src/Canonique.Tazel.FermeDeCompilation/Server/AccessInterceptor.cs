@@ -1,0 +1,117 @@
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using Grpc.Core;
+using Grpc.Core.Interceptors;
+
+namespace Canonique.Tazel.FermeDeCompilation.Server;
+
+/// <summary>
+/// Lets a call through when its token has the scope the method needs. A method this class does not name is refused, so
+/// a service added later is closed until somebody decides what it needs.
+/// </summary>
+internal sealed class AccessInterceptor(FermeSettings settings, TokenFile tokens) : Interceptor
+{
+    private const string Bearer = "Bearer ";
+    private static readonly object ScopesKey = new();
+
+    /// <summary>What the client of <paramref name="context"/> may do.</summary>
+    public static Scopes ScopesOf(ServerCallContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.UserState.TryGetValue(ScopesKey, out var scopes) ? (Scopes)scopes : Scopes.None;
+    }
+
+    /// <inheritdoc/>
+    public override Task<TResponse> UnaryServerHandler<TRequest, TResponse>(
+        TRequest request, ServerCallContext context, UnaryServerMethod<TRequest, TResponse> continuation)
+    {
+        Check(context);
+        return continuation(request, context);
+    }
+
+    /// <inheritdoc/>
+    public override Task<TResponse> ClientStreamingServerHandler<TRequest, TResponse>(
+        IAsyncStreamReader<TRequest> requestStream, ServerCallContext context, ClientStreamingServerMethod<TRequest, TResponse> continuation)
+    {
+        Check(context);
+        return continuation(requestStream, context);
+    }
+
+    /// <inheritdoc/>
+    public override Task ServerStreamingServerHandler<TRequest, TResponse>(
+        TRequest request, IServerStreamWriter<TResponse> responseStream, ServerCallContext context,
+        ServerStreamingServerMethod<TRequest, TResponse> continuation)
+    {
+        Check(context);
+        return continuation(request, responseStream, context);
+    }
+
+    /// <inheritdoc/>
+    public override Task DuplexStreamingServerHandler<TRequest, TResponse>(
+        IAsyncStreamReader<TRequest> requestStream, IServerStreamWriter<TResponse> responseStream, ServerCallContext context,
+        DuplexStreamingServerMethod<TRequest, TResponse> continuation)
+    {
+        Check(context);
+        return continuation(requestStream, responseStream, context);
+    }
+
+    private static Scopes? Needed(string method) => method[(method.LastIndexOf('.') + 1)..] switch
+    {
+        "Capabilities/GetCapabilities" => Scopes.CacheRead,
+        "ContentAddressableStorage/FindMissingBlobs" => Scopes.CacheRead,
+        "ContentAddressableStorage/BatchReadBlobs" => Scopes.CacheRead,
+        "ContentAddressableStorage/BatchUpdateBlobs" => Scopes.CacheWrite,
+        "ActionCache/GetActionResult" => Scopes.CacheRead,
+        "ActionCache/UpdateActionResult" => Scopes.CacheWrite,
+        "ByteStream/Read" => Scopes.CacheRead,
+        "ByteStream/Write" => Scopes.CacheWrite,
+        "ByteStream/QueryWriteStatus" => Scopes.CacheWrite,
+        _ => null,
+    };
+
+    private void Check(ServerCallContext context)
+    {
+        if (Needed(context.Method) is not { } needed)
+        {
+            throw new RpcException(new Status(StatusCode.Unimplemented, $"{context.Method} is not offered here"));
+        }
+
+        var scopes = settings.Anonymous;
+        if (context.RequestHeaders.GetValue("authorization") is { } header)
+        {
+            var known = header.StartsWith(Bearer, StringComparison.OrdinalIgnoreCase) ? FromFile(header[Bearer.Length..].Trim()) : Scopes.None;
+            // A wrong token is an error even where nobody needs one: its owner believes it works.
+            scopes = known != Scopes.None
+                ? scopes | known
+                : throw new RpcException(new Status(StatusCode.Unauthenticated, "the token is not one of this Ferme"));
+        }
+
+        if (scopes == Scopes.None)
+        {
+            throw new RpcException(new Status(StatusCode.Unauthenticated, "this Ferme needs a token"));
+        }
+
+        if (!scopes.HasFlag(needed))
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, $"this needs the scope {TokenFile.NamesOf(needed)}"));
+        }
+
+        context.UserState[ScopesKey] = scopes;
+    }
+
+    private Scopes FromFile(string token)
+    {
+        try
+        {
+            return tokens.ScopesOf(token);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            throw new RpcException(new Status(StatusCode.Unavailable, "this Ferme cannot read its tokens", error));
+        }
+    }
+}
