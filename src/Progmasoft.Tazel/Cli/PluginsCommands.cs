@@ -38,11 +38,11 @@ internal sealed class PluginsCommands(
         {
             return command.Action switch
             {
-                "trust" => Trust(command.Argument!, command.AllowPrograms),
-                "untrust" => Untrust(command.Argument!),
-                "push" => await PushAsync(command, cancel).ConfigureAwait(false),
-                "yank" => await YankAsync(command, cancel).ConfigureAwait(false),
-                "unyank" => await UnyankAsync(command, cancel).ConfigureAwait(false),
+                PluginsAction.Trust => Trust(command.Argument!, command.AllowPrograms),
+                PluginsAction.Untrust => Untrust(command.Argument!),
+                PluginsAction.Push => await PushAsync(command, cancel).ConfigureAwait(false),
+                PluginsAction.Yank => await YankAsync(command, cancel).ConfigureAwait(false),
+                PluginsAction.Unyank => await UnyankAsync(command, cancel).ConfigureAwait(false),
                 _ => Trusted(),
             };
         }

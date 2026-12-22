@@ -172,7 +172,7 @@ internal sealed class ModulesCommands(Reporter reporter, string workingDirectory
         var first = Lockfile.Read(firstPath);
         var second = Lockfile.Read(secondPath);
         var diff = Lockfile.Diff(first, second);
-        if (command.Format == "markdown")
+        if (command.Format == ModulesFormat.Markdown)
         {
             reporter.Plain(Lockfile.FormatDiffMarkdown(diff).TrimEnd());
         }

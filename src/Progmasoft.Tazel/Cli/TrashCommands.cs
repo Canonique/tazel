@@ -14,9 +14,9 @@ internal sealed class TrashCommands(Reporter reporter)
 {
     public int Run(TrashCommand command) => command.Action switch
     {
-        "list" => List(),
-        "size" => Size(),
-        "restore" => Restore(command.Fingerprint!),
+        TrashAction.List => List(),
+        TrashAction.Size => Size(),
+        TrashAction.Restore => Restore(command.Fingerprint!),
         _ => Empty(command),
     };
 

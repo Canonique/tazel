@@ -15,7 +15,7 @@ public static class ModuleProtocolConstants
     public static Uri DefaultRepositoryAddress { get; } = new("https://modules.tazel.net");
 
     /// <summary>The default authenticated API address of Tazel Portal.</summary>
-    public static Uri DefaultApiAddress { get; } = new("https://api.tazel.net");
+    public static Uri DefaultApiAddress { get; } = new("https://tazel.canoniqueapis.com");
 
     /// <summary>The JSON Schema identifier for a module's <c>index.json</c>.</summary>
     public static string IndexSchema => "https://schemastore.progmasoft.com/tazel-module-index.json";

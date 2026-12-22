@@ -48,7 +48,7 @@ public sealed class ModulesCommandsTests
 
         var diff = (ModulesCommand)CommandLine.Parse(["modules", "diff", "a.sqlite3", "b.sqlite3", "--format", "markdown"]);
         Assert.Equal(ModulesAction.Diff, diff.Action);
-        Assert.Equal("markdown", diff.Format);
+        Assert.Equal(ModulesFormat.Markdown, diff.Format);
 
         var update = (UpdateCommand)CommandLine.Parse(["update", "--offline"]);
         Assert.True(update.Offline);
