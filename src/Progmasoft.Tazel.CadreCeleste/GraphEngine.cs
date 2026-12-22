@@ -8,6 +8,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Progmasoft.Tazel.CadreCeleste.FocusCeleste;
 
 namespace Progmasoft.Tazel.CadreCeleste;
 
@@ -57,12 +58,146 @@ public sealed class GraphEngine
     private long _greenHits;
     private long _redEvaluations;
     private long _prunedEvaluations;
+    private FocusPlan? _focusPlan;
+
+    // While focused: the files whose nodes were dropped or lie at the boundary, and the hash of every dropped node by the
+    // hash of its key. A sealed node stands for them; when one comes back different, the boundary is opened.
+    private VerificationSet _verificationSet = VerificationSet.Empty;
+    private readonly Dictionary<ContentHash, ContentHash> _sealed = [];
+
+    // Calls and evaluations that hold node IDs outside _stateGate, counted under it: pruning renumbers IDs.
+    private int _operations;
 
     /// <summary>When false (<c>--notrack-inc-state</c>), dependency lists are not retained and every evaluation runs fresh.</summary>
     public bool TrackIncrementalState { get; set; } = true;
 
     /// <summary>Current global revision counter.</summary>
     public long Revision => Volatile.Read(ref _revision);
+
+    /// <summary>Active Focus Celeste plan, or null when unfocused.</summary>
+    public FocusPlan? ActiveFocusPlan
+    {
+        get
+        {
+            lock (_stateGate)
+            {
+                return _focusPlan;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Applies Focus Celeste pruning to the in-memory graph for <paramref name="workingSet"/>, sealing frontier nodes,
+    /// evicting pruned nodes behind the frontier, and returning the summary plan plus compact verification set. The set
+    /// keeps the files of earlier passes: their nodes are not in the graph any more to be found again.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">An evaluation is running; see <see cref="TryApplyFocus"/>.</exception>
+    public (FocusPlan Plan, VerificationSet VerificationSet) ApplyFocus(WorkingSet workingSet, string? moduleRoot = null) =>
+        TryApplyFocus(workingSet, moduleRoot, out var plan, out var verificationSet)
+            ? (plan, verificationSet)
+            : throw new InvalidOperationException("Focus Celeste prunes between builds, and an evaluation is still running");
+
+    /// <summary>
+    /// <see cref="ApplyFocus"/>, or false with the graph as it was while an evaluation is running, one whose caller was
+    /// canceled included. Focusing only saves memory, so leaving it for the next build is always right.
+    /// </summary>
+    public bool TryApplyFocus(
+        WorkingSet workingSet,
+        string? moduleRoot,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FocusPlan? plan,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out VerificationSet? verificationSet)
+    {
+        ArgumentNullException.ThrowIfNull(workingSet);
+        lock (_stateGate)
+        {
+            if (_operations > 0)
+            {
+                plan = null;
+                verificationSet = null;
+                return false;
+            }
+
+            if (!workingSet.IsActive)
+            {
+                ClearFocusLocked();
+            }
+
+            (plan, verificationSet) = FocusPruner.Prune(_nodes, _interner, workingSet, moduleRoot, _verificationSet, _sealed);
+            _focusPlan = workingSet.IsActive ? plan : null;
+            _verificationSet = verificationSet;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="tracked"/> with every file the graph holds now that <paramref name="workingSet"/> does not cover: for
+    /// a focused build that ends without pruning, whose evaluations may have read files for the first time.
+    /// </summary>
+    public VerificationSet TrackFiles(WorkingSet workingSet, string? moduleRoot, VerificationSet tracked)
+    {
+        ArgumentNullException.ThrowIfNull(workingSet);
+        ArgumentNullException.ThrowIfNull(tracked);
+        lock (_stateGate)
+        {
+            _verificationSet = FocusPruner.Track(_nodes, _interner, workingSet, new FocusPaths(moduleRoot), tracked);
+            return _verificationSet;
+        }
+    }
+
+    /// <summary>
+    /// Clears Focus Celeste state and evicts sealed frontier nodes (whose dependency lists were cleared during pruning)
+    /// so they re-evaluate cleanly or restore from SQLite on the next build.
+    /// </summary>
+    public void ClearFocus()
+    {
+        lock (_stateGate)
+        {
+            ClearFocusLocked();
+        }
+    }
+
+    private void ClearFocusLocked()
+    {
+        foreach (var id in _nodes.Where(entry => entry.Value.IsFrontier).Select(entry => entry.Key).ToList())
+        {
+            _nodes.Remove(id);
+        }
+
+        _focusPlan = null;
+        _verificationSet = VerificationSet.Empty;
+        _sealed.Clear();
+    }
+
+    // A node pruning dropped is in the graph again with hash. Sealed nodes were made from what it was then, and do not
+    // say from which nodes: when it is another now, all of them go.
+    private void CheckSealedLocked(NodeKey key, ContentHash hash)
+    {
+        if (_sealed.Count > 0 && _sealed.TryGetValue(FocusPruner.SealedKeyOf(key), out var before) && before != hash)
+        {
+            ClearFocusLocked();
+        }
+    }
+
+    private Operation Enter()
+    {
+        lock (_stateGate)
+        {
+            _operations++;
+        }
+
+        return new Operation(this);
+    }
+
+    private readonly record struct Operation(GraphEngine Engine) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (Engine._stateGate)
+            {
+                Engine._operations--;
+            }
+        }
+    }
 
     /// <summary>Registers an async evaluator for all nodes of <paramref name="kind"/>.</summary>
     public void Register(string kind, NodeEvaluator evaluator)
@@ -91,9 +226,10 @@ public sealed class GraphEngine
     /// </summary>
     public bool SetInput(NodeKey key, object? value, ContentHash contentHash)
     {
-        var id = _interner.Intern(key);
         lock (_stateGate)
         {
+            var id = _interner.Intern(key);
+            CheckSealedLocked(key, contentHash);
             // The same content as before is no change, also for an input that was unknown (after a restore): it becomes
             // known again without a new revision.
             if (_nodes.TryGetValue(id, out var existing) && existing.IsInput && existing.Hash == contentHash &&
@@ -126,14 +262,9 @@ public sealed class GraphEngine
     /// <summary>Marks one input node as unknown so it is lazily checked when next read.</summary>
     public void MarkInputUnknown(NodeKey key)
     {
-        if (!_interner.TryGetId(key, out var id))
-        {
-            return;
-        }
-
         lock (_stateGate)
         {
-            if (_nodes.TryGetValue(id, out var node) && node.IsInput)
+            if (_interner.TryGetId(key, out var id) && _nodes.TryGetValue(id, out var node) && node.IsInput)
             {
                 node.Unknown = true;
                 _revision++;
@@ -195,6 +326,7 @@ public sealed class GraphEngine
     /// <summary>Evaluates <paramref name="key"/> at the current revision, returning the untyped value.</summary>
     public async ValueTask<object?> GetAsync(NodeKey key, CancellationToken cancel)
     {
+        using var operation = Enter();
         var record = await EvaluateInternalAsync(key, Revision, ImmutableList<int>.Empty, cancel).ConfigureAwait(false);
         if (record.Error is not null)
         {
@@ -215,6 +347,7 @@ public sealed class GraphEngine
     /// <inheritdoc cref="IsGreenAsync(NodeKey)"/>
     public async ValueTask<bool> IsGreenAsync(NodeKey key, CancellationToken cancel)
     {
+        using var operation = Enter();
         var revision = Revision;
         if (RecordedNode(key) is not { } node)
         {
@@ -269,6 +402,16 @@ public sealed class GraphEngine
             _nodes.TryGetValue(depId, out dependency);
         }
 
+        if (dependency is { IsFrontier: true })
+        {
+            lock (_stateGate)
+            {
+                dependency.VerifiedAt = revision;
+            }
+
+            return dependency.ChangedAt <= verifiedAt;
+        }
+
         var depKey = _interner.GetKey(depId);
         var isInput = dependency is null ? _inputResolvers.ContainsKey(depKey.Kind) : dependency.IsInput;
         if (isInput)
@@ -289,6 +432,7 @@ public sealed class GraphEngine
     /// <inheritdoc cref="RefreshInputAsync(NodeKey)"/>
     public async ValueTask RefreshInputAsync(NodeKey key, CancellationToken cancel)
     {
+        using var operation = Enter();
         var id = _interner.Intern(key);
         NodeRecord? input;
         lock (_stateGate)
@@ -325,6 +469,7 @@ public sealed class GraphEngine
     public async ValueTask RecordAsync(NodeKey key, IReadOnlyList<NodeKey> dependencies, ContentHash hash, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(dependencies);
+        using var operation = Enter();
         var revision = Revision;
         var depIds = new List<int>(dependencies.Count);
         foreach (var dependency in dependencies)
@@ -368,7 +513,10 @@ public sealed class GraphEngine
                     node.ValuePresent,
                     node.Error?.Message,
                     deps,
-                    node.Stamp));
+                    node.Stamp)
+                {
+                    IsFrontier = node.IsFrontier,
+                });
             }
 
             return new GraphSnapshot(
@@ -376,13 +524,17 @@ public sealed class GraphEngine
                 Volatile.Read(ref _greenHits),
                 Volatile.Read(ref _redEvaluations),
                 Volatile.Read(ref _prunedEvaluations),
-                entries);
+                entries)
+            {
+                Focus = _focusPlan,
+            };
         }
     }
 
     /// <summary>
     /// Restores persisted node metadata (revisions, content hashes, and ordered dependency edges) from a
-    /// <see cref="GraphSnapshot"/> on cold daemon startup. Values remain evicted until re-evaluated or re-supplied.
+    /// <see cref="GraphSnapshot"/> on cold daemon startup. Values remain evicted until re-evaluated or re-supplied. A node
+    /// Focus Celeste sealed is left out: without its dependencies nothing could tell whether it is current.
     /// </summary>
     public void RestoreMetadata(GraphSnapshot snapshot)
     {
@@ -394,7 +546,7 @@ public sealed class GraphEngine
                 _revision = snapshot.Revision;
             }
 
-            foreach (var node in snapshot.Nodes)
+            foreach (var node in snapshot.Nodes.Where(node => !node.IsFrontier))
             {
                 var id = _interner.Intern(node.Key);
                 var depIds = new int[node.Dependencies.Count];
@@ -524,31 +676,35 @@ public sealed class GraphEngine
     private async Task CompleteFlightAsync(
         (int Id, long Revision) flightKey, InFlightNode flight, int id, NodeKey key, long targetRevision, ImmutableList<int> stack)
     {
+        // The evaluation holds IDs of its own, also after everybody who waited for it was canceled.
+        var operation = Enter();
+        Action complete;
         try
         {
             var result = await ComputeNodeAsync(id, key, targetRevision, stack, flight.Cts.Token).ConfigureAwait(false);
-            flight.Completion.TrySetResult(result);
+            complete = () => flight.Completion.TrySetResult(result);
         }
         catch (OperationCanceledException)
         {
-            flight.Completion.TrySetCanceled(flight.Cts.Token);
+            complete = () => flight.Completion.TrySetCanceled(flight.Cts.Token);
         }
         catch (Exception error)
         {
-            flight.Completion.TrySetException(error);
+            complete = () => flight.Completion.TrySetException(error);
         }
-        finally
-        {
-            lock (_flightGate)
-            {
-                if (_inFlight.TryGetValue(flightKey, out var active) && ReferenceEquals(active, flight))
-                {
-                    _inFlight.Remove(flightKey);
-                }
-            }
 
-            flight.Cts.Dispose();
+        lock (_flightGate)
+        {
+            if (_inFlight.TryGetValue(flightKey, out var active) && ReferenceEquals(active, flight))
+            {
+                _inFlight.Remove(flightKey);
+            }
         }
+
+        // Done with every ID before anybody hears of the result: whoever does may prune at once.
+        operation.Dispose();
+        complete();
+        flight.Cts.Dispose();
     }
 
     private void AddWaitEdge(int fromId, int toId)
@@ -661,6 +817,17 @@ public sealed class GraphEngine
             _nodes.TryGetValue(id, out previous);
         }
 
+        if (previous is { IsFrontier: true } && (previous.ValuePresent || previous.Error is not null))
+        {
+            Interlocked.Increment(ref _greenHits);
+            lock (_stateGate)
+            {
+                previous.VerifiedAt = targetRevision;
+            }
+
+            return previous;
+        }
+
         if (previous is { IsInput: true })
         {
             return await VerifyInputAsync(key, previous, targetRevision, cancel).ConfigureAwait(false);
@@ -748,6 +915,7 @@ public sealed class GraphEngine
             var (newValue, newHash, newStamp) = await resolver(key, previousStamp, previousHash, cancel).ConfigureAwait(false);
             lock (_stateGate)
             {
+                CheckSealedLocked(key, newHash);
                 var changed = newHash != input.Hash;
                 input.Value = newValue;
                 input.ValuePresent = true;
@@ -821,6 +989,7 @@ public sealed class GraphEngine
     {
         lock (_stateGate)
         {
+            CheckSealedLocked(_interner.GetKey(id), hash);
             var pruned = previous is not null && previous.Hash == hash && (previous.Error is null) == (error is null);
             if (pruned)
             {
@@ -878,7 +1047,7 @@ public sealed class GraphEngine
         }
     }
 
-    private sealed class NodeRecord
+    internal sealed class NodeRecord
     {
         public required int Id { get; init; }
         public required bool IsInput { get; init; }
@@ -896,5 +1065,8 @@ public sealed class GraphEngine
 
         /// <summary>Whether the node's hash is known from an evaluation, now or restored, even without its value.</summary>
         public bool Evaluated { get; set; }
+
+        /// <summary>Whether Focus Celeste sealed this node as an immutable frontier boundary.</summary>
+        public bool IsFrontier { get; set; }
     }
 }

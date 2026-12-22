@@ -31,6 +31,8 @@ public static class CadreCelesteStore
     /// Writes <paramref name="snapshot"/> to <paramref name="path"/>. When <paramref name="baseline"/> is what the file
     /// holds (the snapshot it was loaded as), only the differences are written, in one transaction; otherwise the file is
     /// written whole into a temporary file and renamed into place. Either way a reader sees the old graph or the new one.
+    /// A focused snapshot (<see cref="GraphSnapshot.Focus"/>) holds a part of the graph: over a baseline the file keeps the
+    /// nodes that were dropped from memory, and without one only the nodes that are whole are written.
     /// </summary>
     public static void Save(string path, GraphSnapshot snapshot, GraphSnapshot? baseline)
     {
@@ -52,7 +54,7 @@ public static class CadreCelesteStore
                 CreateSchema(conn);
                 using var tx = conn.BeginTransaction();
                 WriteMeta(conn, tx, snapshot);
-                foreach (var node in snapshot.Nodes)
+                foreach (var node in snapshot.Nodes.Where(node => !node.IsFrontier))
                 {
                     UpsertNode(conn, tx, node);
                     InsertEdges(conn, tx, node);
@@ -107,8 +109,9 @@ public static class CadreCelesteStore
             }
 
             var before = baseline.Nodes.ToDictionary(node => node.Key);
+            var gone = snapshot.Focus is null ? null : StaleBehindFocus(snapshot, before);
             WriteMeta(conn, tx, snapshot);
-            foreach (var node in snapshot.Nodes)
+            foreach (var node in snapshot.Nodes.Where(node => !node.IsFrontier))
             {
                 before.Remove(node.Key, out var old);
                 if (old is not null && SameRow(old, node) && old.Dependencies.SequenceEqual(node.Dependencies))
@@ -124,11 +127,11 @@ public static class CadreCelesteStore
                 }
             }
 
-            // What the baseline had and the snapshot does not: pruned nodes.
-            foreach (var gone in before.Keys)
+            // What the baseline had and the snapshot does not: pruned nodes, unless they only left the memory.
+            foreach (var key in gone ?? [.. before.Keys])
             {
-                DeleteEdges(conn, tx, gone);
-                Run(conn, tx, static cmd => cmd.CommandText = "DELETE FROM nodes WHERE kind = $k AND name = $n;", ("$k", gone.Kind), ("$n", gone.Name));
+                DeleteEdges(conn, tx, key);
+                Run(conn, tx, static cmd => cmd.CommandText = "DELETE FROM nodes WHERE kind = $k AND name = $n;", ("$k", key.Kind), ("$n", key.Name));
             }
 
             tx.Commit();
@@ -139,6 +142,18 @@ public static class CadreCelesteStore
             // Not the file the baseline came from, or not one that opens: write it whole.
             return false;
         }
+    }
+
+    // The stored nodes a focused snapshot cannot vouch for: those its nodes depend on that are not whole in it, unless
+    // they were sealed exactly as they are stored. A node above them would be taken for current with another one below.
+    private static List<NodeKey> StaleBehindFocus(GraphSnapshot snapshot, Dictionary<NodeKey, GraphNodeSnapshot> stored)
+    {
+        var held = snapshot.Nodes.ToDictionary(node => node.Key);
+        return snapshot.Nodes.SelectMany(node => node.Dependencies).Distinct()
+            .Where(key => stored.TryGetValue(key, out var old) &&
+                (!held.TryGetValue(key, out var node) ||
+                    (node.IsFrontier && (node.Hash != old.Hash || node.ChangedAt != old.ChangedAt))))
+            .ToList();
     }
 
     private static bool SameRow(GraphNodeSnapshot a, GraphNodeSnapshot b) =>
