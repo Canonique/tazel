@@ -113,7 +113,8 @@ internal sealed record ServeSettings(FermeSettings Ferme, Uri Listen, string? Ce
 
             return (certificate, chain);
         }
-        catch (Exception error) when (error is CryptographicException or IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is CryptographicException or ArgumentException or FormatException or InvalidOperationException or
+            NotSupportedException or IOException or UnauthorizedAccessException)
         {
             throw new SettingException($"the certificate {Certificate} with the key {CertificateKey} cannot be used: {error.Message}", error);
         }

@@ -31,7 +31,7 @@ internal sealed record TokenEntry(string Hash, Scopes Scopes, DateTimeOffset Cre
 
 /// <summary>
 /// The tokens of a Ferme, one a line in a text file: the SHA-256 of the token, its scopes, when it was made and its name.
-/// The server looks at the file at every call, so a token that is revoked stops working at once. A file it cannot read
+/// The server reads the file at every call, so a token that is revoked stops working at once. A file it cannot read
 /// lets nobody in.
 /// </summary>
 internal sealed class TokenFile(string path)
@@ -42,7 +42,7 @@ internal sealed class TokenFile(string path)
     private const int MaxNameLength = 64;
 
     private readonly Lock _gate = new();
-    private (DateTime Written, long Length) _read = (DateTime.MinValue, -1);
+    private byte[] _read = [];
     private Dictionary<string, TokenEntry> _entries = new(StringComparer.Ordinal);
 
     /// <summary>What the holder of <paramref name="token"/> may do; nothing for a token that is not one of these.</summary>
@@ -52,12 +52,13 @@ internal sealed class TokenFile(string path)
         ArgumentNullException.ThrowIfNull(token);
         lock (_gate)
         {
-            var file = new FileInfo(path);
-            var state = file.Exists ? (file.LastWriteTimeUtc, file.Length) : (DateTime.MinValue, 0);
-            if (state != _read)
+            // Its bytes and not its time and size, which a token made in place of another may leave as they were. The file
+            // is small, and only parsed when it changed.
+            var bytes = File.Exists(path) ? File.ReadAllBytes(path) : [];
+            if (!bytes.AsSpan().SequenceEqual(_read))
             {
-                _entries = Read().ToDictionary(entry => entry.Hash, StringComparer.Ordinal);
-                _read = state;
+                _entries = Parse(Encoding.UTF8.GetString(bytes)).ToDictionary(entry => entry.Hash, StringComparer.Ordinal);
+                _read = bytes;
             }
 
             // Looked up by its hash, so how long it takes tells nothing about the tokens there are.
@@ -67,8 +68,7 @@ internal sealed class TokenFile(string path)
 
     /// <summary>The tokens, in the order they were made.</summary>
     /// <exception cref="InvalidDataException">The file holds something else than tokens.</exception>
-    public IReadOnlyList<TokenEntry> Read() =>
-        File.Exists(path) ? File.ReadAllLines(path).Where(line => line.Length > 0).Select(Parse).ToList() : [];
+    public IReadOnlyList<TokenEntry> Read() => File.Exists(path) ? Parse(File.ReadAllText(path)) : [];
 
     /// <summary>Makes a token and returns it; it is kept nowhere, so this is the only time anybody sees it.</summary>
     /// <exception cref="SettingException">The name is not one, or is taken, or there is no scope.</exception>
@@ -146,7 +146,10 @@ internal sealed class TokenFile(string path)
     private static bool IsName(string? name) =>
         name is { Length: > 0 and <= MaxNameLength } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
 
-    private TokenEntry Parse(string line, int index)
+    private List<TokenEntry> Parse(string text) =>
+        text.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0).Select(ParseLine).ToList();
+
+    private TokenEntry ParseLine(string line, int index)
     {
         var parts = line.Split(' ');
         return parts.Length == 4 && BlobDigest.IsHash(parts[0]) && ParseScopes(parts[1]) is { } scopes && IsName(parts[3]) &&

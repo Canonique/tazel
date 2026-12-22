@@ -4,10 +4,12 @@
 using System;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -62,6 +64,17 @@ internal static class FermeServer
             kestrel.AddServerHeader = false;
             // The limits are those of the messages and of the store; a blob streams for as long as it is large.
             kestrel.Limits.MaxRequestBodySize = null;
+        });
+        // Between bind and listen nobody can connect yet, so nobody else ever reaches the socket.
+        builder.WebHost.UseSockets(static sockets => sockets.CreateBoundListenSocket = static endpoint =>
+        {
+            var socket = SocketTransportOptions.CreateDefaultBoundListenSocket(endpoint);
+            if (endpoint is UnixDomainSocketEndPoint && !OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(endpoint.ToString()!, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            return socket;
         });
         listen(builder.WebHost);
         builder.Services.AddSingleton(settings);

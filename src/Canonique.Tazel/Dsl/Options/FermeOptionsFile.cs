@@ -26,7 +26,7 @@ internal static class FermeOptionsFile
     public static IReadOnlyList<string> Names { get; } =
         ["directory", "listen", "certificate", "certificate-key", "anonymous", "instance", "max-size", "max-blob-size"];
 
-    /// <summary>Those that name a file or a directory: in the file relative to it, on the command line to the current directory.</summary>
+    /// <summary>Those that name a file or a directory: in a file relative to it, an included one too, on the command line to the current directory.</summary>
     public static IReadOnlyList<string> Paths { get; } = ["directory", "certificate", "certificate-key"];
 
     /// <summary>The settings <paramref name="file"/> gives, with full paths.</summary>
@@ -82,7 +82,7 @@ internal static class FermeOptionsFile
             }
 
             var value = tokens[i + 2].Text;
-            if (!settings.TryAdd(name, Paths.Contains(name, StringComparer.Ordinal) ? Path.GetFullPath(value, Path.GetDirectoryName(full)!) : value))
+            if (!settings.TryAdd(name, Paths.Contains(name, StringComparer.Ordinal) ? Path.GetFullPath(value, Path.GetDirectoryName(Path.GetFullPath(tokens[i + 2].Origin?.File ?? full))!) : value))
             {
                 throw Fail(ErrorCodes.OptionsTwice, i, $"{name} is set twice", "keep one of them");
             }

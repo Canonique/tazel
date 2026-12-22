@@ -84,6 +84,14 @@ public sealed class FermeCommandTests : IDisposable
         Assert.Contains($"certificate={Path.Combine(_root, "conf", "ferme.pem")}", arguments);
         Assert.Contains($"certificate-key={Path.Combine(_root, "ferme.key")}", arguments);
         Assert.Single(arguments, argument => argument.StartsWith("directory=", StringComparison.Ordinal));
+
+        // One of an included file is beside that file.
+        Directory.CreateDirectory(Path.Combine(_root, "conf", "tls"));
+        File.WriteAllText(Path.Combine(_root, "conf", "tls", "files.txt"), "certificate: 'c.pem';\n");
+        File.WriteAllText(file, ".include \"tls/files.txt\"\ncertificate-key: 'k.pem';\n");
+        var settings = FermeOptionsFile.Read(file);
+        Assert.EndsWith(Path.Combine("conf", "tls", "c.pem"), settings["certificate"], StringComparison.Ordinal);
+        Assert.Equal(Path.Combine(_root, "conf", "k.pem"), settings["certificate-key"]);
     }
 
     [Theory]
@@ -223,10 +231,17 @@ public sealed class FermeCommandTests : IDisposable
         Assert.Contains("open in another process", second.Errors, StringComparison.Ordinal);
         Assert.Equal(0, await server.StopAsync());
 
-        // Files that are no certificate.
-        var wrong = await RunAsync(["serve", $"listen=grpcs://127.0.0.1:{port}", $"certificate={keyFile}", $"certificate-key={certificate}", $"directory={store}"]);
-        Assert.Equal(2, wrong.Code);
-        Assert.Contains("cannot be used", wrong.Errors, StringComparison.Ordinal);
+        // Files that are no certificate, no key, the key of another certificate, damaged, or not there.
+        using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var (another, damaged) = (Path.Combine(_root, "a.pem"), Path.Combine(_root, "d.pem"));
+        await File.WriteAllTextAsync(another, otherKey.ExportPkcs8PrivateKeyPem(), Cancel);
+        await File.WriteAllTextAsync(damaged, "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", Cancel);
+        foreach (var (chain, secret) in new[] { (keyFile, certificate), (certificate, certificate), (certificate, another), (damaged, keyFile), (_root + "/none", keyFile) })
+        {
+            var wrong = await RunAsync(["serve", $"listen=grpcs://127.0.0.1:{port}", $"certificate={chain}", $"certificate-key={secret}", $"directory={store}"]);
+            Assert.Equal(2, wrong.Code);
+            Assert.Contains("cannot be used", wrong.Errors, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

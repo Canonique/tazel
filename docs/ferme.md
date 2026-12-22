@@ -33,7 +33,7 @@ Settings stand in `$TAZEL_HOME/User/ferme_options.txt`, or in the file `--option
 ```text
 # The Ferme de Compilation of this machine.
 listen: "grpcs://0.0.0.0:8980";
-certificate: "ferme.pem";        # relative to this file
+certificate: "ferme.pem";        # relative to the file it stands in
 certificate-key: "ferme.key";
 
 directory: "/srv/ferme";
@@ -58,7 +58,8 @@ anonymous: cache-read;
 
 ## Who may do what
 
-- **Tokens** have the scopes `cache-read` and `cache-write`. `tazel ferme token create <name>` prints a new one; the Ferme
+- **Tokens** have the scopes `cache-read` and `cache-write`. One with `cache-write` alone can store, and ask what is
+  missing, but reads no file and no result. `tazel ferme token create <name>` prints a new one; the Ferme
   keeps its SHA-256 only. `tazel ferme token list` shows names, scopes and times, and `tazel ferme token revoke <name>`
   stops one at once, while the server runs. These commands take `--directory` and `--options-file`, as `serve` does.
 - **`grpcs://`** is TLS. Use it wherever others share the network.

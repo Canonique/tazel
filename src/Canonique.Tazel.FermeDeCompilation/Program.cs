@@ -128,11 +128,6 @@ internal static class Program
         await using (app.ConfigureAwait(false))
         {
             await app.StartAsync(stop).ConfigureAwait(false);
-            if (socket is not null && !OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(socket, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
-
             var held = store.Statistics;
             await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
                 $"The Ferme listens at {settings.Listen}, with {held.Blobs} blobs and {held.Results} results in {settings.Ferme.Directory}")).ConfigureAwait(false);

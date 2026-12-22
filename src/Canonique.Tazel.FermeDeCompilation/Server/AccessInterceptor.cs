@@ -59,10 +59,11 @@ internal sealed class AccessInterceptor(FermeSettings settings, TokenFile tokens
         return continuation(requestStream, responseStream, context);
     }
 
+    // One of these scopes is needed. Who may only write still has to ask what there is to write to and what is missing.
     private static Scopes? Needed(string method) => method[(method.LastIndexOf('.') + 1)..] switch
     {
-        "Capabilities/GetCapabilities" => Scopes.CacheRead,
-        "ContentAddressableStorage/FindMissingBlobs" => Scopes.CacheRead,
+        "Capabilities/GetCapabilities" => Scopes.CacheRead | Scopes.CacheWrite,
+        "ContentAddressableStorage/FindMissingBlobs" => Scopes.CacheRead | Scopes.CacheWrite,
         "ContentAddressableStorage/BatchReadBlobs" => Scopes.CacheRead,
         "ContentAddressableStorage/BatchUpdateBlobs" => Scopes.CacheWrite,
         "ActionCache/GetActionResult" => Scopes.CacheRead,
@@ -95,7 +96,7 @@ internal sealed class AccessInterceptor(FermeSettings settings, TokenFile tokens
             throw new RpcException(new Status(StatusCode.Unauthenticated, "this Ferme needs a token"));
         }
 
-        if (!scopes.HasFlag(needed))
+        if ((scopes & needed) == Scopes.None)
         {
             throw new RpcException(new Status(StatusCode.PermissionDenied, $"this needs the scope {TokenFile.NamesOf(needed)}"));
         }

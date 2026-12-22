@@ -162,6 +162,38 @@ public sealed class FermeServerTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ATokenThatMayOnlyWriteStoresAndReadsNothing()
+    {
+        await StartAsync();
+        using var client = Client(Tokens.Create("ci", Scopes.CacheWrite, DateTimeOffset.UnixEpoch));
+        var blob = Blob.Of("blob"u8.ToArray());
+        Assert.True((await client.CapabilitiesAsync(Cancel)).UpdateEnabled);
+        Assert.Single(await client.FindMissingAsync([blob.Digest], Cancel));
+        await client.UploadAsync([blob], Cancel);
+        Assert.Empty(await client.FindMissingAsync([blob.Digest], Cancel));
+        await client.UpdateActionResultAsync(blob.Digest, new Re.ActionResult().ToByteArray(), Cancel);
+        Assert.Equal(GrpcStatusCode.PermissionDenied, await CodeAsync(() => client.ReadAsync(blob.Digest, Cancel)));
+        Assert.Equal(GrpcStatusCode.PermissionDenied, await CodeAsync(() => client.GetActionResultAsync(blob.Digest, Cancel)));
+    }
+
+    [Fact]
+    public void ATokenInPlaceOfAnotherIsSeenWhateverTheTimeOfTheFile()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "tokens");
+        var server = Tokens;
+        var old = Tokens.Create("ci", Scopes.CacheRead, DateTimeOffset.UnixEpoch);
+        var (time, length) = (File.GetLastWriteTimeUtc(path), new FileInfo(path).Length);
+        Assert.Equal(Scopes.CacheRead, server.ScopesOf(old));
+
+        Assert.True(Tokens.Revoke("ci"));
+        var next = Tokens.Create("ci", Scopes.CacheRead, DateTimeOffset.UnixEpoch);
+        File.SetLastWriteTimeUtc(path, time);
+        Assert.Equal(length, new FileInfo(path).Length);
+        Assert.Equal((Scopes.None, Scopes.CacheRead), (server.ScopesOf(old), server.ScopesOf(next)));
+    }
+
+    [Fact]
     public async Task WhoMayReadWithoutATokenMayNotWrite()
     {
         await StartAsync(Scopes.CacheRead);
