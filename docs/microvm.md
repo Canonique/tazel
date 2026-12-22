@@ -41,7 +41,7 @@ tazel ──vsock (Cloud Hypervisor's Unix socket, CONNECT 1024)──▶ tazel-
 
 - The guest kernel is a long-term Linux of kernel.org on top of `tinyconfig` with `microvm/kernel.config`: virtio
   (PCI, console, vsock, file system), PVH boot, no modules and no network device.
-- The initramfs holds `tazel-guest` (`src/Progmasoft.Tazel.Guest`), published self-contained for linux-musl and
+- The initramfs holds `tazel-guest` (`src/Canonique.Tazel.Guest`), published self-contained for linux-musl and
   trimmed, beside musl's loader, and the libraries of Alpine it needs (musl, libgcc, libstdc++). The kernel starts the
   loader as the first process, so the guest's `/lib` is free to be the host's `/usr/lib`.
 - The agent reaches the C library through `[LibraryImport]`; it refuses a working directory outside what was shared

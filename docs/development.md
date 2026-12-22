@@ -9,7 +9,7 @@ Tazel needs the .NET 10 SDK; `global.json` holds it to a 10.0 SDK and runs tests
 dotnet build Tazel.slnx
 dotnet test --solution Tazel.slnx
 dotnet test --solution Tazel.slnx --coverlet --coverlet-output-format cobertura
-dotnet run --project src/Progmasoft.Tazel -- build //... (in a module)
+dotnet run --project src/Canonique.Tazel -- build //... (in a module)
 ```
 
 Every warning of the compiler and of the .NET analyzers is an error. Packages and their versions are in
@@ -20,7 +20,7 @@ Every warning of the compiler and of the .NET analyzers is an error. Packages an
 The tests that build with a compiler or zig run when one is on PATH and are skipped otherwise.
 
 Snapshots are kept with [Snapshooter](https://github.com/SwissLife-OSS/Snapshooter) in
-`tests/Progmasoft.Tazel.Tests/__snapshots__/`, through `Snapshots.Match`. A snapshot that differs fails with the lines
+`tests/Canonique.Tazel.Tests/__snapshots__/`, through `Snapshots.Match`. A snapshot that differs fails with the lines
 that differ, a few lines around each, and the path of the new snapshot in `__snapshots__/__mismatch__/`; when the
 change is right, move it over the stored one and commit it. A test without a stored snapshot writes one, except with
 `SNAPSHOOTER_STRICT_MODE=true`, as in CI, where it fails.
@@ -32,9 +32,9 @@ targets. With [libfuzzer-dotnet](https://github.com/Metalnem/libfuzzer-dotnet):
 
 ```text
 dotnet tool restore
-dotnet publish fuzz/Progmasoft.Tazel.Fuzz -c Release -o artifacts/fuzz
+dotnet publish fuzz/Canonique.Tazel.Fuzz -c Release -o artifacts/fuzz
 dotnet sharpfuzz artifacts/fuzz/tazel.dll
-libfuzzer-dotnet --target_path=artifacts/fuzz/Progmasoft.Tazel.Fuzz --target_arg=custom fuzz/corpus/custom
+libfuzzer-dotnet --target_path=artifacts/fuzz/Canonique.Tazel.Fuzz --target_arg=custom fuzz/corpus/custom
 ```
 
 A target may refuse an input with the exception of its kind; any other exception, a hang or a crash is a finding.
@@ -43,7 +43,7 @@ A target may refuse an input with the exception of its kind; any other exception
 ## Benchmarks
 
 ```text
-dotnet run -c Release --project benchmarks/Progmasoft.Tazel.Benchmarks -- --filter '*'
+dotnet run -c Release --project benchmarks/Canonique.Tazel.Benchmarks -- --filter '*'
 ```
 
 ## CI

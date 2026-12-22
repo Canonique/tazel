@@ -77,7 +77,7 @@ if (Directory.Exists(root))
 var agent = Path.Combine(root, "tazel", "agent");
 var libraries = Path.Combine(root, "tazel", "lib");
 Directory.CreateDirectory(libraries);
-Run(repository, "dotnet", "publish", "src/Progmasoft.Tazel.Guest", "-c", "Release", "-r", "linux-musl-x64", "--self-contained",
+Run(repository, "dotnet", "publish", "src/Canonique.Tazel.Guest", "-c", "Release", "-r", "linux-musl-x64", "--self-contained",
     "-p:PublishTrimmed=true", "-p:DebugType=none", "-o", agent);
 var unpacked = Path.Combine(work, "alpine");
 foreach (var (file, sha) in packages)

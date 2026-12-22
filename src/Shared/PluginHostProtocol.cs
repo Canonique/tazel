@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Progmasoft.Tazel.PluginHost;
+namespace Canonique.Tazel.PluginHost;
 
 /// <summary>
 /// The kinds of message between Tazel and <c>tazel-plugin-host</c>. Below 64 Tazel sends; from 64 the worker sends.

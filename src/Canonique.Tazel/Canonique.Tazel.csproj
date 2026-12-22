@@ -1,0 +1,51 @@
+<!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The tazel command. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>tazel</AssemblyName>
+    <RootNamespace>Canonique.Tazel</RootNamespace>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <!-- [LibraryImport] (FileClone) generates unsafe marshalling code. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Canonique.Tazel.CadreCeleste/Canonique.Tazel.CadreCeleste.csproj" />
+    <ProjectReference Include="../Canonique.Tazel.Dsl/Canonique.Tazel.Dsl.csproj" />
+    <ProjectReference Include="../Canonique.Tazel.PluginApi/Canonique.Tazel.PluginApi.csproj" />
+    <!-- tazel-plugin-host ships beside tazel, which starts it; Tazel never references its types. -->
+    <ProjectReference Include="../Canonique.Tazel.PluginHost/Canonique.Tazel.PluginHost.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/*.cs" LinkBase="Shared" />
+    <!-- tazel doc prints these offline; embedding them at build time keeps the text and the docs one source. -->
+    <EmbeddedResource Include="../../docs/*.md" LogicalName="docs/%(Filename)%(Extension)" Link="docs/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Spectre.Console" />
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="AWSSDK.S3" />
+    <PackageReference Include="Progmasoft.LibZstd.NET" />
+    <PackageReference Include="StackExchange.Redis" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" />
+    <PackageReference Include="NuGet.Versioning" />
+    <PackageReference Include="Lzma.Net" />
+    <PackageReference Include="BouncyCastle.Cryptography" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <!-- Exclude x64-only managed Microsoft.Z3.dll (breaks ARM64); keep build assets for Windows libz3.dll. -->
+    <PackageReference Include="Microsoft.Z3" ExcludeAssets="compile;runtime" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Canonique.Tazel.Packaging/Canonique.Tazel.Packaging.csproj" />
+    <ProjectReference Include="../Canonique.Tazel.Portal.ModulesProtocol/Canonique.Tazel.Portal.ModulesProtocol.csproj" />
+    <ProjectReference Include="../Canonique.Tazel.Portal.PluginsProtocol/Canonique.Tazel.Portal.PluginsProtocol.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Canonique.Tazel.Tests" />
+    <InternalsVisibleTo Include="Canonique.Tazel.Benchmarks" />
+    <InternalsVisibleTo Include="Canonique.Tazel.Fuzz" />
+  </ItemGroup>
+</Project>

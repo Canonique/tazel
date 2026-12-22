@@ -14,7 +14,7 @@
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Authors>Progmasoft</Authors>
+    <Authors>Canonique</Authors>
     <Copyright>Copyright (c) 2026 Progmasoft</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://tazel.net</PackageProjectUrl>

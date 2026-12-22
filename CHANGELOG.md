@@ -5,6 +5,10 @@
 
 ## Unreleased
 
+- **Breaking:** Tazel's namespaces, assemblies and NuGet packages are named `Canonique.Tazel.*` instead of
+  `Progmasoft.Tazel.*`. The packages continue the version sequence. Project files with the old name keep working through
+  0.8.x and 0.9.x with a warning, and `tazel limited-time C#` rewrites them; the old name is removed in 1.0.0. A plugin
+  has to be built again with `Canonique.Tazel.PluginSdk`, and one that was not is refused with a message that says so.
 - `--working-set <path>[,...]` (or `auto`) and `--working-set-strict`, also as `working-set` and `working-set-strict` in
   `tazel_options.txt`, for Focus Celeste. They are read and checked, and change nothing until the daemon keeps the graph
   in memory between commands.

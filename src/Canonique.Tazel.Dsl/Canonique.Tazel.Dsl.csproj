@@ -1,0 +1,18 @@
+<!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The types MODULE.csx and BUILD.csx are written against. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Canonique.Tazel.Dsl</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <PackageId>Canonique.Tazel.Dsl</PackageId>
+    <Description>The types MODULE.csx and BUILD.csx files of Tazel are written against.</Description>
+    <PackageTags>tazel;build</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="tazel" />
+    <InternalsVisibleTo Include="Canonique.Tazel.Tests" />
+    <InternalsVisibleTo Include="Canonique.Tazel.PluginApi" />
+    <InternalsVisibleTo Include="tazel-plugin-host" />
+  </ItemGroup>
+</Project>

@@ -77,200 +77,200 @@ jobs:
       - name: Test ActionCacheTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.ActionCacheTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.ActionCacheTests
 
       - name: Test ArchiveTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.ArchiveTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.ArchiveTests
 
       - name: Test BuildCommandTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.BuildCommandTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.BuildCommandTests
 
       - name: Test CacheSigningTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.CacheSigningTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.CacheSigningTests
 
       - name: Test CommandLineTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.CommandLineTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.CommandLineTests
 
       - name: Test CoverageTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.CoverageTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.CoverageTests
 
       - name: Test CustomCommandTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.CustomCommandTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.CustomCommandTests
 
       - name: Test DepfileTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.DepfileTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.DepfileTests
 
       - name: Test DiagnosticTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.DiagnosticTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.DiagnosticTests
 
       - name: Test EnvsTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.EnvsTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.EnvsTests
 
       - name: Test GlobTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.GlobTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.GlobTests
 
       - name: Test HelpTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.HelpTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.HelpTests
 
       - name: Test LabelTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.LabelTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.LabelTests
 
       - name: Test MarkerTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.MarkerTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.MarkerTests
 
       - name: Test MicroVMBootTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.MicroVMBootTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.MicroVMBootTests
 
       - name: Test MicroVMFilesTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.MicroVMFilesTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.MicroVMFilesTests
 
       - name: Test MicroVMProtocolTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.MicroVMProtocolTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.MicroVMProtocolTests
 
       - name: Test PlannerTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.PlannerTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.PlannerTests
 
       - name: Test PluginLoadingTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.PluginLoadingTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.PluginLoadingTests
 
       - name: Test PluginSdkTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.PluginSdkTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.PluginSdkTests
 
       - name: Test PortalCommandLineTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.PortalCommandLineTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.PortalCommandLineTests
 
       - name: Test PortalTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.PortalTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.PortalTests
 
       - name: Test ProcessTreeTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.ProcessTreeTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.ProcessTreeTests
 
       - name: Test QueryTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.QueryTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.QueryTests
 
       - name: Test RemoteCacheTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.RemoteCacheTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.RemoteCacheTests
 
       - name: Test SnapshotTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.SnapshotTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.SnapshotTests
 
       - name: Test StepTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.StepTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.StepTests
 
       - name: Test TazelOptionsTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.TazelOptionsTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.TazelOptionsTests
 
       - name: Test TestCacheTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.TestCacheTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.TestCacheTests
 
       - name: Test WorkspaceTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.WorkspaceTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.WorkspaceTests
 
       - name: Test Z3ResolverTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.Z3ResolverTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.Z3ResolverTests
 
       - name: Test ModulesCommandsTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.ModulesCommandsTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.ModulesCommandsTests
 
       - name: Test CadreCelestePersistenceAndAbiTests (macOS)
         timeout-minutes: 10
         run: >-
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed
-          --filter-class Progmasoft.Tazel.Tests.CadreCelestePersistenceAndAbiTests
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed
+          --filter-class Canonique.Tazel.Tests.CadreCelestePersistenceAndAbiTests
 
       # Every test class without a step of its own above, so a new class runs on macOS too. The list comes from this file
       # itself, so it cannot drift from the steps; give a class that needs watching its own step above.
@@ -282,10 +282,10 @@ jobs:
           listed=()
           while IFS= read -r class; do
             listed+=("$class")
-          done < <(grep -o -- '--filter-class Progmasoft[A-Za-z0-9_.]*' .github/workflows/macos.yml |
-            awk '{print $2}' | grep -vx 'Progmasoft' | sort -u)
+          done < <(grep -o -- '--filter-class Canonique[A-Za-z0-9_.]*' .github/workflows/macos.yml |
+            awk '{print $2}' | grep -vx 'Canonique' | sort -u)
           echo "${#listed[@]} classes have steps of their own"
-          dotnet test --project tests/Progmasoft.Tazel.Tests -c Release --no-build --output Detailed \
+          dotnet test --project tests/Canonique.Tazel.Tests -c Release --no-build --output Detailed \
             --filter-not-class "${listed[@]}"
 
       - name: Keep what a failed run left
@@ -300,4 +300,4 @@ jobs:
           if-no-files-found: ignore
 
       - name: Run the built Tazel
-        run: dotnet src/Progmasoft.Tazel/bin/Release/net10.0/tazel.dll version
+        run: dotnet src/Canonique.Tazel/bin/Release/net10.0/tazel.dll version

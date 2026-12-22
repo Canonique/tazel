@@ -28,7 +28,7 @@ DocFX, Grpc.AspNetCore, Microsoft.AspNetCore.TestHost) are not part of what is s
 
 ## The Remote Execution API
 
-`src/Progmasoft.Tazel/Reapi/protos/` holds `.proto` files, unmodified, under Apache-2.0:
+`src/Canonique.Tazel/Reapi/protos/` holds `.proto` files, unmodified, under Apache-2.0:
 
 - `build/bazel/remote/execution/v2/remote_execution.proto` and `build/bazel/semver/semver.proto`, Copyright 2018 The
   Bazel Authors, from <https://github.com/bazelbuild/remote-apis> at `e0c0554bfc8a37abf336c3e78070684367738e1d`;
@@ -36,13 +36,13 @@ DocFX, Grpc.AspNetCore, Microsoft.AspNetCore.TestHost) are not part of what is s
   `google/longrunning/operations.proto` and `google/rpc/status.proto`, Copyright Google LLC, from
   <https://github.com/googleapis/googleapis> at `b7ee64375aa4341ae9906acad7f5e7b4a848d696`.
 
-`src/Progmasoft.Tazel/Reapi/Generated/` is the C# that Grpc.Tools 2.86.0 generates from them (see its README.md), and is
+`src/Canonique.Tazel/Reapi/Generated/` is the C# that Grpc.Tools 2.86.0 generates from them (see its README.md), and is
 shipped inside `tazel.dll`.
 
 ## The SPDX License List
 
 Tazel carries `licenses.json` and `exceptions.json` of the SPDX License List 3.29.0, unmodified, from
-<https://github.com/spdx/license-list-data> (tag `v3.29.0`), in `spdx/` of the repository and inside `Progmasoft.Tazel.Packaging.dll`. The
+<https://github.com/spdx/license-list-data> (tag `v3.29.0`), in `spdx/` of the repository and inside `Canonique.Tazel.Packaging.dll`. The
 list is the work of the SPDX Workgroup, a project of the Linux Foundation; see <https://spdx.org/licenses/>.
 
 ## The image of the MicroVM

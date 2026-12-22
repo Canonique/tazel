@@ -1,0 +1,170 @@
+// SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NuGet.Versioning;
+using Canonique.Tazel.Lock;
+using Xunit;
+
+namespace Canonique.Tazel.Tests;
+
+public sealed class Z3ResolverTests
+{
+    private static CandidateModuleVersion Cand(
+        string group, string module, string version,
+        IReadOnlyList<LockEdge>? deps = null, bool yanked = false) =>
+        new(group, module, NuGetVersion.Parse(version), yanked, deps ?? [],
+            "registry", "portal-modules", $"sha-{module}-{version}", $"msha-{module}-{version}", null);
+
+    [Fact]
+    public void ResolvesDiamondDeterministicallyRegardlessOfRequestOrder()
+    {
+        var catalog = new Dictionary<string, IReadOnlyList<CandidateModuleVersion>>(StringComparer.Ordinal)
+        {
+            ["com.a:a"] =
+            [
+                Cand("com.a", "a", "1.0.0", [new LockEdge("com.a", "a", "com.c", "c", "[1.0.0, 2.0.0)")]),
+            ],
+            ["com.b:b"] =
+            [
+                Cand("com.b", "b", "1.0.0", [new LockEdge("com.b", "b", "com.c", "c", "[1.2.0, 1.5.0)")]),
+            ],
+            ["com.c:c"] =
+            [
+                Cand("com.c", "c", "1.0.0"),
+                Cand("com.c", "c", "1.4.0"),
+                Cand("com.c", "c", "2.0.0"),
+            ],
+            ["com.unused:stray"] =
+            [
+                Cand("com.unused", "stray", "9.0.0"),
+            ],
+        };
+
+        var reqA = new LockRequest("com.a", "a", "1.0.0", null, "portal-modules");
+        var reqB = new LockRequest("com.b", "b", "1.0.0", null, "portal-modules");
+
+        var doc1 = Z3ModuleResolver.Resolve("0.5.0", "com.root", "app", "0.1.0", [reqA, reqB], catalog);
+        var doc2 = Z3ModuleResolver.Resolve("0.5.0", "com.root", "app", "0.1.0", [reqB, reqA], catalog);
+
+        Assert.Equal(Lockfile.ExportJson(doc1), Lockfile.ExportJson(doc2));
+        Assert.Equal(3, doc1.Modules.Count);
+        Assert.DoesNotContain(doc1.Modules, m => m.Key == "com.unused:stray");
+        Assert.Contains(doc1.Modules, m => m.Key == "com.c:c" && m.Version == "1.4.0");
+    }
+
+    [Fact]
+    public void ExcludesYankedVersionsUnlessAlreadyLocked()
+    {
+        var catalog = new Dictionary<string, IReadOnlyList<CandidateModuleVersion>>(StringComparer.Ordinal)
+        {
+            ["com.a:lib"] =
+            [
+                Cand("com.a", "lib", "1.0.0"),
+                Cand("com.a", "lib", "1.1.0", yanked: true),
+            ],
+        };
+
+        var req = new LockRequest("com.a", "lib", "[1.0.0, 2.0.0)", null, "portal-modules");
+        var fresh = Z3ModuleResolver.Resolve("0.5.0", "com.root", "app", "0.1.0", [req], catalog);
+        Assert.Single(fresh.Modules);
+        Assert.Equal("1.0.0", fresh.Modules[0].Version);
+
+        var lockedAllow = new HashSet<string>(StringComparer.Ordinal) { "com.a:lib@1.1.0" };
+        var kept = Z3ModuleResolver.Resolve("0.5.0", "com.root", "app", "0.1.0", [req], catalog,
+            lockedAllow, Z3ModuleResolver.DefaultResourceLimit, Z3ModuleResolver.DefaultTimeoutMilliseconds);
+        Assert.Equal("1.1.0", kept.Modules[0].Version);
+    }
+
+    [Fact]
+    public void DetectsModuleCycles()
+    {
+        var catalog = new Dictionary<string, IReadOnlyList<CandidateModuleVersion>>(StringComparer.Ordinal)
+        {
+            ["com.a:a"] = [Cand("com.a", "a", "1.0.0", [new LockEdge("com.a", "a", "com.b", "b", "1.0.0")])],
+            ["com.b:b"] = [Cand("com.b", "b", "1.0.0", [new LockEdge("com.b", "b", "com.a", "a", "1.0.0")])],
+        };
+
+        var req = new LockRequest("com.a", "a", "1.0.0", null, "portal-modules");
+        var ex = Assert.Throws<ResolutionException>(() =>
+            Z3ModuleResolver.Resolve("0.5.0", "com.root", "app", "0.1.0", [req], catalog));
+        Assert.Contains("cycle", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ReportsSubsetMinimalUnsatConflictCore()
+    {
+        var catalog = new Dictionary<string, IReadOnlyList<CandidateModuleVersion>>(StringComparer.Ordinal)
+        {
+            ["com.a:a"] = [Cand("com.a", "a", "1.0.0", [new LockEdge("com.a", "a", "com.c", "c", "[1.0.0, 2.0.0)")])],
+            ["com.b:b"] = [Cand("com.b", "b", "1.0.0", [new LockEdge("com.b", "b", "com.c", "c", "[2.0.0, 3.0.0)")])],
+            ["com.c:c"] = [Cand("com.c", "c", "1.0.0"), Cand("com.c", "c", "2.0.0")],
+            ["com.ok:ok"] = [Cand("com.ok", "ok", "1.0.0")],
+        };
+
+        var requests = new[]
+        {
+            new LockRequest("com.a", "a", "1.0.0", null, "portal-modules"),
+            new LockRequest("com.b", "b", "1.0.0", null, "portal-modules"),
+            new LockRequest("com.ok", "ok", "1.0.0", null, "portal-modules"),
+        };
+
+        var ex = Assert.Throws<ResolutionException>(() =>
+            Z3ModuleResolver.Resolve("0.5.0", "com.root", "app", "0.1.0", requests, catalog));
+        Assert.NotEmpty(ex.Conflicts);
+        Assert.DoesNotContain(ex.Conflicts, c => c.Contains("com.ok:ok", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("1.2.0", "1.2.0", true)]
+    [InlineData("1.2.0", "1.9.0", true)]
+    [InlineData("1.2.0", "3.0.0", true)]
+    [InlineData("1.2.0", "1.1.9", false)]
+    [InlineData("1.2", "1.2.0", true)]
+    [InlineData("[1.2.0]", "1.2.0", true)]
+    [InlineData("[1.2.0]", "1.2.1", false)]
+    [InlineData("[1.0.0, 2.0.0)", "1.9.9", true)]
+    [InlineData("[1.0.0, 2.0.0)", "2.0.0", false)]
+    [InlineData("1.*", "1.0.0", true)]
+    [InlineData("1.*", "1.7.3", true)]
+    [InlineData("1.*", "2.0.0", false)]
+    [InlineData("1.*", "0.9.0", false)]
+    [InlineData("1.2.*", "1.2.5", true)]
+    [InlineData("1.2.*", "1.3.0", false)]
+    [InlineData("*", "7.0.0", true)]
+    [InlineData("1.2.3.*", "1.2.3.9", true)]
+    [InlineData("1.2.3.*", "1.2.4", false)]
+    [InlineData("1.2.0-*", "1.2.0-beta", true)]
+    [InlineData("1.2.0-*", "1.3.0", false)]
+    [InlineData("1.2.*-*", "1.2.5-rc.1", true)]
+    [InlineData("1.2.*-*", "1.3.0-rc.1", false)]
+    [InlineData("1.*-*", "1.9.0-rc.1", true)]
+    [InlineData("1.*-*", "2.0.0-rc.1", false)]
+    [InlineData("*-*", "9.0.0-rc.1", true)]
+    public void VersionsAndRangesReadAsNuGetDoes(string range, string version, bool accepted) =>
+        Assert.Equal(accepted, Z3ModuleResolver.Accepts(Z3ModuleResolver.ParseRange(range), NuGetVersion.Parse(version)));
+
+    [Fact]
+    public void ABareVersionIsAMinimumAndTheHighestMatchIsChosen()
+    {
+        var catalog = new Dictionary<string, IReadOnlyList<CandidateModuleVersion>>
+        {
+            ["com.a:a"] = [Cand("com.a", "a", "1.0.0", [new LockEdge("com.a", "a", "com.c", "c", "1.2.0")])],
+            ["com.c:c"] = [Cand("com.c", "c", "1.1.0"), Cand("com.c", "c", "1.2.0"), Cand("com.c", "c", "1.4.0"), Cand("com.c", "c", "2.0.0")],
+        };
+        var doc = Z3ModuleResolver.Resolve("0.6.0", "com.root", "app", "0.1.0",
+            [new LockRequest("com.a", "a", "1.0.0", null, "portal-modules")], catalog);
+        Assert.Equal("2.0.0", doc.Modules.Single(m => m.Key == "com.c:c").Version);
+
+        var floating = Z3ModuleResolver.Resolve("0.6.0", "com.root", "app", "0.1.0",
+            [new LockRequest("com.a", "a", "1.0.0", null, "portal-modules"), new LockRequest("com.c", "c", "1.*", null, "portal-modules")],
+            catalog);
+        Assert.Equal("1.4.0", floating.Modules.Single(m => m.Key == "com.c:c").Version);
+    }
+
+    [Fact]
+    public void AVersionOrRangeNuGetCannotReadIsAResolutionError() =>
+        Assert.Throws<ResolutionException>(() => Z3ModuleResolver.ParseRange("not a version"));
+}

@@ -1,0 +1,27 @@
+<!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <!-- Tests are not an API; their names say what they check. -->
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Snapshots are found beside the test's source file, so its path stays the real one in CI builds too. -->
+    <DeterministicSourcePaths>false</DeterministicSourcePaths>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Canonique.Tazel/Canonique.Tazel.csproj" />
+    <ProjectReference Include="../../src/Canonique.Tazel.Dsl/Canonique.Tazel.Dsl.csproj" />
+    <ProjectReference Include="../../src/Canonique.Tazel.Guest/Canonique.Tazel.Guest.csproj" Aliases="guest" />
+    <ProjectReference Include="../../src/Canonique.Tazel.PluginHost/Canonique.Tazel.PluginHost.csproj" Aliases="pluginhost" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="CsCheck" />
+    <PackageReference Include="Grpc.AspNetCore" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="Snapshooter.Xunit3" />
+    <PackageReference Include="coverlet.MTP" />
+    <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
+  </ItemGroup>
+</Project>

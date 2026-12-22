@@ -7,31 +7,31 @@
 
 | Project | What it is |
 | --- | --- |
-| `src/Progmasoft.Tazel.Dsl` | the types project files are written against; scripts reference this assembly alone |
-| `src/Progmasoft.Tazel` | the `tazel` command |
-| `src/Progmasoft.Tazel.PluginApi` | the API of plugins and their build steps (NuGet `Progmasoft.Tazel.PluginApi`) |
-| `src/Progmasoft.Tazel.PluginSdk` | the MSBuild project SDK of plugins and the task that packs them |
-| `src/Progmasoft.Tazel.PluginTemplates` | `dotnet new tazel-plugin` |
-| `src/Progmasoft.Tazel.Guest` | `tazel-guest`, the first process of the MicroVM's Linux guest |
+| `src/Canonique.Tazel.Dsl` | the types project files are written against; scripts reference this assembly alone |
+| `src/Canonique.Tazel` | the `tazel` command |
+| `src/Canonique.Tazel.PluginApi` | the API of plugins and their build steps (NuGet `Canonique.Tazel.PluginApi`) |
+| `src/Canonique.Tazel.PluginSdk` | the MSBuild project SDK of plugins and the task that packs them |
+| `src/Canonique.Tazel.PluginTemplates` | `dotnet new tazel-plugin` |
+| `src/Canonique.Tazel.Guest` | `tazel-guest`, the first process of the MicroVM's Linux guest |
 | `microvm/` | the guest kernel's options and `build.cs`, which builds the guest image |
 | `src/Shared` | the reproducible archive writer, compiled into tazel and the SDK task |
-| `tests/Progmasoft.Tazel.Tests` | xUnit tests, with CsCheck for properties and Snapshooter for snapshots |
-| `benchmarks/Progmasoft.Tazel.Benchmarks` | BenchmarkDotNet measurements of the readers |
-| `fuzz/Progmasoft.Tazel.Fuzz` | SharpFuzz targets for libFuzzer |
+| `tests/Canonique.Tazel.Tests` | xUnit tests, with CsCheck for properties and Snapshooter for snapshots |
+| `benchmarks/Canonique.Tazel.Benchmarks` | BenchmarkDotNet measurements of the readers |
+| `fuzz/Canonique.Tazel.Fuzz` | SharpFuzz targets for libFuzzer |
 
 ## Namespaces of tazel
 
 | Namespace | What it does |
 | --- | --- |
-| `Progmasoft.Tazel.Cli` | reads the command line into typed commands, selects targets, carries commands out |
-| `Progmasoft.Tazel.Label` | reads labels and package patterns |
-| `Progmasoft.Tazel.Project` | finds the module and its packages, runs the project files, checks targets and what they depend on |
-| `Progmasoft.Tazel.Driver` | chooses toolchains, plans actions, runs them with the action cache, runs tests |
-| `Progmasoft.Tazel.Archive` | writes and unpacks `.tazel.tar.xz` archives and reads `.sha256sums` |
-| `Progmasoft.Tazel.Output` | prints through Spectre.Console |
-| `Progmasoft.Tazel.Dsl.Custom`, `.Lexer`, `.Parser` | `tazel_custom.txt` |
-| `Progmasoft.Tazel.Dsl.Options` | `tazel_options.txt`, with the lexer of `tazel_custom.txt` |
-| `Progmasoft.Tazel.Dsl.Envs` | `tazel_envs.txt` and the values `GetEnvironment.From` reads, with the same lexer |
+| `Canonique.Tazel.Cli` | reads the command line into typed commands, selects targets, carries commands out |
+| `Canonique.Tazel.Label` | reads labels and package patterns |
+| `Canonique.Tazel.Project` | finds the module and its packages, runs the project files, checks targets and what they depend on |
+| `Canonique.Tazel.Driver` | chooses toolchains, plans actions, runs them with the action cache, runs tests |
+| `Canonique.Tazel.Archive` | writes and unpacks `.tazel.tar.xz` archives and reads `.sha256sums` |
+| `Canonique.Tazel.Output` | prints through Spectre.Console |
+| `Canonique.Tazel.Dsl.Custom`, `.Lexer`, `.Parser` | `tazel_custom.txt` |
+| `Canonique.Tazel.Dsl.Options` | `tazel_options.txt`, with the lexer of `tazel_custom.txt` |
+| `Canonique.Tazel.Dsl.Envs` | `tazel_envs.txt` and the values `GetEnvironment.From` reads, with the same lexer |
 
 ## A build
 

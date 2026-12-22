@@ -130,12 +130,12 @@ jobs:
           if-no-files-found: ignore
 
       - name: Run the built Tazel
-        run: dotnet src/Progmasoft.Tazel/bin/Release/net10.0/tazel.dll version
+        run: dotnet src/Canonique.Tazel/bin/Release/net10.0/tazel.dll version
 
       - name: Check coverage thresholds
         if: runner.os == 'Linux'
         run: >-
-          dotnet tools/Progmasoft.Tazel.DevelopmentTools/bin/Release/net10.0/Progmasoft.Tazel.DevelopmentTools.dll
+          dotnet tools/Canonique.Tazel.DevelopmentTools/bin/Release/net10.0/Canonique.Tazel.DevelopmentTools.dll
           check-coverage artifacts/coverage --min-line 93.0 --min-branch 89.5 --require-line-gte-branch
 
       - name: Upload coverage
@@ -222,7 +222,7 @@ jobs:
           TAZEL_REQUIRE_MICROVM: "1"
         run: >-
           dotnet test --solution Tazel.slnx -c Release
-          --filter-class 'Progmasoft.Tazel.Tests.MicroVMBootTests'
-          --filter-class 'Progmasoft.Tazel.Tests.MicroVMProtocolTests'
-          --filter-class 'Progmasoft.Tazel.Tests.MicroVMFilesTests'
+          --filter-class 'Canonique.Tazel.Tests.MicroVMBootTests'
+          --filter-class 'Canonique.Tazel.Tests.MicroVMProtocolTests'
+          --filter-class 'Canonique.Tazel.Tests.MicroVMFilesTests'
           --no-progress

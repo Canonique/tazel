@@ -26,7 +26,7 @@ security considerations.
 ## Verification
 
 - [ ] `dotnet build Tazel.slnx -c Release` passes with zero warnings.
-- [ ] Relevant tests in `Progmasoft.Tazel.Tests` pass.
+- [ ] Relevant tests in `Canonique.Tazel.Tests` pass.
 - [ ] Documentation (`docs/` and `tazel help`) is updated when user-visible
   behavior changes.
 - [ ] Formatting, SPDX headers, and `git diff --check` are clean.

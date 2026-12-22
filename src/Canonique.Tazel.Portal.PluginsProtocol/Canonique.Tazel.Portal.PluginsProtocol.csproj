@@ -1,0 +1,18 @@
+<!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Client library and JSON protocol contracts for Tazel Portal Plugins; the NuGet package Canonique.Tazel.Portal.PluginsProtocol. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Canonique.Tazel.Portal.PluginsProtocol</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <PackageId>Canonique.Tazel.Portal.PluginsProtocol</PackageId>
+    <Description>Client library and JSON protocol contracts for Tazel Portal Plugins: plugin indexes, version manifests, PluginApi compatibility checks, verified archive and SBOM downloads, signatures, and authenticated push/yank operations.</Description>
+    <PackageTags>tazel;portal;plugins;protocol;registry</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Canonique.Tazel.Packaging/Canonique.Tazel.Packaging.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="NuGet.Versioning" />
+  </ItemGroup>
+</Project>

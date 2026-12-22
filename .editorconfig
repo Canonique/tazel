@@ -18,17 +18,17 @@ indent_size = 2
 trim_trailing_whitespace = false
 
 [*.cs]
-# Related records, DSL types, and helpers are grouped by responsibility per Progmasoft style rules.
+# Related records, DSL types, and helpers are grouped by responsibility per Canonique style rules.
 dotnet_diagnostic.MA0048.severity = none
 # C# string == / != is already ordinal; MA0006 adds noise without changing semantics.
 dotnet_diagnostic.MA0006.severity = none
 # Method length is already enforced by Codacy/Lizard; keep MA0051 advisory.
 dotnet_diagnostic.MA0051.severity = suggestion
 
-[src/Progmasoft.Tazel/Reapi/Generated/**.cs]
+[src/Canonique.Tazel/Reapi/Generated/**.cs]
 generated_code = true
 
-[src/Progmasoft.Tazel/**.cs]
+[src/Canonique.Tazel/**.cs]
 # CLI/DocFX public API types in the tazel executable are intentionally public for tests and documentation.
 dotnet_diagnostic.CA1515.severity = none
 # Domain-specific exceptions (CommandLineException, ProjectException, etc.) intentionally require structured arguments.
@@ -38,11 +38,11 @@ dotnet_diagnostic.CA1034.severity = none
 # Keep CA1859 advisory so internal helpers can return clean interface abstractions.
 dotnet_diagnostic.CA1859.severity = suggestion
 
-[src/Progmasoft.Tazel.PluginApi/**.cs]
+[src/Canonique.Tazel.PluginApi/**.cs]
 # Public PluginApi contract names (Step, Import(namespace)) are fixed across plugins.
 dotnet_diagnostic.CA1716.severity = none
 
-[src/Progmasoft.Tazel.Dsl/**.cs]
+[src/Canonique.Tazel.Dsl/**.cs]
 # Public MODULE.csx / BUILD.csx DSL contract names, implicit conversions, string URLs, and dictionary object-initializers are intentionally fixed.
 dotnet_diagnostic.CA1054.severity = none
 dotnet_diagnostic.CA1056.severity = none

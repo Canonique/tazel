@@ -1,0 +1,364 @@
+// SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Canonique.Tazel.Archive;
+using Canonique.Tazel.Driver;
+using Canonique.Tazel.Dsl.Build.Prelude;
+using Canonique.Tazel.Dsl.Common;
+using Canonique.Tazel.Dsl.Options;
+using Canonique.Tazel.Label;
+using Canonique.Tazel.Output;
+using Canonique.Tazel.Portal;
+using Canonique.Tazel.Project;
+using Spectre.Console;
+
+namespace Canonique.Tazel.Cli;
+
+/// <summary>The queries, fetching and vendoring, and Tazel Portal Modules.</summary>
+internal sealed partial class Commands
+{
+    private async Task<int> QueryAsync(QueryCommand query)
+    {
+        RefuseWithoutSandbox();
+        var (options, _) = TazelOptionsFile.Effective(workingDirectory);
+        var matrix = await PlatformChoice.ResolveMatrixAsync(query.Flags, options.Platform, workingDirectory, TazelVersion)
+            .ConfigureAwait(false);
+        if (query.Kind == QueryKind.CQuery && matrix.Count > 1)
+        {
+            foreach (var (matrixPlatform, matrixMode) in matrix)
+            {
+                var matrixSettings = new Dsl.Build.Prelude.BuildSettingsRegistry(query.Flags.BuildSettings);
+                var matrixWorkspace = await Workspace.LoadAsync(workingDirectory, new BuildContext(matrixMode, matrixPlatform, matrixSettings),
+                    TazelVersion, reporter.Status, [query.Expression]).ConfigureAwait(false);
+                var matrixCurrent = CurrentPackage(matrixWorkspace);
+                var matrixTargets = new Query(matrixWorkspace, matrixCurrent).Evaluate(query.Expression);
+                var matrixSettingsSuffix = matrixWorkspace.NonDefaultBuildSettings.Count == 0
+                    ? ""
+                    : " " + string.Join(", ", matrixWorkspace.NonDefaultBuildSettings);
+                var matrixConfig = $"{matrixPlatform.DirectoryName}-{matrixMode.ToString().ToLowerInvariant()}{matrixSettingsSuffix}";
+                var matrixSelector = new Selector(matrixWorkspace, matrixPlatform);
+                var matrixMatched = matrixTargets.Where(target => matrixSelector.Incompatibility(target) is null).ToList();
+                QueryOutput.WriteTargets(reporter, matrixMatched, query.Format, matrixConfig);
+            }
+
+            return 0;
+        }
+
+        var (platform, mode) = matrix[0];
+        var settingsRegistry = new Dsl.Build.Prelude.BuildSettingsRegistry(query.Flags.BuildSettings);
+        var workspace = await Workspace.LoadAsync(workingDirectory, new BuildContext(mode, platform, settingsRegistry), TazelVersion,
+            reporter.Status, [query.Expression]).ConfigureAwait(false);
+        var current = CurrentPackage(workspace);
+        var targets = new Query(workspace, current).Evaluate(query.Expression);
+        var settingsSuffix = workspace.NonDefaultBuildSettings.Count == 0
+            ? ""
+            : " " + string.Join(", ", workspace.NonDefaultBuildSettings);
+        var configuration = $"{platform.DirectoryName}-{mode.ToString().ToLowerInvariant()}{settingsSuffix}";
+        switch (query.Kind)
+        {
+            case QueryKind.Query:
+                QueryOutput.WriteTargets(reporter, targets, query.Format, configuration: null);
+                return 0;
+            case QueryKind.CQuery:
+                var selector = new Selector(workspace, platform);
+                var matched = targets.Where(target => selector.Incompatibility(target) is null).ToList();
+                QueryOutput.WriteTargets(reporter, matched, query.Format, configuration);
+                return 0;
+            default:
+                var compatible = new Selector(workspace, platform);
+                var buildOptions = new BuildOptions
+                {
+                    Mode = mode,
+                    Platform = platform,
+                    FeaturesOn = query.Flags.FeaturesOn,
+                    FeaturesOff = query.Flags.FeaturesOff,
+                    CompilerOptions = query.Flags.CompilerOptions,
+                    CCompilerOptions = query.Flags.CCompilerOptions,
+                    CppCompilerOptions = query.Flags.CppCompilerOptions,
+                    LinkerOptions = query.Flags.LinkerOptions,
+                    ZigCompilerOptions = query.Flags.ZigCompilerOptions,
+                    BuildSettings = workspace.NonDefaultBuildSettings,
+                };
+                var planner = new Planner(workspace, buildOptions, new ToolchainChooser(workspace, platform));
+                var seen = new HashSet<BuildAction>();
+                foreach (var target in targets.Where(target => compatible.Incompatibility(target) is null))
+                {
+                    if (planner.Plan(target).Main is not { } main)
+                    {
+                        continue;
+                    }
+
+                    foreach (var action in Owned(main, target, planner).Where(seen.Add))
+                    {
+                        QueryOutput.WriteAction(reporter, action, target, configuration, query.Format);
+                    }
+                }
+
+                return 0;
+        }
+    }
+
+    /// <summary>The actions of <paramref name="target"/> itself, not those of what it depends on, in the order they run.</summary>
+    private static List<BuildAction> Owned(BuildAction main, ProjectTarget target, Planner planner)
+    {
+        var others = new HashSet<BuildAction>(target.Dependencies.Concat(target.ZigImports.Values)
+            .Select(dependency => planner.Plan(dependency)).SelectMany(products => products.HeaderActions.Append(products.Main))
+            .OfType<BuildAction>());
+        var order = new List<BuildAction>();
+        Visit(main);
+        return order;
+
+        void Visit(BuildAction action)
+        {
+            if (others.Contains(action) || order.Contains(action))
+            {
+                return;
+            }
+
+            foreach (var prerequisite in action.Prerequisites)
+            {
+                Visit(prerequisite);
+            }
+
+            order.Add(action);
+        }
+    }
+
+    private PackageId CurrentPackage(Workspace workspace)
+    {
+        var relative = FileSets.ToRoot(Path.GetFullPath(workingDirectory), workspace.Main.Root);
+        var path = relative == "." ? "" : relative;
+        while (path.Length > 0 && !workspace.Packages.Contains(new PackageId(null, path)))
+        {
+            var slash = path.LastIndexOf('/');
+            path = slash < 0 ? "" : path[..slash];
+        }
+
+        return new PackageId(null, path);
+    }
+
+    /// <summary>What an error code means; --short is one line, default adds the first sentence and example, --long shows all.</summary>
+    private void Explain(ExplainCommand command)
+    {
+        var entry = ErrorCodes.Find(command.Code)!;
+        if (!reporter.Rich)
+        {
+            reporter.Explanation(entry, command.Length, Related(entry));
+            return;
+        }
+
+        var fancy = reporter.Console.Profile.Capabilities.Unicode;
+        reporter.Console.MarkupLine(
+            $"[red bold]{(fancy ? "✖ " : "")}{Markup.Escape(entry.Code)}[/]: [bold]{Markup.Escape(entry.Title)}[/]  [grey]({Markup.Escape(entry.Where)})[/]");
+        switch (command.Length)
+        {
+            case HelpLength.Short:
+                break;
+            case HelpLength.Long:
+                ExplainLong(entry, fancy);
+                break;
+            default:
+                ExplainMedium(entry, fancy);
+                break;
+        }
+    }
+
+    /// <summary>The first sentence of the explanation and the fixed text.</summary>
+    private void ExplainMedium(ErrorCode entry, bool fancy)
+    {
+        var console = reporter.Console;
+        var first = entry.Explanation.IndexOf(". ", StringComparison.Ordinal);
+        console.WriteLine(first < 0 ? entry.Explanation : entry.Explanation[..(first + 1)]);
+        if (entry.Right is not null)
+        {
+            console.MarkupLine($"[green]{(fancy ? "✔ " : "")}for example:[/] {Markup.Escape(entry.Right.Replace("\n", " ", StringComparison.Ordinal))}");
+        }
+
+        console.MarkupLine($"[grey]More: tazel explain {entry.Code} --long[/]");
+    }
+
+    /// <summary>The whole explanation, the wrong and right text side by side, and the other codes of the same file.</summary>
+    private void ExplainLong(ErrorCode entry, bool fancy)
+    {
+        var console = reporter.Console;
+        console.WriteLine();
+        console.WriteLine(entry.Explanation);
+        if (entry.Wrong is not null && entry.Right is not null)
+        {
+            console.WriteLine();
+            console.Write(new Columns(Example(entry.Wrong, "wrong", "✖", Color.Red, fancy), Example(entry.Right, "right", "✔", Color.Green, fancy))
+            {
+                Expand = false,
+            });
+        }
+
+        var related = Related(entry);
+        if (related.Count > 0)
+        {
+            console.WriteLine();
+            console.MarkupLine($"[grey]The other errors of {Markup.Escape(entry.Where)}: {string.Join(", ", related)}[/]");
+        }
+    }
+
+    private static List<string> Related(ErrorCode entry) =>
+        ErrorCodes.Codes.Where(other => other.Where == entry.Where && other.Code != entry.Code).Select(other => other.Code).ToList();
+
+    private static Panel Example(string text, string title, string mark, Color color, bool fancy) =>
+        new Panel(new Text(text))
+        {
+            Header = new PanelHeader(fancy ? $" {mark} {title} " : $" {title} "),
+            BorderStyle = new Style(color),
+            Border = fancy ? BoxBorder.Rounded : BoxBorder.Ascii,
+        };
+
+    /// <summary>
+    /// Runs the steps of a custom command inside a MicroVM that sees the module, or the directory of the command when
+    /// it is in no module, and the host's /usr read-only; a shell step goes to the guest's /bin/sh.
+    /// </summary>
+    private async Task<int> CustomInMicroVMAsync(
+        Dsl.Custom.CustomCommand command, IReadOnlyList<string> arguments, TazelOptions options, string sandboxFile,
+        CancellationToken cancel)
+    {
+        if (options.MicroVMNetwork)
+        {
+            throw new MicroVM.MicroVMException(
+                $"{sandboxFile} asks for microvm-network, and this Tazel's MicroVM has no network, so nothing ran; " +
+                "set microvm-network: false;");
+        }
+
+        if (!OperatingSystem.IsLinux())
+        {
+            throw new MicroVM.MicroVMException(
+                $"{sandboxFile} asks for sandboxing-with-microvm, and this Tazel starts its MicroVM on Linux only");
+        }
+
+        string shared;
+        try
+        {
+            shared = ModuleFiles.FindRoot(workingDirectory);
+        }
+        catch (ProjectException)
+        {
+            shared = Path.GetFullPath(workingDirectory);
+        }
+
+        var files = await MicroVM.MicroVMFiles.FindAsync(TazelVersion, reporter.Status, cancel).ConfigureAwait(false);
+        var size = new MicroVM.MicroVMSize(
+            options.MicroVMMemory.Amount ?? 1024, options.MicroVMCpus.Amount ?? Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
+        reporter.Status($"starting the MicroVM ({size.MemoryMiB} MiB, {size.Processors} processor{(size.Processors == 1 ? "" : "s")})");
+        var sandbox = await MicroVM.Sandbox.StartAsync(files, [new MicroVM.SharedDirectory(shared, ReadOnly: false)], size, cancel)
+            .ConfigureAwait(false);
+        await using (sandbox.ConfigureAwait(false))
+        {
+            using var output = Console.OpenStandardOutput();
+            using var errors = Console.OpenStandardError();
+            foreach (var step in command.Steps)
+            {
+                var started = step switch
+                {
+                    Dsl.Custom.CustomStep.Program program => program.Expanded(arguments),
+                    Dsl.Custom.CustomStep.Shell shell => shell.Started(windows: false),
+                    _ => throw new InvalidOperationException("a step of no kind"),
+                };
+                var status = await sandbox.RunAsync(started, Path.GetFullPath(workingDirectory), output, errors, cancel)
+                    .ConfigureAwait(false);
+                if (status != 0)
+                {
+                    return status;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    private async Task<int> FetchAsync(FetchCommand command)
+    {
+        RefuseWithoutSandbox();
+        if (command.Locked || command.Frozen)
+        {
+            var lockErrors = await ModulesCommands.CheckLockedAsync(workingDirectory, TazelVersion).ConfigureAwait(false);
+            if (lockErrors.Count > 0)
+            {
+                foreach (var problem in lockErrors)
+                {
+                    reporter.Error(ErrorCodes.Project, problem);
+                }
+
+                return 1;
+            }
+        }
+
+        if (command.Offline || command.Frozen)
+        {
+            reporter.Success("offline fetch check passed (no network requests made)");
+            return 0;
+        }
+
+        var (options, _) = TazelOptionsFile.Effective(workingDirectory);
+        var platform = options.Platform ?? Host.Platform;
+        var build = new BuildContext(BuildMode.Debug, platform);
+        if (command.Patterns.Count == 0)
+        {
+            var whole = await Workspace.LoadAsync(workingDirectory, build, TazelVersion, reporter.Status).ConfigureAwait(false);
+            reporter.Success(Fetched(whole));
+            return 0;
+        }
+
+        var (workspace, selected, unneeded) = await Workspace.LoadForFetchAsync(workingDirectory, build, TazelVersion,
+            reporter.Status, command.Patterns,
+            loaded => new Selector(loaded, platform).Select(command.Patterns, workingDirectory, _ => true, "a target"))
+            .ConfigureAwait(false);
+        var left = unneeded.Count == 0
+            ? ""
+            : $"; {unneeded.Count} module{(unneeded.Count == 1 ? "" : "s")} of Tazel Portal Modules not needed by them " +
+              $"({string.Join(", ", unneeded.Select(module => module.Key))})";
+        reporter.Success($"{Fetched(workspace)} for {selected.Count} target{(selected.Count == 1 ? "" : "s")}{left}");
+        return 0;
+    }
+
+    private static string Fetched(Workspace workspace)
+    {
+        var plugins = workspace.PluginsOf.Values.Sum(list => list.Count);
+        return $"fetched {workspace.External.Count} module{(workspace.External.Count == 1 ? "" : "s")} " +
+            $"({workspace.PortalModules.Count} of Tazel Portal Modules) and {plugins} plugin{(plugins == 1 ? "" : "s")}";
+    }
+
+    private async Task<int> VendorAsync(CancellationToken cancel)
+    {
+        RefuseWithoutSandbox();
+        using var registries = Portal.Registries.For(ModuleFiles.FindRoot(workingDirectory), vendor: null, offline: false);
+        var (main, modules) = await Workspace.ResolvePortalAsync(workingDirectory, TazelVersion, registries).ConfigureAwait(false);
+        var vendor = Path.Combine(main.Root, PortalDependencies.VendorDirectory);
+        foreach (var module in modules)
+        {
+            // The manifest too, so that a build with vendor/ resolves without the network.
+            var client = registries.Find(module.Registry) ?? registries.Clients[0];
+            var manifest = await client.ManifestTextAsync(module.Group, module.Module, cancel).ConfigureAwait(false);
+            var manifestPath = Path.Combine(vendor, PortalModulesClient.ManifestPath(module.Group, module.Module));
+            Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
+            await File.WriteAllTextAsync(manifestPath, manifest, cancel).ConfigureAwait(false);
+            var name = module.BaseName + ModuleArchive.Extension;
+            if (File.Exists(Path.Combine(vendor, name)))
+            {
+                continue;
+            }
+
+            await client.DownloadAsync(module.Group, module.Module, module.Version.ToNormalizedString(), vendor, cancel)
+                .ConfigureAwait(false);
+            reporter.Status($"vendored {module.Key} {module.Version}");
+        }
+
+        reporter.Success(modules.Count == 0
+            ? "the module depends on no module of Tazel Portal Modules; its local modules and plugins are in it already"
+            : $"vendor/ holds the {modules.Count} module{(modules.Count == 1 ? "" : "s")} of Tazel Portal Modules the module needs");
+        return 0;
+    }
+}

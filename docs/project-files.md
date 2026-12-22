@@ -5,7 +5,7 @@
 
 A module is a directory with a `MODULE.csx`. Each directory below it with a `BUILD.csx` is a package; a directory with
 a `MODULE.csx` of its own is another module and is not part of this one. Both files are C# scripts, run by Tazel with
-the C# scripting of Roslyn; nothing else needs to be installed. Every project file sees `Progmasoft.Tazel.Dsl.Common`
+the C# scripting of Roslyn; nothing else needs to be installed. Every project file sees `Canonique.Tazel.Dsl.Common`
 (platforms, `Glob`, `Visibility`, `TestSize`, sizes) without a `using`.
 
 A package's project file is `BUILD.csx`, looked up case-sensitively on every system; no other name is one. A
@@ -16,7 +16,7 @@ with a message; `tazel limited-time C#` renames them, until Tazel 1.0.0 (below).
 
 ```cs
 using System;
-using Progmasoft.Tazel.Dsl.Module.Prelude;
+using Canonique.Tazel.Dsl.Module.Prelude;
 
 module = Module.Define(new() {
     Group = "com.example",
@@ -74,7 +74,7 @@ toolchains = Toolchains.Define("//toolchains:clang");
 ```cs
 using System;
 using System.Collections.Generic;
-using Progmasoft.Tazel.Dsl.Build.Prelude;
+using Canonique.Tazel.Dsl.Build.Prelude;
 
 var math = CC.StaticLibrary("math", new()
 {
@@ -217,7 +217,7 @@ the command. Without one, it uses this machine's own tools (clang, then gcc, the
 platform is this machine's.
 
 ```cs
-using Progmasoft.Tazel.Dsl.Build.Toolchain.Prelude;
+using Canonique.Tazel.Dsl.Build.Toolchain.Prelude;
 
 var warnings = CC.Feature("warnings", new()
 {
@@ -314,7 +314,10 @@ Until Tazel 1.0.0, `tazel limited-time C#` moves a tree of modules to what Tazel
 - every project file named `BUILD.tzl`, `BUILD.tazel`, `BUILD` or `Tazel.build` below the working directory becomes
   `BUILD.csx`;
 - in every `BUILD.csx`, a target that `Depends` names by its variable is written as its label, and the variable is left
-  out when nothing else uses it:
+  out when nothing else uses it;
+- in every `BUILD.csx` and `MODULE.csx`, `Progmasoft.Tazel`, the name of Tazel's namespaces before 0.8.0, becomes
+  `Canonique.Tazel`. Until 1.0.0 a project file with the old name still works, and a build warns about it; a plugin has
+  to be built again with `Canonique.Tazel.PluginSdk`.
 
 ```cs
 // before
@@ -339,7 +342,7 @@ A `BUILD.csx` can declare typed build settings that become part of the build con
 mode) and can be overridden on the command line:
 
 ```cs
-using Progmasoft.Tazel.Dsl.Build.Prelude;
+using Canonique.Tazel.Dsl.Build.Prelude;
 
 Setting.Bool("self", defaultValue: true);
 Setting.String("variant", defaultValue: "lite", allowed: ["lite", "full"]);

@@ -1,9 +1,9 @@
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-License-Identifier: MIT -->
 
-# Progmasoft.Tazel.Packaging
+# Canonique.Tazel.Packaging
 
-The NuGet package Progmasoft.Tazel.Packaging reads and writes Tazel packages, as NuGet.Packaging does for NuGet. Tazel
+The NuGet package Canonique.Tazel.Packaging reads and writes Tazel packages, as NuGet.Packaging does for NuGet. Tazel
 itself and the plugin SDK use it; a tool that makes, checks or serves Tazel modules and plugins can use it too. Its
 only dependency is Lzma.Net.
 
@@ -22,7 +22,7 @@ A problem of a package is a `TazelPackageException`, and a malformed expression 
 ## SPDX expressions
 
 ```csharp
-using Progmasoft.Tazel.Packaging.Spdx;
+using Canonique.Tazel.Packaging.Spdx;
 
 var expression = SpdxExpressionParser.Parse("MIT OR GPL-2.0-only WITH Classpath-exception-2.0");
 foreach (var problem in SpdxLicenseList.Current.Check(expression))

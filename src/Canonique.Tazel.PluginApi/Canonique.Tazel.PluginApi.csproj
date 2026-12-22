@@ -1,0 +1,19 @@
+<!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The API Tazel plugins are written against; the NuGet package Canonique.Tazel.PluginApi. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Canonique.Tazel.PluginApi</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <PackageId>Canonique.Tazel.PluginApi</PackageId>
+    <Description>The API of Tazel plugins: a plugin, and the build steps it adds to BUILD.csx files.</Description>
+    <PackageTags>tazel;build;plugin</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Canonique.Tazel.Dsl/Canonique.Tazel.Dsl.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="tazel" />
+    <InternalsVisibleTo Include="Canonique.Tazel.Tests" />
+  </ItemGroup>
+</Project>

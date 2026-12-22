@@ -41,7 +41,7 @@ jobs:
       - name: Build and instrument
         run: |
           dotnet tool restore
-          dotnet publish fuzz/Progmasoft.Tazel.Fuzz -c Release -o artifacts/fuzz
+          dotnet publish fuzz/Canonique.Tazel.Fuzz -c Release -o artifacts/fuzz
           dotnet sharpfuzz artifacts/fuzz/tazel.dll
 
       - name: Install libfuzzer-dotnet
@@ -64,7 +64,7 @@ jobs:
         run: |
           mkdir -p "artifacts/corpus/$TARGET" artifacts/crashes
           cp -n "fuzz/corpus/$TARGET"/* "artifacts/corpus/$TARGET/"
-          "$RUNNER_TEMP/libfuzzer-dotnet" --target_path=artifacts/fuzz/Progmasoft.Tazel.Fuzz --target_arg="$TARGET" \
+          "$RUNNER_TEMP/libfuzzer-dotnet" --target_path=artifacts/fuzz/Canonique.Tazel.Fuzz --target_arg="$TARGET" \
             -max_total_time="$SECONDS_TO_RUN" -timeout=10 -artifact_prefix=artifacts/crashes/ "artifacts/corpus/$TARGET"
 
       - name: Keep the crashing input
