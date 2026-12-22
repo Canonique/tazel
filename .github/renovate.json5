@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 // Renovate proposes the version updates of this repository. Dependabot keeps its alerts and its security updates;
@@ -32,6 +33,8 @@
     // Linux distributions build the .NET SDK from source and ship only the 1xx band (10.0.1xx); the 2xx-4xx bands come
     // only from Microsoft's own builds. Raising the pin to, say, 10.0.404 makes every build fail on those machines.
     { matchManagers: ["nuget"], matchDepNames: ["dotnet-sdk"], enabled: false },
+    // The workflows install the newest 10.0 SDK. Tazel stays on .NET 10 until its support ends (November 2028).
+    { matchManagers: ["github-actions"], matchDepNames: ["dotnet-sdk"], allowedVersions: "<11" },
     // The plugin SDK's MSBuild tasks run inside the MSBuild of the user's .NET SDK, so they are built against the oldest
     // one Tazel supports: 18.0, of SDK 10.0.100. MSBuild 18.10 and later target net11.0 and warn on net10.0.
     { matchManagers: ["nuget"], matchDepNames: ["Microsoft.Build.Utilities.Core"], allowedVersions: "18.0.x" },
