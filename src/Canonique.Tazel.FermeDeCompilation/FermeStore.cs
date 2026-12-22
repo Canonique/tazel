@@ -16,8 +16,8 @@ namespace Canonique.Tazel.FermeDeCompilation;
 /// </summary>
 /// <remarks>
 /// Three things always hold. A blob has its name only once its bytes were checked (<see cref="BlobUpload"/>). A result is
-/// given out only while every blob it names is there: a result holds its blobs, which are not evicted before it. And
-/// blobs, results and uploads under way never take more than <see cref="StoreLimits.MaxBytes"/>: what was not used for
+/// given out only while every blob it names is there: a result holds its blobs, which are not evicted before it, and so
+/// does a reader the blob it reads, whose bytes stay on the disk until it is done. And blobs, results and uploads under way never take more than <see cref="StoreLimits.MaxBytes"/>: what was not used for
 /// longest goes first. The index is in memory and made from the directory when the store is opened; the times of use are
 /// kept as those of the files, so the order survives a restart to within <see cref="KeptEvery"/>.
 /// </remarks>
@@ -36,10 +36,10 @@ internal sealed class FermeStore : IDisposable
     private readonly Dictionary<string, Item> _blobs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Item> _results = new(StringComparer.Ordinal);
 
-    // How many results hold a blob, by its hash.
+    // How many results, readers and repeated uploads hold a blob, by its hash.
     private readonly Dictionary<string, int> _holds = new(StringComparer.Ordinal);
 
-    // The results, and the blobs no result holds; the one to go first is the smallest.
+    // The results, and the blobs nobody holds; the one to go first is the smallest.
     private readonly SortedSet<Item> _evictable = new(Comparer<Item>.Create(Compare));
     private long _bytes;
     private long _reserved;
@@ -48,7 +48,8 @@ internal sealed class FermeStore : IDisposable
     private long _misses;
     private long _evicted;
 
-    private FermeStore(string directory, StoreLimits limits, TimeProvider clock, FileStream held)
+    /// <summary>For <see cref="Open"/> only, which makes the directory and takes its lock.</summary>
+    internal FermeStore(string directory, StoreLimits limits, TimeProvider clock, FileStream held)
     {
         _limits = limits;
         _clock = clock;
@@ -141,26 +142,38 @@ internal sealed class FermeStore : IDisposable
         return missing;
     }
 
-    /// <summary>The bytes of <paramref name="digest"/>, or null when the store does not have it.</summary>
-    public Stream? OpenRead(BlobDigest digest)
+    /// <summary>
+    /// Reads <paramref name="digest"/> from <paramref name="offset"/> on, or returns null when the store does not have it.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The offset is not within the blob.</exception>
+    public BlobReader? OpenRead(BlobDigest digest, long offset = 0)
     {
-        if (digest == BlobDigest.Empty)
-        {
-            return new MemoryStream([], writable: false);
-        }
-
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(offset, digest.Size);
         lock (_gate)
         {
-            // Shared for deleting, so that evicting a blob never waits for who reads it.
-            return Has(digest)
-                ? new FileStream(FileOf(digest.Hash), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 0, useAsync: true)
-                : null;
+            if (!Has(digest))
+            {
+                return null;
+            }
+
+            if (digest == BlobDigest.Empty)
+            {
+                return new BlobReader(this, digest, null);
+            }
+
+            // Shared for deleting: a damaged blob can go while others still read it.
+            var file = new FileStream(FileOf(digest.Hash), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 0, useAsync: true);
+            file.Position = offset;
+            Hold(digest);
+            return new BlobReader(this, digest, file);
         }
     }
 
     /// <summary>
     /// Begins the upload of <paramref name="digest"/> and makes room for all of it at once, so uploads that run together
-    /// never fill the disk past the limit.
+    /// never fill the disk past the limit. One the store has already takes no room: its bytes are checked and dropped, and
+    /// it stays meanwhile.
     /// </summary>
     /// <exception cref="StoreException">The blob is too large, or there is no room beside the other uploads.</exception>
     public BlobUpload BeginUpload(BlobDigest digest)
@@ -172,8 +185,14 @@ internal sealed class FermeStore : IDisposable
 
         lock (_gate)
         {
-            MakeRoom(digest.Size);
-            _reserved += digest.Size;
+            if (digest != BlobDigest.Empty && Has(digest))
+            {
+                Hold(digest);
+                return new BlobUpload(this, digest, null);
+            }
+
+            MakeRoom(CostOf(digest));
+            _reserved += CostOf(digest);
         }
 
         try
@@ -256,8 +275,9 @@ internal sealed class FermeStore : IDisposable
                     Remove(old);
                 }
 
-                MakeRoom(result.Length);
-                var item = new Item(action, result.Length, needed) { LastUsed = Tick() };
+                var cost = CostOf(result.Length, needed.Count);
+                MakeRoom(cost);
+                var item = new Item(action, cost, needed) { LastUsed = Tick() };
                 _table.Write(action, result, item.LastUsed, needed);
                 item.Kept = item.LastUsed;
                 _results[action.Hash] = item;
@@ -292,7 +312,7 @@ internal sealed class FermeStore : IDisposable
                 Add(digest, now);
             }
 
-            _reserved -= digest.Size;
+            _reserved -= CostOf(digest);
         }
     }
 
@@ -301,7 +321,28 @@ internal sealed class FermeStore : IDisposable
     {
         lock (_gate)
         {
-            _reserved -= digest.Size;
+            _reserved -= CostOf(digest);
+        }
+    }
+
+    /// <summary>Lets go of a blob that was read or sent again.</summary>
+    internal void Release(BlobDigest digest)
+    {
+        lock (_gate)
+        {
+            LetGo(digest);
+        }
+    }
+
+    /// <summary>Removes a blob whose bytes are wrong; the results that need it go when they are asked for.</summary>
+    internal void Drop(BlobDigest digest)
+    {
+        lock (_gate)
+        {
+            if (_blobs.TryGetValue(digest.Hash, out var damaged))
+            {
+                Remove(damaged);
+            }
         }
     }
 
@@ -341,7 +382,7 @@ internal sealed class FermeStore : IDisposable
                 Hold(blob);
             }
 
-            var item = new Item(row.Action, row.Bytes, row.Blobs) { LastUsed = row.LastUsed, Kept = row.LastUsed };
+            var item = new Item(row.Action, CostOf(row.Bytes, row.Blobs.Count), row.Blobs) { LastUsed = row.LastUsed, Kept = row.LastUsed };
             _results[row.Action.Hash] = item;
             _evictable.Add(item);
             _bytes += item.Bytes;
@@ -385,7 +426,7 @@ internal sealed class FermeStore : IDisposable
             _bytes -= damaged.Bytes;
         }
 
-        var blob = new Item(digest, digest.Size, null) { LastUsed = lastUsed, Kept = lastUsed };
+        var blob = new Item(digest, CostOf(digest), null) { LastUsed = lastUsed, Kept = lastUsed };
         _blobs[digest.Hash] = blob;
         _bytes += blob.Bytes;
         _lastTick = Math.Max(_lastTick, lastUsed);
@@ -443,6 +484,10 @@ internal sealed class FermeStore : IDisposable
         }
     }
 
+    private long CostOf(BlobDigest blob) => CostOf(blob.Size, 0);
+
+    private long CostOf(long bytes, int blobs) => bytes + _limits.EntryBytes + (blobs * (_limits.EntryBytes / 32));
+
     private void MakeRoom(long bytes)
     {
         if (_reserved + bytes > _limits.MaxBytes)
@@ -455,8 +500,8 @@ internal sealed class FermeStore : IDisposable
         {
             if (_evictable.Min is not { } oldest)
             {
-                // Only what a result being kept needs is left.
-                throw new StoreException(StoreRefusal.Full, $"{bytes} bytes do not fit beside the blobs they need");
+                // What is left is being read, or needed by the very result there should be room for.
+                throw new StoreException(StoreRefusal.Full, $"{bytes} bytes do not fit beside the blobs in use");
             }
 
             Remove(oldest);

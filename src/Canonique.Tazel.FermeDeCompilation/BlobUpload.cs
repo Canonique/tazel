@@ -17,17 +17,18 @@ namespace Canonique.Tazel.FermeDeCompilation;
 internal sealed class BlobUpload : IAsyncDisposable
 {
     private readonly FermeStore _store;
-    private readonly string _file;
-    private readonly FileStream _stream;
+    private readonly string? _file;
+    private readonly FileStream? _stream;
     private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     private bool _done;
 
-    internal BlobUpload(FermeStore store, BlobDigest digest, string file)
+    /// <summary>Uploads to <paramref name="file"/>; null when the store has the blob, and the bytes are only checked.</summary>
+    internal BlobUpload(FermeStore store, BlobDigest digest, string? file)
     {
         _store = store;
         _file = file;
         Digest = digest;
-        _stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 0, useAsync: true);
+        _stream = file is null ? null : new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 0, useAsync: true);
     }
 
     /// <summary>What is uploaded.</summary>
@@ -45,7 +46,11 @@ internal sealed class BlobUpload : IAsyncDisposable
         }
 
         _hash.AppendData(bytes.Span);
-        await _stream.WriteAsync(bytes, cancel).ConfigureAwait(false);
+        if (_stream is not null)
+        {
+            await _stream.WriteAsync(bytes, cancel).ConfigureAwait(false);
+        }
+
         Written += bytes.Length;
     }
 
@@ -58,10 +63,21 @@ internal sealed class BlobUpload : IAsyncDisposable
             throw new StoreException(StoreRefusal.WrongContent, $"{Written} bytes with the SHA-256 {hash} came for {Digest}");
         }
 
+        if (_stream is null)
+        {
+            // Held since the upload began, so it is only gone when a reader found it damaged.
+            if (_store.Missing([Digest]).Count > 0)
+            {
+                throw new StoreException(StoreRefusal.Damaged, $"{Digest} was damaged on the disk and is gone; send it again");
+            }
+
+            return;
+        }
+
         // On the disk before it has its name: after a power failure a name never stands for other bytes.
         RandomAccess.FlushToDisk(_stream.SafeFileHandle);
         await _stream.DisposeAsync().ConfigureAwait(false);
-        _store.Keep(Digest, _file);
+        _store.Keep(Digest, _file!);
         _done = true;
     }
 
@@ -69,10 +85,23 @@ internal sealed class BlobUpload : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _hash.Dispose();
-        await _stream.DisposeAsync().ConfigureAwait(false);
-        if (!_done)
+        if (_stream is not null)
         {
-            _done = true;
+            await _stream.DisposeAsync().ConfigureAwait(false);
+        }
+
+        if (_done)
+        {
+            return;
+        }
+
+        _done = true;
+        if (_file is null)
+        {
+            _store.Release(Digest);
+        }
+        else
+        {
             File.Delete(_file);
             _store.Abandon(Digest);
         }

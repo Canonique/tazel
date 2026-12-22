@@ -259,9 +259,11 @@ public sealed class FermeStoreTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ATableThatIsNotThisOneIsMadeAnew(bool database)
+    [InlineData(null)]
+    [InlineData("DROP TABLE result_blobs")]
+    [InlineData("CREATE TABLE more (x)")]
+    [InlineData("DROP TABLE results; CREATE TABLE results (action TEXT PRIMARY KEY, result BLOB)")]
+    public async Task ATableThatIsNotThisOneIsMadeAnew(string? change)
     {
         BlobDigest blob;
         using (var store = Open())
@@ -271,12 +273,14 @@ public sealed class FermeStoreTests : IDisposable
         }
 
         var table = Path.Combine(_root, "ac.sqlite3");
-        if (database)
+        if (change is not null)
         {
             using var connection = new SqliteConnection($"Data Source={table};Pooling=False");
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA user_version = 99";
+#pragma warning disable CA2100 // The text is one of the cases above.
+            command.CommandText = change;
+#pragma warning restore CA2100
             command.ExecuteNonQuery();
         }
         else
@@ -294,18 +298,146 @@ public sealed class FermeStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task AReaderKeepsItsBlobWhileItIsEvicted()
+    public async Task ABlobStaysWhileItIsRead()
     {
-        using var store = Open(max: 5);
-        var digest = await PutAsync(store, "12345");
-        var reading = store.OpenRead(digest)!;
+        using var store = Open(max: 8);
+        var (read, other) = (await PutAsync(store, "12345"), await PutAsync(store, "abc"));
+        var reading = store.OpenRead(read)!;
         await using (reading.ConfigureAwait(true))
         {
-            await PutAsync(store, "67890");
-            Assert.Equal([digest], store.Missing([digest]));
-            using var reader = new StreamReader(reading);
-            Assert.Equal("12345", await reader.ReadToEndAsync(Token));
+            // Its bytes are on the disk until the reader is done, so they count until then: only the other one can go.
+            await PutAsync(store, "xyz");
+            Assert.Equal([other], store.Missing([read, other]));
+            Assert.Equal(StoreRefusal.Full, Assert.Throws<StoreException>(() => store.BeginUpload(Blob("1234").Digest)).Refusal);
+            Assert.Equal("12345", Encoding.UTF8.GetString(await ReadAllAsync(reading)));
         }
+
+        // Disposing of it again gives nothing back twice.
+        await reading.DisposeAsync();
+        await PutAsync(store, "12345678");
+        Assert.Equal([read], store.Missing([read]));
+    }
+
+    [Fact]
+    public async Task ABlobCanBeReadFromAnyOfItsBytes()
+    {
+        using var store = Open();
+        var digest = await PutAsync(store, "hello");
+        foreach (var (offset, rest) in new[] { (0, "hello"), (2, "llo"), (5, "") })
+        {
+            var reader = store.OpenRead(digest, offset)!;
+            await using (reader.ConfigureAwait(true))
+            {
+                Assert.Equal(digest, reader.Digest);
+                Assert.Equal(rest, Encoding.UTF8.GetString(await ReadAllAsync(reader)));
+            }
+        }
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => store.OpenRead(digest, 6));
+        Assert.Throws<ArgumentOutOfRangeException>(() => store.OpenRead(digest, -1));
+    }
+
+    [Fact]
+    public async Task ADamagedBlobIsNeverGivenOutWhole()
+    {
+        using var store = Open();
+        var digest = await PutAsync(store, "hello");
+        store.PutResult(Action("a"), [1], [digest]);
+        // The same size, so nothing but its bytes tells.
+        File.WriteAllText(FileOf(digest), "hellO");
+
+        var again = store.BeginUpload(digest);
+        await using (again.ConfigureAwait(true))
+        {
+            await again.WriteAsync("hello"u8.ToArray(), Token);
+            var error = await Assert.ThrowsAsync<StoreException>(() => ReadAsync(store, digest));
+            Assert.Equal(StoreRefusal.Damaged, error.Refusal);
+            Assert.False(File.Exists(FileOf(digest)));
+            // Sent again while it looked whole: the client is told, or it would rely on what is gone.
+            Assert.Equal(StoreRefusal.Damaged, (await Assert.ThrowsAsync<StoreException>(again.CommitAsync)).Refusal);
+        }
+
+        Assert.Null(store.GetResult(Action("a")));
+        await PutAsync(store, "hello");
+        Assert.Equal("hello"u8.ToArray(), await ReadAsync(store, digest));
+    }
+
+    [Fact]
+    public async Task ABlobCutWhileItIsReadIsDamaged()
+    {
+        using var store = Open();
+        var digest = await PutAsync(store, "hello");
+        var reader = store.OpenRead(digest, 1)!;
+        await using (reader.ConfigureAwait(true))
+        {
+            using (var file = new FileStream(FileOf(digest), FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            {
+                file.SetLength(1);
+            }
+
+            Assert.Equal(StoreRefusal.Damaged, (await Assert.ThrowsAsync<StoreException>(() => ReadAllAsync(reader))).Refusal);
+        }
+
+        Assert.Equal([digest], store.Missing([digest]));
+        store.Drop(digest);
+    }
+
+    [Fact]
+    public async Task SendingABlobAgainPushesNothingOut()
+    {
+        using var store = Open(max: 6);
+        var (one, two) = (await PutAsync(store, "111"), await PutAsync(store, "222"));
+        var again = store.BeginUpload(one);
+        await using (again.ConfigureAwait(true))
+        {
+            await again.WriteAsync("111"u8.ToArray(), Token);
+            Assert.Empty(Directory.EnumerateFiles(Path.Combine(_root, "uploads")));
+            await again.CommitAsync();
+        }
+
+        Assert.Empty(store.Missing([one, two]));
+        Assert.Equal(StoreRefusal.WrongContent, (await Assert.ThrowsAsync<StoreException>(() => store.PutAsync(two, "223"u8.ToArray(), Token))).Refusal);
+        Assert.Equal(0, store.Statistics.Evicted);
+    }
+
+    [Fact]
+    public async Task TinyEntriesDoNotFitWithoutEnd()
+    {
+        using var store = Open(max: 3_200, entry: 320);
+        var blob = await PutAsync(store, "x");
+        for (var i = 0; i < 100; i++)
+        {
+            store.PutResult(Action($"{i}"), [], [blob]);
+        }
+
+        // 321 bytes for the blob, 330 for each result: the entry itself, and one blob it names.
+        Assert.Equal(new StoreStatistics(1, 8, 321 + (8 * 330), 0, 0, 92), store.Statistics);
+        Assert.Equal([], store.GetResult(Action("99"))!);
+    }
+
+    [Fact]
+    public async Task AStoreThatDoesNotOpenLetsGoOfItsDirectory()
+    {
+        var table = Path.Combine(_root, "ac.sqlite3");
+        Directory.CreateDirectory(table);
+        Assert.Throws<UnauthorizedAccessException>(() => Open());
+        Directory.Delete(table);
+        using var store = Open(max: 4);
+
+        // An upload that cannot begin keeps no room.
+        Directory.Delete(Path.Combine(_root, "uploads"));
+        Assert.Throws<DirectoryNotFoundException>(() => store.BeginUpload(Blob("1234").Digest));
+        Directory.CreateDirectory(Path.Combine(_root, "uploads"));
+        await PutAsync(store, "1234");
+    }
+
+    [Fact]
+    public void ARefusalKeepsItsCause()
+    {
+        var cause = new IOException("disk");
+        Assert.Same(cause, new StoreException("text", cause).InnerException);
+        Assert.Equal("text", new StoreException("text").Message);
+        Assert.Equal(StoreRefusal.None, new StoreException().Refusal);
     }
 
     [Fact]
@@ -412,8 +544,9 @@ public sealed class FermeStoreTests : IDisposable
         }
     }
 
-    private FermeStore Open(long max = 1 << 20, long blob = StoreLimits.DefaultMaxBlobBytes) =>
-        FermeStore.Open(_root, new StoreLimits(max, blob), _clock);
+    // Without what an entry counts by itself, unless a test is about that, so that the sums are those of the bytes.
+    private FermeStore Open(long max = 1 << 20, long blob = StoreLimits.DefaultMaxBlobBytes, long entry = 0) =>
+        FermeStore.Open(_root, new StoreLimits(max, blob, entry), _clock);
 
     private string FileOf(BlobDigest digest) => Path.Combine(_root, "cas", digest.Hash[..2], digest.Hash[2..]);
 
@@ -435,17 +568,28 @@ public sealed class FermeStoreTests : IDisposable
 
     private static async Task<byte[]?> ReadAsync(FermeStore store, BlobDigest digest)
     {
-        if (store.OpenRead(digest) is not { } stream)
+        if (store.OpenRead(digest) is not { } reader)
         {
             return null;
         }
 
-        await using (stream.ConfigureAwait(false))
+        await using (reader.ConfigureAwait(false))
         {
-            using var copy = new MemoryStream();
-            await stream.CopyToAsync(copy, Token);
-            return copy.ToArray();
+            return await ReadAllAsync(reader);
         }
+    }
+
+    // In pieces, as a service sends them.
+    private static async Task<byte[]> ReadAllAsync(BlobReader reader)
+    {
+        var bytes = new List<byte>();
+        var buffer = new byte[3];
+        while (await reader.ReadAsync(buffer, Token) is > 0 and var read)
+        {
+            bytes.AddRange(buffer.AsSpan(0, read));
+        }
+
+        return [.. bytes];
     }
 
     private sealed class Clock : TimeProvider

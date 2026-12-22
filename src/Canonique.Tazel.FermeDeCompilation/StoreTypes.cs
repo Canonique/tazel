@@ -26,6 +26,9 @@ public enum StoreRefusal
 
     /// <summary>Another process has the store open.</summary>
     InUse,
+
+    /// <summary>The bytes on the disk are not those the digest names any more.</summary>
+    Damaged,
 }
 
 /// <summary>A store refused something.</summary>
@@ -62,11 +65,15 @@ public sealed class StoreException : Exception
 /// <summary>How much a store holds.</summary>
 /// <param name="MaxBytes">The most it keeps, blobs and results, uploads that are under way included.</param>
 /// <param name="MaxBlobBytes">The largest blob it takes.</param>
-internal sealed record StoreLimits(long MaxBytes, long MaxBlobBytes = StoreLimits.DefaultMaxBlobBytes)
+/// <param name="EntryBytes">
+/// What each blob and each result counts beside its bytes, for its block on the disk and its places in the index: without
+/// it, any number of tiny ones would fit. A blob a result names counts a 32nd of it.
+/// </param>
+internal sealed record StoreLimits(long MaxBytes, long MaxBlobBytes = StoreLimits.DefaultMaxBlobBytes, long EntryBytes = 4096)
 {
     /// <summary>4 GiB.</summary>
     public const long DefaultMaxBlobBytes = 4L << 30;
 }
 
-/// <summary>What a store holds, and what was asked of it since it was opened.</summary>
+/// <summary>What a store holds, counted as its limit counts, and what was asked of it since it was opened.</summary>
 internal sealed record StoreStatistics(int Blobs, int Results, long Bytes, long ResultHits, long ResultMisses, long Evicted);

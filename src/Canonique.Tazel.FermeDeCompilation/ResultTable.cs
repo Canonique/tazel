@@ -19,7 +19,12 @@ internal sealed record ResultRow(BlobDigest Action, long Bytes, long LastUsed, I
 /// </summary>
 internal sealed class ResultTable : IDisposable
 {
-    private const long Schema = 1;
+    // The tables as SQLite keeps their text: another text is another schema.
+    private const string Results =
+        "CREATE TABLE results (action TEXT PRIMARY KEY, action_size INTEGER NOT NULL, result BLOB NOT NULL, last_used INTEGER NOT NULL)";
+
+    private const string ResultBlobs =
+        "CREATE TABLE result_blobs (action TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (action, hash)) WITHOUT ROWID";
 
     private readonly SqliteConnection _connection;
 
@@ -28,7 +33,8 @@ internal sealed class ResultTable : IDisposable
     /// <summary>Opens the table at <paramref name="path"/>.</summary>
     public static ResultTable Open(string path)
     {
-        if (!Usable(path))
+        var usable = Usable(path);
+        if (!usable)
         {
             foreach (var file in new[] { path, path + "-wal", path + "-shm" })
             {
@@ -41,12 +47,12 @@ internal sealed class ResultTable : IDisposable
         {
             connection.Open();
             var table = new ResultTable(connection);
-            table.Execute(static command => command.CommandText = """
-                PRAGMA journal_mode = WAL;
-                CREATE TABLE IF NOT EXISTS results (action TEXT PRIMARY KEY, action_size INTEGER NOT NULL, result BLOB NOT NULL, last_used INTEGER NOT NULL);
-                CREATE TABLE IF NOT EXISTS result_blobs (action TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (action, hash)) WITHOUT ROWID;
-                PRAGMA user_version = 1;
-                """);
+            table.Execute(static command => command.CommandText = "PRAGMA journal_mode = WAL");
+            if (!usable)
+            {
+                table.Execute(static command => command.CommandText = $"BEGIN; {Results}; {ResultBlobs}; COMMIT;");
+            }
+
             return table;
         }
         catch
@@ -59,12 +65,12 @@ internal sealed class ResultTable : IDisposable
     private static SqliteConnection Connect(string path) =>
         new(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
 
-    // Whether there is nothing at path, or a database of this schema.
+    // Whether there is a database of this schema at path.
     private static bool Usable(string path)
     {
         if (!File.Exists(path))
         {
-            return true;
+            return false;
         }
 
         try
@@ -72,8 +78,8 @@ internal sealed class ResultTable : IDisposable
             using var connection = Connect(path);
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA user_version";
-            return command.ExecuteScalar() is Schema;
+            command.CommandText = $"SELECT count(*) = 2 AND total(sql IN ('{Results}', '{ResultBlobs}')) = 2 FROM sqlite_schema WHERE type = 'table'";
+            return command.ExecuteScalar() is 1L;
         }
         catch (SqliteException)
         {
