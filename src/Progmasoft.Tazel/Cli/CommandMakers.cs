@@ -331,18 +331,10 @@ internal static class CommandMakers
 
     private static (List<string> Entries, bool Disabled) WorkingSetOf(ScannedCommand scanned)
     {
+        // An empty value takes back everything before it, tazel_options.txt included; what follows it counts again.
         var raw = scanned.All("working-set").ToList();
-        if (raw.Count == 0)
-        {
-            return ([], false);
-        }
-
-        if (raw.All(entry => entry.Length == 0))
-        {
-            return ([], true);
-        }
-
-        var entries = raw.Where(entry => entry.Length > 0).ToList();
+        var emptied = raw.LastIndexOf("");
+        var entries = raw.Skip(emptied + 1).ToList();
         try
         {
             _ = CadreCeleste.FocusCeleste.WorkingSet.Parse(entries);
@@ -352,7 +344,7 @@ internal static class CommandMakers
             throw new CommandLineException(error.Message, error);
         }
 
-        return (entries, false);
+        return (entries, emptied >= 0);
     }
 
     private static bool ParseDumpBool(ScannedCommand scanned, string option) =>

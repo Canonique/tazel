@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using Progmasoft.Tazel.CadreCeleste.FocusCeleste;
 using Progmasoft.Tazel.Cli;
 using Progmasoft.Tazel.Dsl.Options;
@@ -44,6 +45,62 @@ public sealed class WorkingSetCliTests : IDisposable
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["build", "--working-set=src/app,", "//app:bin"]));
     }
 
+    [Theory]
+    [InlineData("--working-set=src --working-set=", "", true)]
+    [InlineData("--working-set= --working-set=src", "src", true)]
+    [InlineData("--working-set=a --working-set= --working-set=b,c", "b,c", true)]
+    [InlineData("--working-set=src", "src", false)]
+    [InlineData("--jobs=2", "", false)]
+    public void AnEmptyWorkingSetTakesBackWhatCameBeforeIt(string options, string entries, bool emptied)
+    {
+        var build = Assert.IsType<BuildCommand>(CommandLine.Parse(["build", .. options.Split(' '), "//app:bin"]));
+
+        Assert.Equal(entries, string.Join(',', build.Flags.WorkingSet));
+        Assert.Equal(emptied, build.Flags.WorkingSetDisabled);
+    }
+
+    [Fact]
+    public void TakingBackTheWorkingSetTakesBackTheStrictnessOfTheOptionsFile()
+    {
+        var options = new TazelOptions { WorkingSet = ["libs/shared"], WorkingSetStrict = true };
+
+        var off = Commands.ResolveWorkingSet(options, new BuildFlags { WorkingSetDisabled = true }, ["//app:bin"]);
+        Assert.False(off.IsActive);
+        Assert.False(off.Strict);
+
+        // Another working set in its place is as strict as the file asks for.
+        var other = Commands.ResolveWorkingSet(options, new BuildFlags { WorkingSetDisabled = true, WorkingSet = ["src"] }, ["//app:bin"]);
+        Assert.Equal(["src"], other.Entries);
+        Assert.True(other.Strict);
+    }
+
+    [Theory]
+    [InlineData("--mode=debug")]
+    [InlineData("--mode=debug,release")]
+    public async Task ABuildChecksItsWorkingSetAndSaysThatItHasNoEffectYet(string mode)
+    {
+        using var module = new TemporaryModule();
+        module.Write("MODULE.csx", TemporaryModule.ModuleFile);
+        module.Write("app/BUILD.csx", """
+            using Progmasoft.Tazel.Dsl.Build.Prelude;
+            CC.StaticLibrary("lib", new() { Sources = ["lib.c"] });
+            """);
+        module.Write("app/lib.c", "int lib(void) { return 0; }\n");
+        const string noEffect = "--working-set changes nothing yet";
+
+        var (status, output) = await module.TazelAsync(".", "build", mode, "--working-set=auto", "//app:lib");
+        Assert.True(status == 0, output);
+        Assert.Contains(noEffect, output, StringComparison.Ordinal);
+
+        (status, output) = await module.TazelAsync(".", "build", mode, "//app:lib");
+        Assert.True(status == 0, output);
+        Assert.DoesNotContain(noEffect, output, StringComparison.Ordinal);
+
+        (status, output) = await module.TazelAsync(".", "build", mode, "--working-set-strict", "//app:lib");
+        Assert.NotEqual(0, status);
+        Assert.Contains("--working-set-strict requires a non-empty --working-set", output, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void TazelOptionsParsesWorkingSetAndStrictKeysAndRejectsInvalidEntries()
     {
@@ -60,6 +117,10 @@ public sealed class WorkingSetCliTests : IDisposable
 
         Assert.Throws<TazelOptionsException>(() => TazelOptionsFile.Parse("working-set: [ \"../escape\" ];"));
         Assert.Throws<TazelOptionsException>(() => TazelOptionsFile.Parse("working-set: [ \"src/app\" "));
+        Assert.Throws<TazelOptionsException>(() => TazelOptionsFile.Parse("working-set: [ \"src/app\" ; ];"));
+        Assert.Throws<TazelOptionsException>(() => TazelOptionsFile.Parse("working-set: [ \"src/app\" ] platform"));
+        // The last ; of the file may be left out.
+        Assert.Equal(["src/app"], TazelOptionsFile.Parse("working-set: [ \"src/app\" ]").WorkingSet);
     }
 
     [Fact]
@@ -90,7 +151,12 @@ public sealed class WorkingSetCliTests : IDisposable
         var writer = new StringWriter();
         var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, writer, When.Never, quiet: false, When.Never);
         var commands = new ConfigurationCommands(reporter, _root);
+        OptionsCommand Get(string name) => new(new OutputOptions(When.Never, When.Never, false), "get", name, null, null, false);
 
+        Assert.Equal(0, commands.Options(Get("working-set")));
+        Assert.Equal(0, commands.Options(Get("working-set-strict")));
+        Assert.Contains("working-set: none", writer.ToString(), StringComparison.Ordinal);
+        Assert.Contains("working-set-strict: false", writer.ToString(), StringComparison.Ordinal);
         Assert.Equal(0, commands.Options(new OptionsCommand(new OutputOptions(When.Never, When.Never, false), "what-is", "working-set", null, null, false)));
         Assert.Equal(0, commands.Options(new OptionsCommand(new OutputOptions(When.Never, When.Never, false), "what-is", "working-set-strict", null, null, false)));
         Assert.Equal(0, commands.Options(new OptionsCommand(new OutputOptions(When.Never, When.Never, false), "update", "working-set", "src/app,libs/core", null, true)));

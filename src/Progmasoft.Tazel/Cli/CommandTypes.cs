@@ -79,7 +79,10 @@ internal sealed record BuildFlags
     /// <summary><c>--working-set</c>: Focus Celeste working-set entries in order, after those of <c>tazel_options.txt</c>.</summary>
     public IReadOnlyList<string> WorkingSet { get; init; } = [];
 
-    /// <summary><c>--working-set=</c>: explicitly disables Focus Celeste, overriding <c>tazel_options.txt</c>.</summary>
+    /// <summary>
+    /// <c>--working-set=</c>: leaves out the entries of <c>tazel_options.txt</c>, so Focus Celeste is off unless
+    /// <see cref="WorkingSet"/> has entries given after it.
+    /// </summary>
     public bool WorkingSetDisabled { get; init; }
 
     /// <summary><c>--working-set-strict</c>: fail immediately when an external edit intersects the verification set.</summary>
