@@ -832,7 +832,8 @@ public sealed class GraphEngine
                 Id = id,
                 IsInput = false,
                 Unknown = false,
-                Value = value,
+                // The nodes above a pruned node stay green and hold its previous value: everybody keeps the same object.
+                Value = pruned && previous!.ValuePresent ? previous.Value : value,
                 ValuePresent = error is null,
                 Error = error,
                 Hash = hash,

@@ -5,15 +5,18 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
+using Progmasoft.Tazel.CadreCeleste;
 using Progmasoft.Tazel.Dsl;
 using Progmasoft.Tazel.Dsl.Build.Prelude;
 using Progmasoft.Tazel.Dsl.Common;
+using Progmasoft.Tazel.PluginApi.Steps;
 using Progmasoft.Tazel.Project;
 
 namespace Progmasoft.Tazel.Driver;
 
 /// <summary>What a planned target makes, and what its dependents take from it.</summary>
-internal sealed class TargetProducts
+internal sealed class TargetProducts : IContentHashable
 {
     /// <summary>The action that makes the target's main file: the archive, the link or the zig command.</summary>
     public BuildAction? Main { get; set; }
@@ -45,12 +48,94 @@ internal sealed class TargetProducts
 
     /// <summary>Linker options, frameworks and libraries that go to whatever links this library.</summary>
     public List<string> LinkTail { get; } = [];
+
+    /// <summary>C/C++ toolchains used while planning this target, retained across Cadre Celeste green hits.</summary>
+    public List<CCToolchain> UsedCCToolchains { get; } = [];
+
+    /// <summary>
+    /// Deterministic content hash of this target's planned products and reachable action DAG, used by Cadre Celeste
+    /// for change pruning across dependent targets.
+    /// </summary>
+    public ContentHash ContentHash
+    {
+        get
+        {
+            var sb = new StringBuilder();
+            sb.Append("lib=").Append(Library ?? "").Append('\0');
+            sb.Append("shared=").Append(IsShared ? '1' : '0').Append('\0');
+            sb.Append("always=").Append(AlwaysLink ? '1' : '0').Append('\0');
+            sb.Append("exe=").Append(Executable ?? "").Append('\0');
+            AppendList(sb, "rpath", SharedLibraryDirectories);
+            AppendList(sb, "inc", PublicIncludes);
+            AppendList(sb, "def", PublicDefines);
+            AppendList(sb, "hdr", PublicHeaders);
+            AppendList(sb, "tail", LinkTail);
+
+            var visited = new HashSet<BuildAction>(ReferenceEqualityComparer.Instance);
+            if (Main is not null)
+            {
+                sb.Append("main=");
+                AppendAction(sb, Main, visited);
+            }
+
+            foreach (var headerAction in HeaderActions)
+            {
+                sb.Append("hdract=");
+                AppendAction(sb, headerAction, visited);
+            }
+
+            return ContentHash.FromString(sb.ToString());
+        }
+    }
+
+    private static void AppendList(StringBuilder sb, string tag, IReadOnlyList<string> items)
+    {
+        sb.Append(tag).Append('=');
+        foreach (var item in items)
+        {
+            sb.Append(item).Append('\u001f');
+        }
+
+        sb.Append('\0');
+    }
+
+    private static void AppendAction(StringBuilder sb, BuildAction action, HashSet<BuildAction> visited)
+    {
+        var id = ActionStore.IdOf(action);
+        sb.Append(id).Append('\u001e');
+        if (!visited.Add(action))
+        {
+            return;
+        }
+
+        sb.Append((int)action.Kind).Append('\u001f');
+        sb.Append(action.Key).Append('\u001f');
+        sb.Append(action.Depfile ?? "").Append('\u001f');
+        sb.Append(action.Identity ?? "").Append('\u001f');
+        sb.Append(action.LogFile ?? "").Append('\u001f');
+        if (action.Work is { } work)
+        {
+            // The key names a step, not its code: a step planned again is another one to what holds the old action.
+            sb.Append(PlanInputs.IdentityOf(work)).Append('\u001f');
+        }
+
+        AppendList(sb, "in", action.Inputs);
+        AppendList(sb, "out", action.Outputs);
+        foreach (var prerequisite in action.Prerequisites)
+        {
+            AppendAction(sb, prerequisite, visited);
+        }
+
+        sb.Append('\0');
+    }
 }
 
 /// <summary>Turns targets into the actions that build them.</summary>
 internal sealed partial class Planner
 {
     private readonly Dictionary<ProjectTarget, TargetProducts> _planned = [];
+    private readonly Dictionary<(ProjectTarget Target, Files Files), IReadOnlyList<string>> _files = [];
+    private readonly Dictionary<ProjectTarget, Files> _defaultZigSources = [];
     private readonly Dictionary<(Platform Platform, BuildMode Mode), Planner> _configurations;
 
     public Planner(Workspace workspace, BuildOptions options, ToolchainChooser toolchains)
@@ -85,7 +170,9 @@ internal sealed partial class Planner
 
     /// <summary>All C/C++ toolchains used by this planner and any transitioned sub-planners.</summary>
     public IEnumerable<CCToolchain> AllUsedCCToolchains =>
-        _configurations.Values.SelectMany(planner => planner.Toolchains.UsedCC).Distinct();
+        _configurations.Values
+            .SelectMany(planner => planner.Toolchains.UsedCC.Concat(planner._planned.Values.SelectMany(products => products.UsedCCToolchains)))
+            .Distinct();
 
     /// <summary>Returns the planner for <c>(platform, mode)</c>, creating it once per configuration in this graph.</summary>
     public Planner ForConfiguration(Platform platform, BuildMode mode)
@@ -100,17 +187,75 @@ internal sealed partial class Planner
         return new Planner(Workspace, nextOptions, nextChooser, _configurations);
     }
 
-    /// <summary>Plans a dependency edge, switching to the transitioned configuration when requested.</summary>
-    public (TargetProducts Products, Planner Owner) PlanDependency(TargetDependency edge, ProjectTarget dependent)
+    /// <summary>
+    /// Every set of files planning <paramref name="target"/> resolves, for <see cref="PlanInputs"/>: a file that a pattern
+    /// begins or ceases to match changes the plan without changing a project file. What only running reads, such as
+    /// RuntimeData, is not among them.
+    /// </summary>
+    internal IEnumerable<IReadOnlyList<string>> PlannedFiles(ProjectTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        IEnumerable<Files> sets = target.Settings switch
+        {
+            CCSettings settings =>
+            [
+                settings.Sources, settings.Headers, settings.TextualHeaders, LinkerInputsOf(settings),
+                (settings as IObjectiveCSettings)?.NonAutomaticReferenceCountingSources ?? Files.None,
+            ],
+            ZigCompiledSettings settings => [ZigSourcesOf(target, settings), settings.CSources],
+            ZigModuleSettings settings => [ZigSourcesOf(target, settings)],
+            StepSettings settings => [settings.Inputs],
+            _ => [],
+        };
+        return sets.Select(files => FilesOf(target, files));
+    }
+
+    /// <summary>The single paths planning <paramref name="target"/> requires to exist, in its package.</summary>
+    internal static IEnumerable<string> PlannedPaths(ProjectTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return target.Settings switch
+        {
+            CCSettings settings => (settings as IObjectiveCSettings)?.ModuleMap is { } map
+                ? settings.IncludeDirectories.Append(map)
+                : settings.IncludeDirectories,
+            ZigModuleSettings settings => [settings.RootSourceFile],
+            _ => [],
+        };
+    }
+
+    // The files of a target's set, resolved once in a build.
+    private IReadOnlyList<string> FilesOf(ProjectTarget target, Files files)
+    {
+        if (!_files.TryGetValue((target, files), out var resolved))
+        {
+            resolved = FileSets.Resolve(files, target.PackageDirectory, Layout.MainRoot, target.Place);
+            _files[(target, files)] = resolved;
+        }
+
+        return resolved;
+    }
+
+    /// <summary>Resolves the owner planner and target for a dependency edge without planning it yet.</summary>
+    internal (Planner Owner, ProjectTarget Target) ResolveDependency(TargetDependency edge, ProjectTarget dependent)
     {
         if (edge.Transition.Kind == DependencyTransitionKind.None)
         {
-            return (Plan(edge.Target), this);
+            return (this, edge.Target);
         }
 
         var (platform, mode) = Workspace.ResolveTransition(edge.Transition, Options.Platform, Options.Mode, dependent.Place);
-        var owner = ForConfiguration(platform, mode);
-        return (owner.Plan(edge.Target), owner);
+        return (ForConfiguration(platform, mode), edge.Target);
+    }
+
+    /// <summary>Seeds a previously planned result (for example, from Cadre Celeste) into this planner's local map.</summary>
+    internal void SeedPlanned(ProjectTarget target, TargetProducts products) => _planned[target] = products;
+
+    /// <summary>Plans a dependency edge, switching to the transitioned configuration when requested.</summary>
+    public (TargetProducts Products, Planner Owner) PlanDependency(TargetDependency edge, ProjectTarget dependent)
+    {
+        var (owner, target) = ResolveDependency(edge, dependent);
+        return (owner.Plan(target), owner);
     }
 
     /// <summary>What <paramref name="target"/> makes, planning it and what it depends on once.</summary>
@@ -127,6 +272,14 @@ internal sealed partial class Planner
             Family.Plugin => PlanStep(target),
             _ => PlanCC(target),
         };
+        foreach (var toolchain in Toolchains.UsedCC)
+        {
+            if (!products.UsedCCToolchains.Contains(toolchain))
+            {
+                products.UsedCCToolchains.Add(toolchain);
+            }
+        }
+
         if (target.Family != Family.Plugin && products.Main is { } main)
         {
             foreach (var edge in target.DependencyEdges)
