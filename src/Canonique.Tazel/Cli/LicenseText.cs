@@ -47,7 +47,7 @@ internal static class LicenseText
         return $"""
             Tazel
             License: MIT (https://github.com/Canonique/tazel/blob/main/LICENSE.txt)
-            Patent grants: Progmasoft Patent Grant 1.1 and Canonique Patent Grant 1.0 (https://github.com/Canonique/tazel/blob/main/PATENTS.md)
+            Patent grants: Progmasoft Patent Grant 1.1 and Canonique Patent Grant 1.1 (https://github.com/Canonique/tazel/blob/main/PATENTS.md)
             Copyright (c) 2026 Progmasoft <support@progmasoft.com>
             Copyright (c) 2026 Canonique <contact@canonique.co>
 
@@ -64,7 +64,7 @@ internal static class LicenseText
             # Tazel License
 
             - **License:** MIT ([LICENSE.txt](https://github.com/Canonique/tazel/blob/main/LICENSE.txt))
-            - **Patent grants:** Progmasoft Patent Grant 1.1 and Canonique Patent Grant 1.0 ([PATENTS.md](https://github.com/Canonique/tazel/blob/main/PATENTS.md))
+            - **Patent grants:** Progmasoft Patent Grant 1.1 and Canonique Patent Grant 1.1 ([PATENTS.md](https://github.com/Canonique/tazel/blob/main/PATENTS.md))
             - **Copyright:** 2026 Progmasoft `<support@progmasoft.com>`, 2026 Canonique `<contact@canonique.co>`
 
             ## Shipped third-party libraries
@@ -82,7 +82,7 @@ internal static class LicenseText
         builder.AppendLine("=============");
         builder.AppendLine();
         builder.AppendLine(":License: MIT (https://github.com/Canonique/tazel/blob/main/LICENSE.txt)");
-        builder.AppendLine(":Patent grants: Progmasoft Patent Grant 1.1 and Canonique Patent Grant 1.0 (https://github.com/Canonique/tazel/blob/main/PATENTS.md)");
+        builder.AppendLine(":Patent grants: Progmasoft Patent Grant 1.1 and Canonique Patent Grant 1.1 (https://github.com/Canonique/tazel/blob/main/PATENTS.md)");
         builder.AppendLine(":Copyright: 2026 Progmasoft <support@progmasoft.com>, 2026 Canonique <contact@canonique.co>");
         builder.AppendLine();
         builder.AppendLine("Shipped third-party libraries");

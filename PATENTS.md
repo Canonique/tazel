@@ -10,7 +10,7 @@ file with the lines of both is covered by both, each for its own part.
 | Owner | Grant | Identifier and canonical text |
 | --- | --- | --- |
 | Progmasoft | Progmasoft Patent Grant, Version 1.1, as published in [Progmasoft/patent-grants](https://github.com/Progmasoft/patent-grants) | [`AdditionRef-Progmasoft-Patent-Grant-1.1`](LICENSES/AdditionRef-Progmasoft-Patent-Grant-1.1.txt) |
-| Canonique | Canonique Patent Grant, Version 1.0, as published in [Canonique/patent-grants](https://github.com/Canonique/patent-grants) | [`AdditionRef-Canonique-Patent-Grant-1.0`](LICENSES/AdditionRef-Canonique-Patent-Grant-1.0.txt) |
+| Canonique | Canonique Patent Grant, Version 1.1, as published in [Canonique/patent-grants](https://github.com/Canonique/patent-grants) | [`AdditionRef-Canonique-Patent-Grant-1.1`](LICENSES/AdditionRef-Canonique-Patent-Grant-1.1.txt) |
 
 This notice is what makes the grants apply (Section 9 of each). The SPDX expressions of the files name their copyright
 license alone; the grants are separate permissions and do not appear in them.
