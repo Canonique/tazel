@@ -1,0 +1,16 @@
+<!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Ferme de Compilation: Tazel's own remote cache and execution server. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Canonique.Tazel.FermeDeCompilation</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="tazel" />
+    <InternalsVisibleTo Include="Canonique.Tazel.Tests" />
+  </ItemGroup>
+</Project>

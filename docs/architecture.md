@@ -12,6 +12,7 @@
 | `src/Canonique.Tazel.PluginApi` | the API of plugins and their build steps (NuGet `Canonique.Tazel.PluginApi`) |
 | `src/Canonique.Tazel.PluginSdk` | the MSBuild project SDK of plugins and the task that packs them |
 | `src/Canonique.Tazel.PluginTemplates` | `dotnet new tazel-plugin` |
+| `src/Canonique.Tazel.FermeDeCompilation` | the Ferme de Compilation, Tazel's own remote cache and execution server: so far its store of blobs and results, which no command uses yet |
 | `src/Canonique.Tazel.Guest` | `tazel-guest`, the first process of the MicroVM's Linux guest |
 | `microvm/` | the guest kernel's options and `build.cs`, which builds the guest image |
 | `src/Shared` | the reproducible archive writer, compiled into tazel and the SDK task |
