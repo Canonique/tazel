@@ -84,18 +84,18 @@ internal static class FermeServer
 
     /// <summary>
     /// Makes the server listen at <paramref name="address"/>: <c>grpcs://host:port</c> with
-    /// <paramref name="certificate"/>, <c>grpc://host:port</c> without TLS, or <c>grpc+unix:///path</c>.
+    /// <paramref name="tls"/>, <c>grpc://host:port</c> without TLS, or <c>grpc+unix:///path</c>.
     /// </summary>
-    public static void Listen(KestrelServerOptions kestrel, Uri address, X509Certificate2? certificate)
+    public static void Listen(KestrelServerOptions kestrel, Uri address, (X509Certificate2 Certificate, X509Certificate2Collection Chain)? tls)
     {
         ArgumentNullException.ThrowIfNull(kestrel);
         ArgumentNullException.ThrowIfNull(address);
         void Configure(ListenOptions options)
         {
             options.Protocols = HttpProtocols.Http2;
-            if (address.Scheme == "grpcs")
+            if (tls is { } files)
             {
-                options.UseHttps(certificate ?? throw new ArgumentNullException(nameof(certificate), "grpcs:// needs a certificate"));
+                options.UseHttps(https => (https.ServerCertificate, https.ServerCertificateChain) = files);
             }
         }
 

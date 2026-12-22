@@ -131,6 +131,7 @@ internal static class ShellCompletion
         ("tool", "Launch or wrap external tazel tools"),
         ("ignore", "Manage .tazelignore"),
         ("toolchain", "List toolchains, show which one a platform takes, and check this machine's"),
+        ("ferme", "Serve a remote cache and manage its tokens"),
         ("plugins", "Trust, untrust, list, push, and yank plugins"),
         ("login", "Sign in to Tazel Portal with a Personal Access Token"),
         ("logout", "Sign out locally from Tazel Portal"),
@@ -364,6 +365,10 @@ internal static class ShellCompletion
                     toolchain)
                         if [[ -z "$subcmd" ]]; then words="$words list which doctor fetch"; elif [[ "$subcmd" == "which" ]]; then words="$words --platform --mode"; fi
                         ;;
+                    ferme)
+                        words="$words --directory --options-file"
+                        if [[ -z "$subcmd" ]]; then words="$words serve token"; elif [[ "$subcmd" == "serve" ]]; then words="$words --listen --certificate --certificate-key --anonymous --instance --max-size --max-blob-size"; else words="$words create list revoke --scopes"; fi
+                        ;;
                     plugins)
                         if [[ -z "$subcmd" ]]; then words="$words trust untrust trusted"; elif [[ "$subcmd" == "trust" ]]; then words="$words --allow-programs"; fi
                         ;;
@@ -491,6 +496,9 @@ internal static class ShellCompletion
         sb.AppendLine("                    ;;");
         sb.AppendLine("                plugins)");
         sb.AppendLine("                    _arguments $global_opts '1:action:(trust untrust trusted)' '--allow-programs[Let its steps run programs]' '2:archive:_files'");
+        sb.AppendLine("                    ;;");
+        sb.AppendLine("                ferme)");
+        sb.AppendLine("                    _arguments $global_opts '1:action:(serve token)' '2:token action:(create list revoke)' '3:name:' '--listen[Address to listen at]:address:' '--certificate[Certificate, PEM]:file:_files' '--certificate-key[Its key, PEM]:file:_files' '--directory[Directory of the store]:directory:_directories' '--anonymous[Scopes without a token]:scopes:(none cache-read cache-read,cache-write)' '--instance[Instance name]:name:' '--max-size[Size of the store]:size:' '--max-blob-size[Largest file]:size:' '--scopes[Scopes of the token]:scopes:(cache-read cache-write cache-read,cache-write)' '--options-file[Settings file]:file:_files'");
         sb.AppendLine("                    ;;");
         sb.AppendLine("                toolchain)");
         sb.AppendLine("                    _arguments $global_opts '1:action:(list which doctor fetch)' '--platform[Target platform]:platform:' '--mode[Build mode]:mode:(debug release)'");

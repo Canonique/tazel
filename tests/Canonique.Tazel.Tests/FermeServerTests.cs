@@ -361,15 +361,15 @@ public sealed class FermeServerTests : IAsyncDisposable
         Assert.Equal(["ci", "other"], Tokens.Read().Select(entry => entry.Name));
         foreach (var name in new[] { "ci", "", "a b", "a\nb", new string('a', 65) })
         {
-            Assert.Throws<ArgumentException>(() => Tokens.Create(name, Scopes.CacheRead, DateTimeOffset.UnixEpoch));
+            Assert.Throws<SettingException>(() => Tokens.Create(name, Scopes.CacheRead, DateTimeOffset.UnixEpoch));
         }
 
-        Assert.Throws<ArgumentException>(() => Tokens.Create("none", Scopes.None, DateTimeOffset.UnixEpoch));
+        Assert.Throws<SettingException>(() => Tokens.Create("none", Scopes.None, DateTimeOffset.UnixEpoch));
         Assert.False(Tokens.Revoke("nobody"));
         Assert.True(Tokens.Revoke("ci"));
         Assert.Equal(Scopes.None, Tokens.ScopesOf(token));
         Assert.Null(TokenFile.ParseScopes("cache-read,all"));
-        Assert.Single(Directory.EnumerateFiles(_root));
+        Assert.Equal(["tokens", "tokens.lock"], Directory.EnumerateFiles(_root).Select(Path.GetFileName).Order(StringComparer.Ordinal));
     }
 
     private async Task StartAsync(Scopes anonymous = Scopes.None, Func<FermeSettings, FermeSettings>? change = null, long max = 1 << 24)

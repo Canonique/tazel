@@ -566,6 +566,36 @@ internal static class Help
             A toolchain matches when every constraint value of its ExecutionPlatform holds for this machine and every
             one of its TargetPlatform holds for the platform. Tazel fetches no GCC, MSVC or Xcode.
             """),
+        ["ferme"] = new("tazel ferme serve|token: the Ferme de Compilation, Tazel's own remote cache server.", """
+            tazel ferme serve --listen <address> [--certificate <file> --certificate-key <file>] [--directory <directory>]
+                              [--anonymous <scopes>] [--instance <name>] [--max-size <size>] [--max-blob-size <size>]
+            tazel ferme token create <name> [--scopes cache-read[,cache-write]]
+            tazel ferme token list
+            tazel ferme token revoke <name>
+
+              serve          keeps the results of actions for other machines, over the Remote Execution API
+                             (Remote.From("grpcs://...")), until it is stopped
+              token create   prints a new token, once; the Ferme keeps only its SHA-256. Scopes: cache-read by default
+              token list     the names, scopes and times of the tokens
+              token revoke   a token stops working at once, while the server runs
+
+              --listen <address>        grpcs://<IP>:<port> with a certificate; grpc+unix:///<path>, a socket only you can
+                                        use; or grpc://<IP>:<port> without TLS, for a network you trust: clients send no
+                                        token there, so --anonymous has to say what everybody may do
+              --certificate <file>, --certificate-key <file>
+                                        PEM files; the first also holds the certificates between it and the root
+              --directory <directory>   where blobs, results and tokens are; default: $TAZEL_HOME/Ferme
+              --anonymous <scopes>      what a client without a token may do: none (the default), cache-read, or
+                                        cache-read,cache-write
+              --instance <name>         the instance name clients have to give; default: none
+              --max-size <size>         the most the directory holds, such as 500M or 1T; default: 10G. What was not used
+                                        for longest goes first
+              --max-blob-size <size>    the largest file it takes; default: 4G
+              --options-file <file>     settings from this file instead of $TAZEL_HOME/User/ferme_options.txt, where every
+                                        one of them stands as name: value; the command line wins
+
+            The server needs the ASP.NET Core runtime 10; the rest of Tazel does not. It runs no actions yet.
+            """),
         ["trash"] = new("tazel trash list|size|restore|empty: caches moved by tazel clean --expunge.", """
             tazel trash list
             tazel trash size

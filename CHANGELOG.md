@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- `tazel ferme serve`: the Ferme de Compilation, Tazel's own remote cache server over the Remote Execution API, with TLS,
+  tokens (`tazel ferme token create|list|revoke`), a size limit and the settings file `ferme_options.txt`. It runs in a
+  program of its own, `tazel-ferme`, which needs the ASP.NET Core runtime; Tazel does not.
 - `tazel log what-ran` lists the actions of the last build besides the test runs, and says how long each action and test
   waited for a job, for its `Resources` or for the machine's load. `tazel log what-failed` lists the actions that failed,
   not those another failure stopped. The trace of a build keeps these times and when the build started.

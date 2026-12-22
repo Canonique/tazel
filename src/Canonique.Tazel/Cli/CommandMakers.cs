@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Canonique.Tazel.Dsl.Common;
+using Canonique.Tazel.Dsl.Options;
 using Canonique.Tazel.Output;
 
 namespace Canonique.Tazel.Cli;
@@ -52,6 +53,7 @@ internal static class CommandMakers
         ["vendor"] = (scanned, output) => Bare(scanned, new VendorCommand(output)),
         ["clean"] = (scanned, output) => Bare(scanned, new CleanCommand(output, scanned.Has("expunge"), scanned.Has("dry-run"))),
         ["trash"] = MakeTrash,
+        ["ferme"] = MakeFerme,
         ["trace"] = (scanned, output) => Bare(scanned, new TraceCommand(output, scanned.Last("output"))),
         ["package"] = (scanned, output) => Bare(scanned, new PackageCommand(output, scanned.Has("list"), scanned.Has("allow-dirty"), scanned.Last("output-dir"))),
         ["custom"] = (scanned, output) => scanned.Positional.Count == 0
@@ -136,6 +138,46 @@ internal static class CommandMakers
     };
 
     private static readonly string[] TrashActions = ["list", "size", "restore", "empty"];
+
+    private static readonly string[] FermeActions = ["serve", "token create", "token list", "token revoke"];
+
+    private static FermeCommand MakeFerme(ScannedCommand scanned, OutputOptions output)
+    {
+        var named = scanned.Positional is ["token", "create" or "revoke", _];
+        var written = string.Join(' ', named ? scanned.Positional.Take(2) : scanned.Positional);
+        if (!FermeActions.Contains(written, StringComparer.Ordinal))
+        {
+            var near = written.Length > 0 ? Suggestions.Nearest(written, FermeActions) : null;
+            throw new CommandLineException(
+                $"tazel ferme takes serve, token create <name>, token list, token revoke <name>{(near is null ? "" : $"; did you mean {near}?")}");
+        }
+
+        if (written.StartsWith("token ", StringComparison.Ordinal) && !named && written != "token list")
+        {
+            throw new CommandLineException($"tazel ferme {written} takes the name of one token, such as tazel ferme {written} ci");
+        }
+
+        var settings = FermeOptionsFile.Names.Append("scopes").Where(name => scanned.Has(name))
+            .ToDictionary(name => name, name => scanned.Last(name)!, StringComparer.Ordinal);
+        // Beside serve only the directory matters, and scopes to a new token.
+        var foreign = settings.Keys.FirstOrDefault(name => name switch
+        {
+            "directory" => false,
+            "scopes" => written != "token create",
+            _ => written != "serve",
+        });
+        if (foreign is not null)
+        {
+            throw new CommandLineException($"--{foreign} belongs to tazel ferme {(foreign == "scopes" ? "token create" : "serve")}");
+        }
+
+        if (named)
+        {
+            settings["name"] = scanned.Positional[2];
+        }
+
+        return new FermeCommand(output, written.Replace(' ', '-'), scanned.Last("options-file"), settings);
+    }
 
     private static TrashCommand MakeTrash(ScannedCommand scanned, OutputOptions output)
     {

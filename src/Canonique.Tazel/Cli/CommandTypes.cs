@@ -335,6 +335,13 @@ internal sealed record InitCommand(OutputOptions Output, bool Force) : Command(O
 /// <summary><c>tazel git add</c>: stages the module's files with system <c>git</c>.</summary>
 internal sealed record GitAddCommand(OutputOptions Output) : Command(Output);
 
+/// <summary>
+/// <c>tazel ferme serve|token create|token list|token revoke</c>: the action as <c>tazel-ferme</c> names it, and the settings
+/// the command line gives.
+/// </summary>
+internal sealed record FermeCommand(OutputOptions Output, string Action, string? OptionsFile, IReadOnlyDictionary<string, string> Settings)
+    : Command(Output);
+
 /// <summary>Subcommand of <c>tazel trash</c>.</summary>
 internal enum TrashAction
 {

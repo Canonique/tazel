@@ -1,0 +1,79 @@
+<!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
+<!-- SPDX-License-Identifier: MIT -->
+
+# Ferme de Compilation
+
+The Ferme de Compilation is Tazel's own remote cache server. It keeps the results of actions for other machines and
+serves them over the Remote Execution API v2, to Tazel and to other clients of that API. It runs no actions yet.
+
+```text
+tazel ferme token create ci --scopes cache-read,cache-write   # prints the token, once
+tazel ferme serve --listen grpcs://0.0.0.0:8980 --certificate ferme.pem --certificate-key ferme.key
+```
+
+A module uses it like any REAPI cache ([Remote cache](remote-cache.md)):
+
+```cs
+cache = Cache.Define(new() {
+    Remote = Remote.From("grpcs://cache.example.com:8980", new() {
+        Write = Environment.GetEnvironmentVariable("CI") == "true",
+        Token = Environment.GetEnvironmentVariable("TAZEL_CACHE_TOKEN")
+    })
+});
+```
+
+The server is a program of its own, `tazel-ferme`, which comes with Tazel and which `tazel ferme` starts. It needs the
+ASP.NET Core runtime 10; the rest of Tazel does not. It stops with Ctrl+C, or when the `tazel` that started it ends.
+
+## Settings
+
+Settings stand in `$TAZEL_HOME/User/ferme_options.txt`, or in the file `--options-file` names. The file is written like
+`tazel_options.txt`, and each setting is also an option of the command line, which wins:
+
+```text
+# The Ferme de Compilation of this machine.
+listen: "grpcs://0.0.0.0:8980";
+certificate: "ferme.pem";        # relative to this file
+certificate-key: "ferme.key";
+
+directory: "/srv/ferme";
+max-size: 200G;
+
+anonymous: cache-read;
+```
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `listen` | where it listens: `grpcs://<IP>:<port>`, `grpc+unix:///<path>` or `grpc://<IP>:<port>`; `0.0.0.0` and `[::]` are every address | none; it has to be given |
+| `certificate`, `certificate-key` | PEM files, for `grpcs://`; the first also holds the certificates between it and the root | none |
+| `directory` | where blobs, results and tokens are | `$TAZEL_HOME/Ferme` |
+| `max-size` | the most it holds, such as `500M`, `20G` or `1T` | `10G` |
+| `max-blob-size` | the largest file it takes | `4G`, or `max-size` when that is less |
+| `anonymous` | what a client without a token may do: `none`, `cache-read` or `"cache-read,cache-write"` | `none` |
+| `instance` | the instance name clients have to give (`Instance` in `MODULE.csx`) | none |
+
+- A value with other signs than letters, digits, `-` and `_` goes in quotes.
+- A `ferme_options.txt` in the directory of a project is not read: a project does not decide how a machine serves.
+- A new certificate is read when the server starts again.
+
+## Who may do what
+
+- **Tokens** have the scopes `cache-read` and `cache-write`. `tazel ferme token create <name>` prints a new one; the Ferme
+  keeps its SHA-256 only. `tazel ferme token list` shows names, scopes and times, and `tazel ferme token revoke <name>`
+  stops one at once, while the server runs. These commands take `--directory` and `--options-file`, as `serve` does.
+- **`grpcs://`** is TLS. Use it wherever others share the network.
+- **`grpc+unix://`** is a socket only your own user can open.
+- **`grpc://`** has no TLS, so clients send no token there, and `anonymous` has to say what everybody on that network may
+  do. Whoever may write decides what the others link: let everybody write only where you trust everybody, or sign the
+  results ([Signed results](remote-cache.md#signed-results)).
+
+## What it keeps
+
+- A file has its name, its SHA-256, only once all of it came and was checked. A wrong or broken-off upload leaves nothing.
+- A result is given out only while every file it names is there, and its files go no earlier than the result.
+- What was not used for longest goes first when `max-size` is reached. Every file and every result counts 4 KiB beside its
+  bytes.
+- A file is checked against its SHA-256 when it is read whole. One that was damaged on the disk is dropped, so that a
+  client sends it again.
+- One server uses a directory at a time.
+- The server logs no addresses of clients.

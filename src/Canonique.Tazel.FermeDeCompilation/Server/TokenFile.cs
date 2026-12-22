@@ -71,23 +71,24 @@ internal sealed class TokenFile(string path)
         File.Exists(path) ? File.ReadAllLines(path).Where(line => line.Length > 0).Select(Parse).ToList() : [];
 
     /// <summary>Makes a token and returns it; it is kept nowhere, so this is the only time anybody sees it.</summary>
-    /// <exception cref="ArgumentException">The name is not one, or is taken, or there is no scope.</exception>
+    /// <exception cref="SettingException">The name is not one, or is taken, or there is no scope.</exception>
     public string Create(string name, Scopes scopes, DateTimeOffset now)
     {
         if (!IsName(name))
         {
-            throw new ArgumentException($"'{name}' is not a name of a token: 1 to {MaxNameLength} letters, digits, '.', '_' and '-'", nameof(name));
+            throw new SettingException($"'{name}' is not a name of a token: 1 to {MaxNameLength} letters, digits, '.', '_' and '-'");
         }
 
         if (scopes == Scopes.None)
         {
-            throw new ArgumentException("a token needs a scope", nameof(scopes));
+            throw new SettingException("a token needs a scope");
         }
 
+        using var changing = Lock();
         var entries = Read();
         if (entries.Any(entry => entry.Name == name))
         {
-            throw new ArgumentException($"there is a token named '{name}' already; revoke it first", nameof(name));
+            throw new SettingException($"there is a token named '{name}' already; revoke it first");
         }
 
         var token = Prefix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
@@ -98,6 +99,7 @@ internal sealed class TokenFile(string path)
     /// <summary>Removes the token named <paramref name="name"/>; false when there is none.</summary>
     public bool Revoke(string name)
     {
+        using var changing = Lock();
         var entries = Read();
         var kept = entries.Where(entry => entry.Name != name).ToList();
         if (kept.Count == entries.Count)
@@ -151,6 +153,19 @@ internal sealed class TokenFile(string path)
             DateTimeOffset.TryParseExact(parts[2], "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var created)
                 ? new TokenEntry(parts[0], scopes, created, parts[3])
                 : throw new InvalidDataException($"line {index + 1} of {path} is not a token");
+    }
+
+    // Two changes at once would lose one of them, and a token somebody revoked would live on.
+    private FileStream Lock()
+    {
+        try
+        {
+            return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException error)
+        {
+            throw new IOException($"the tokens cannot be changed now: {error.Message}", error);
+        }
     }
 
     private void Write(IEnumerable<TokenEntry> entries)

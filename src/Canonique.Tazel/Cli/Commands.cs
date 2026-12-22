@@ -65,6 +65,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
                 : CacheCheckAsync(check, cancel),
             ToolLaunchCommand tool => Task.FromResult(LaunchTool(tool)),
             ToolchainCommand toolchain => new ToolchainCommands(reporter, workingDirectory, TazelVersion).RunAsync(toolchain, cancel),
+            FermeCommand ferme => new FermeCommands(reporter, workingDirectory).RunAsync(ferme, cancel),
             PluginsCommand plugins => new PluginsCommands(reporter, workingDirectory, TazelVersion.ToString(3)).RunAsync(plugins, cancel),
             LoginCommand login => Task.FromResult(new AuthCommands(reporter).Login(login)),
             LogoutCommand logout => Task.FromResult(new AuthCommands(reporter).Logout(logout)),
