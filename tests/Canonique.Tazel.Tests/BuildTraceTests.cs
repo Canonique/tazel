@@ -168,7 +168,35 @@ public sealed class BuildTraceTests
     }
 
     [Fact]
-    public async Task WhatRanSaysHowLongATestWaited()
+    public async Task ATraceOfAnEarlierTazelStillNamesWhatFailed()
+    {
+        using var module = new TemporaryModule().Write("MODULE.csx", TemporaryModule.ModuleFile).Write(".tazel/logs/trace.json", """
+            {"traceEvents":[
+              {"name":"Compiling //:a a.c","cat":"//:a","ph":"X","ts":0,"dur":1000,"pid":1,"tid":1,"args":{"id":1,"target":"//:a","ok":true,"after":[]}},
+              {"name":"Compiling //:a b.c","cat":"//:a","ph":"X","ts":0,"dur":2000,"pid":1,"tid":2,"args":{"id":2,"target":"//:a","ok":false,"after":[]}}
+            ],"displayTimeUnit":"ms"}
+            """);
+
+        var (_, failed) = await module.TazelAsync(".", "log", "what-failed");
+        Assert.Contains("FAILED  Compiling //:a b.c  (2.0 ms)", failed, StringComparison.Ordinal);
+        Assert.DoesNotContain("a.c", failed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ABuildThatRanNothingLeavesNothingToShow()
+    {
+        using var module = new TemporaryModule().Write("MODULE.csx", TemporaryModule.ModuleFile);
+        BuildTrace.Write(Path.Combine(module.Root, ".tazel"), [], DateTimeOffset.UtcNow);
+
+        var (status, ran) = await module.TazelAsync(".", "log", "what-ran");
+        Assert.True(status == 0, ran);
+        Assert.Equal("no runs recorded", ran.Trim());
+    }
+
+    [Theory]
+    [InlineData("--local-test-jobs=1")]
+    [InlineData("--local-resources=CPU=1")]
+    public async Task WhatRanSaysHowLongATestWaited(string limit)
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the tests sleep with unistd.h");
         const string test = "#include <unistd.h>\nint main(void) { usleep(400000); return 0; }\n";
@@ -179,7 +207,7 @@ public sealed class BuildTraceTests
                 CC.Test("two", new() { Sources = ["two.c"] });
                 """);
 
-        var (status, output) = await module.TazelAsync(".", "test", "--local-test-jobs=1", "//...");
+        var (status, output) = await module.TazelAsync(".", "test", limit, "//...");
         Assert.True(status == 0, output);
 
         var (_, ran) = await module.TazelAsync(".", "log", "what-ran");

@@ -149,7 +149,7 @@ public static class BuildTrace
         var document = new TraceDocument(
             [.. spans.Select(span => new TraceEvent(
                 span.Description, span.Target ?? "action", "X", span.Start, span.Duration, 1, span.Lane + 1,
-                new TraceArgs(span.Id, span.Target, span.Ok, span.After, span.Waited, span.Held, span.Failed)))],
+                new TraceArgs(span.Id, span.Target, span.Ok, span.After, span.Waited, span.Held, span.Ok ? null : span.Failed)))],
             "ms",
             started is { } time ? new TraceBuild(time) : null);
         var partial = file + ".partial";
@@ -186,7 +186,8 @@ public static class BuildTrace
                 {
                     Waited = item.Args.Waited,
                     Held = item.Args.Held,
-                    Failed = item.Args.Failed,
+                    // Before 0.8.0 a trace did not say which failure stopped the others.
+                    Failed = item.Args.Failed ?? !item.Args.Ok,
                 })
                 .ToList();
             var started = document.OtherData?.Started ??
@@ -236,7 +237,7 @@ internal sealed record TraceArgs(
     int Id, string? Target, bool Ok, IReadOnlyList<int>? After,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long Waited = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long Held = 0,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Failed = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Failed = null);
 
 internal sealed record TraceEvent(string Name, string Cat, string Ph, long Ts, long Dur, int Pid, int Tid, TraceArgs? Args);
 
