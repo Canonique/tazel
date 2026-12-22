@@ -4,10 +4,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Progmasoft.Tazel.CadreCeleste;
@@ -18,10 +16,12 @@ namespace Progmasoft.Tazel.Driver;
 
 /// <summary>
 /// Evaluates build plans incrementally inside Cadre Celeste (<see cref="GraphEngine"/>). Each configured target is a
-/// <c>plan:&lt;config&gt;:&lt;label&gt;</c> node depending on its <c>planinput</c> (options, environment, toolchains and
-/// target metadata), its module's <c>MODULE.csx</c> / <c>tazel_envs.txt</c>, its package's <c>BUILD.csx</c>, and the
-/// <c>plan</c> nodes of its dependencies. Unchanged targets are green hits; edits that yield identical
-/// <see cref="TargetProducts"/> prune downstream re-planning via <see cref="TargetProducts.ContentHash"/>.
+/// <c>plan:&lt;config&gt;:&lt;label&gt;</c> node depending on its <c>planinput</c> (options, environment, toolchains, the
+/// target's settings and the files its patterns match; see <see cref="PlanInputs"/>), its module's <c>MODULE.csx</c> /
+/// <c>tazel_envs.txt</c>, its package's <c>BUILD.csx</c>, and the <c>plan</c> nodes of its dependencies. Unchanged targets are green hits; edits that yield identical
+/// <see cref="TargetProducts"/> prune downstream re-planning via <see cref="TargetProducts.ContentHash"/>. Products hold
+/// the actions themselves, code included, so they live as long as the process that planned them: after a restart only
+/// their hashes are known, and each plan is made once again.
 /// </summary>
 internal sealed class PlanGraph
 {
@@ -33,6 +33,7 @@ internal sealed class PlanGraph
 
     private readonly GraphEngine _engine;
     private readonly ConcurrentDictionary<NodeKey, (Planner Owner, ProjectTarget Target)> _activeTargets = new();
+    private readonly ConcurrentDictionary<NodeKey, bool> _failed = new();
 
     public PlanGraph(GraphEngine engine)
     {
@@ -58,52 +59,73 @@ internal sealed class PlanGraph
         ArgumentNullException.ThrowIfNull(planner);
         ArgumentNullException.ThrowIfNull(targets);
 
-        PrepareSession(planner, targets);
-
-        var results = new List<(ProjectTarget Target, TargetProducts Products)>(targets.Count);
-        foreach (var target in targets)
+        // Dependencies first, and each result given to its planner at once: a planner asks for the products of its whole
+        // closure, and one it did not get, because the node was green, it would plan again as a second action for the
+        // same outputs.
+        foreach (var (key, owner, target) in PrepareSession(planner, targets))
         {
-            var key = PlanNodeOf(planner.Layout, target.Label);
-            var products = await _engine.GetAsync<TargetProducts>(key, cancel).ConfigureAwait(false);
-            planner.SeedPlanned(target, products);
-            results.Add((target, products));
+            _failed[key] = true;
+            owner.SeedPlanned(target, await _engine.GetAsync<TargetProducts>(key, cancel).ConfigureAwait(false));
+            _failed.TryRemove(key, out _);
         }
 
-        return results;
+        return targets.Select(target => (target, planner.Plan(target))).ToList();
     }
 
-    private void PrepareSession(Planner rootPlanner, IReadOnlyList<ProjectTarget> roots)
+    // Sets the inputs of every plan targets need, and returns these plans with each after what it depends on.
+    private List<(NodeKey Key, Planner Owner, ProjectTarget Target)> PrepareSession(
+        Planner rootPlanner, IReadOnlyList<ProjectTarget> roots)
     {
+        var ordered = new List<(NodeKey Key, Planner Owner, ProjectTarget Target)>();
         var visited = new HashSet<NodeKey>();
-        var stack = new Stack<(Planner Owner, ProjectTarget Target)>();
-        foreach (var root in roots)
+        var ofPlanners = new Dictionary<Planner, string>();
+        var stack = new Stack<(Planner Owner, ProjectTarget Target, bool Below)>();
+        foreach (var root in roots.Reverse())
         {
-            stack.Push((rootPlanner, root));
+            stack.Push((rootPlanner, root, false));
         }
 
-        while (stack.Count > 0)
+        while (stack.TryPop(out var entry))
         {
-            var (owner, target) = stack.Pop();
+            var (owner, target, below) = entry;
             var planKey = PlanNodeOf(owner.Layout, target.Label);
+            if (below)
+            {
+                ordered.Add((planKey, owner, target));
+                continue;
+            }
+
             if (!visited.Add(planKey))
             {
                 continue;
             }
 
-            _activeTargets[planKey] = (owner, target);
-            _engine.SetInput(PlanInputNodeOf(owner.Layout, target.Label), null, ComputePlanInputHash(owner, target));
-
-            foreach (var edge in target.DependencyEdges)
+            if (!ofPlanners.TryGetValue(owner, out var ofPlanner))
             {
-                stack.Push(owner.ResolveDependency(edge, target));
+                ofPlanner = PlanInputs.OfPlanner(owner);
+                ofPlanners[owner] = ofPlanner;
             }
 
-            foreach (var zigDep in target.ZigImports.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value))
+            _activeTargets[planKey] = (owner, target);
+            // The graph keeps errors as it keeps values, and what a plan failed for, such as a tool not on PATH, need not
+            // be among its inputs: a plan that failed is always made again.
+            var input = _failed.ContainsKey(planKey)
+                ? ContentHash.FromString(Guid.NewGuid().ToString("N"))
+                : PlanInputs.Of(ofPlanner, owner, target);
+            _engine.SetInput(PlanInputNodeOf(owner.Layout, target.Label), null, input);
+            stack.Push((owner, target, true));
+            foreach (var (depOwner, depTarget) in DependenciesOf(owner, target).Reverse())
             {
-                stack.Push((owner, zigDep));
+                stack.Push((depOwner, depTarget, false));
             }
         }
+
+        return ordered;
     }
+
+    private static IEnumerable<(Planner Owner, ProjectTarget Target)> DependenciesOf(Planner owner, ProjectTarget target) =>
+        target.DependencyEdges.Select(edge => owner.ResolveDependency(edge, target))
+            .Concat(target.ZigImports.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => (owner, entry.Value)));
 
     private async ValueTask<object?> EvaluatePlanAsync(NodeKey key, IEvaluationContext context, CancellationToken cancel)
     {
@@ -120,26 +142,9 @@ internal sealed class PlanGraph
             await context.GetAsync(new NodeKey(FileKind, file), cancel).ConfigureAwait(false);
         }
 
-        var evaluatedDeps = new HashSet<NodeKey>();
-        foreach (var edge in target.DependencyEdges)
+        foreach (var depKey in DependenciesOf(owner, target).Select(dep => PlanNodeOf(dep.Owner.Layout, dep.Target.Label)).Distinct())
         {
-            var (depOwner, depTarget) = owner.ResolveDependency(edge, target);
-            var depKey = PlanNodeOf(depOwner.Layout, depTarget.Label);
-            if (evaluatedDeps.Add(depKey))
-            {
-                var depProducts = await context.GetAsync<TargetProducts>(depKey, cancel).ConfigureAwait(false);
-                depOwner.SeedPlanned(depTarget, depProducts);
-            }
-        }
-
-        foreach (var zigDep in target.ZigImports.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Value))
-        {
-            var depKey = PlanNodeOf(owner.Layout, zigDep.Label);
-            if (evaluatedDeps.Add(depKey))
-            {
-                var depProducts = await context.GetAsync<TargetProducts>(depKey, cancel).ConfigureAwait(false);
-                owner.SeedPlanned(zigDep, depProducts);
-            }
+            await context.GetAsync(depKey, cancel).ConfigureAwait(false);
         }
 
         return owner.Plan(target);
@@ -167,77 +172,5 @@ internal sealed class PlanGraph
         }
 
         return files;
-    }
-
-    private static ContentHash ComputePlanInputHash(Planner owner, ProjectTarget target)
-    {
-        var sb = new StringBuilder();
-        var options = owner.Options;
-        sb.Append("cfg=").Append(owner.Layout.ConfigurationName).Append('/').Append(owner.Layout.Fingerprint).Append('\0');
-        sb.Append("mode=").Append((int)options.Mode).Append('\0');
-        sb.Append("plat=").Append(options.Platform.DirectoryName).Append('\0');
-        sb.Append("cov=").Append(options.Coverage ? '1' : '0').Append('\0');
-        AppendList(sb, "fon", options.FeaturesOn);
-        AppendList(sb, "foff", options.FeaturesOff);
-        AppendList(sb, "cc", options.CompilerOptions);
-        AppendList(sb, "c", options.CCompilerOptions);
-        AppendList(sb, "cpp", options.CppCompilerOptions);
-        AppendList(sb, "ld", options.LinkerOptions);
-        AppendList(sb, "zig", options.ZigCompilerOptions);
-        AppendList(sb, "bs", options.BuildSettings);
-
-        sb.Append("env=");
-        foreach (var (name, value) in owner.ActionEnvironment.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-        {
-            sb.Append(name).Append('=').Append(value).Append('\u001f');
-        }
-
-        sb.Append('\0');
-
-        sb.Append("tc=");
-        foreach (var toolchain in owner.Workspace.Registered)
-        {
-            sb.Append(toolchain.Label).Append('\u001f');
-        }
-
-        sb.Append('\0');
-
-        sb.Append("tgt=").Append(target.Label).Append('\u001f')
-            .Append((int)target.Family).Append('\u001f')
-            .Append((int)target.Kind).Append('\u001f')
-            .Append(target.Place).Append('\u001f')
-            .Append(target.PackageDirectory).Append('\u001f')
-            .Append(target.Module.Root).Append('\u001f')
-            .Append(target.Module.Repository ?? "").Append('\0');
-
-        sb.Append("deps=");
-        foreach (var edge in target.DependencyEdges)
-        {
-            sb.Append(edge.Target.Label).Append('@')
-                .Append(((int)edge.Transition.Kind).ToString(CultureInfo.InvariantCulture))
-                .Append('\u001f');
-        }
-
-        sb.Append('\0');
-
-        sb.Append("zigimp=");
-        foreach (var (alias, dep) in target.ZigImports.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-        {
-            sb.Append(alias).Append('=').Append(dep.Label).Append('\u001f');
-        }
-
-        sb.Append('\0');
-        return ContentHash.FromString(sb.ToString());
-    }
-
-    private static void AppendList(StringBuilder sb, string tag, IReadOnlyList<string> items)
-    {
-        sb.Append(tag).Append('=');
-        foreach (var item in items)
-        {
-            sb.Append(item).Append('\u001f');
-        }
-
-        sb.Append('\0');
     }
 }

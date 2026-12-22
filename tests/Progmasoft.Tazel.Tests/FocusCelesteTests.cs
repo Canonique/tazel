@@ -275,7 +275,7 @@ public sealed class FocusCelesteTests : IDisposable
 
         // In-set event vs unrelated ignored event vs symlink resolving to pruned libs/core.c.
         var inSet = state.RecordExternalEvents(["apps/main.c", "unrelated/other.c", linkToLib]);
-        Assert.Equal(["apps/main.c"], inSet);
+        Assert.Equal(["apps/main.c", "apps/linked_core.c"], inSet);
         Assert.Contains("libs/core.c", state.PendingViolations);
 
         // Strict mode fails immediately without clearing focus.

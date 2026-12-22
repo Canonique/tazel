@@ -50,13 +50,17 @@ public sealed class CliDumpCommandsBranchCoverageTests : IDisposable
         DumpCommands.ValidateFilter("action:.*");
         Assert.Throws<CommandLineException>(() => DumpCommands.ValidateFilter(new string('a', DumpCommands.MaxFilterLength + 1)));
         Assert.Throws<CommandLineException>(() => DumpCommands.ValidateFilter("[unclosed"));
+        Assert.Equal(CadreCelesteDumpView.Summary, DumpCommands.ParseView("summary"));
+        Assert.Throws<CommandLineException>(() => DumpCommands.ParseView("nonexistent"));
+        Assert.Equal("summary", DumpCommands.ViewName(CadreCelesteDumpView.Summary));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DumpCommands.ViewName((CadreCelesteDumpView)999));
 
         // Outside a module
         var outside = Path.Combine(Path.GetTempPath(), $"tazel-dump-out-{Guid.NewGuid():N}");
         Directory.CreateDirectory(outside);
         try
         {
-            var lines = DumpCommands.GraphLines(outside, "summary", null);
+            var lines = DumpCommands.GraphLines(outside, CadreCelesteDumpView.Summary, null);
             Assert.Contains("not in a module", lines[0], StringComparison.Ordinal);
         }
         finally
@@ -66,13 +70,13 @@ public sealed class CliDumpCommandsBranchCoverageTests : IDisposable
 
         // Inside module, no graph file yet
         File.WriteAllText(Path.Combine(_root, "MODULE.csx"), TemporaryModule.ModuleFile);
-        Assert.Contains("no graph", DumpCommands.GraphLines(_root, "summary", null)[0], StringComparison.Ordinal);
+        Assert.Contains("no graph", DumpCommands.GraphLines(_root, CadreCelesteDumpView.Summary, null)[0], StringComparison.Ordinal);
 
         // Corrupt graph file
         var graphPath = Path.Combine(_root, ModuleFiles.StateDirectory, ActionGraph.RelativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(graphPath)!);
         File.WriteAllText(graphPath, "not a sqlite database");
-        Assert.Contains("does not open", DumpCommands.GraphLines(_root, "summary", null)[0], StringComparison.Ordinal);
+        Assert.Contains("does not open", DumpCommands.GraphLines(_root, CadreCelesteDumpView.Summary, null)[0], StringComparison.Ordinal);
 
         // Valid graph file: NotKept view, normal view, filtered view
         File.Delete(graphPath);
@@ -85,9 +89,9 @@ public sealed class CliDumpCommandsBranchCoverageTests : IDisposable
         ]);
         CadreCelesteStore.Save(graphPath, snapshot);
 
-        Assert.Contains("not kept", DumpCommands.GraphLines(_root, "funcgraph", null)[0], StringComparison.Ordinal);
-        Assert.True(DumpCommands.GraphLines(_root, "summary", null).Count >= 2);
-        Assert.True(DumpCommands.GraphLines(_root, "deps", "a").Count >= 2);
+        Assert.Contains("not kept", DumpCommands.GraphLines(_root, CadreCelesteDumpView.FuncGraph, null)[0], StringComparison.Ordinal);
+        Assert.True(DumpCommands.GraphLines(_root, CadreCelesteDumpView.Summary, null).Count >= 2);
+        Assert.True(DumpCommands.GraphLines(_root, CadreCelesteDumpView.Deps, "a").Count >= 2);
     }
 
     [Fact]
@@ -114,7 +118,7 @@ public sealed class CliDumpCommandsBranchCoverageTests : IDisposable
             var cmds = new DumpCommands(reporter, _root);
 
             // No daemon running -> returns 1
-            Assert.Equal(1, await cmds.RunAsync(new DumpCommand(opts, "summary", true, true, true, true, true, null, null, "text"), ct));
+            Assert.Equal(1, await cmds.RunAsync(new DumpCommand(opts, CadreCelesteDumpView.Summary, true, true, true, true, true, null, null, DumpFormat.Text), ct));
 
             // Start mock Unix socket daemon at DaemonConfig.FromEnvironment().SocketPath
             var cfg = DaemonConfig.FromEnvironment();
@@ -148,11 +152,11 @@ public sealed class CliDumpCommandsBranchCoverageTests : IDisposable
 
             try
             {
-                Assert.Equal(0, await cmds.RunAsync(new DumpCommand(opts, "deps", true, true, true, true, true, null, "//:x", "json"), ct));
+                Assert.Equal(0, await cmds.RunAsync(new DumpCommand(opts, CadreCelesteDumpView.Deps, true, true, true, true, true, null, "//:x", DumpFormat.Json), ct));
                 activeCmd = null!;
-                Assert.Equal(0, await cmds.RunAsync(new DumpCommand(opts, "false", false, false, false, false, false, null, null, "json"), ct));
-                Assert.Equal(0, await cmds.RunAsync(new DumpCommand(opts, "summary", true, true, true, true, true, null, null, "text"), ct));
-                Assert.Equal(0, await cmds.RunAsync(new DumpCommand(opts, "false", false, false, false, false, false, null, null, "text"), ct));
+                Assert.Equal(0, await cmds.RunAsync(new DumpCommand(opts, CadreCelesteDumpView.False, false, false, false, false, false, null, null, DumpFormat.Json), ct));
+                Assert.Equal(0, await cmds.RunAsync(new DumpCommand(opts, CadreCelesteDumpView.Summary, true, true, true, true, true, null, null, DumpFormat.Text), ct));
+                Assert.Equal(0, await cmds.RunAsync(new DumpCommand(opts, CadreCelesteDumpView.False, false, false, false, false, false, null, null, DumpFormat.Text), ct));
             }
             finally
             {

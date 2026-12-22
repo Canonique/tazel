@@ -813,7 +813,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             allOutcomes.AddRange(outcomes);
             if (kind == BuildKind.Coverage && TestRunner.CanRunOnHost(slice.Platform))
             {
-                allReported &= await CoverageReport.WriteAsync(slice.Planner, slice.Chooser, tests, reporter, cancel)
+                allReported &= await CoverageReport.WriteAsync(slice.Planner, tests, reporter, cancel)
                     .ConfigureAwait(false);
             }
         }
@@ -1170,7 +1170,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         var passed = outcomes.All(outcome =>
             outcome.Status is TestStatus.Passed or TestStatus.Cached or TestStatus.Flaky or TestStatus.NotTested);
         var reported = kind != BuildKind.Coverage ||
-            await CoverageReport.WriteAsync(built.Planner, built.Chooser, tests, reporter, cancel).ConfigureAwait(false);
+            await CoverageReport.WriteAsync(built.Planner, tests, reporter, cancel).ConfigureAwait(false);
         return passed && reported ? 0 : 1;
     }
 

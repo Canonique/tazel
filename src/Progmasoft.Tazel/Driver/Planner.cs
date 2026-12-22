@@ -10,6 +10,7 @@ using Progmasoft.Tazel.CadreCeleste;
 using Progmasoft.Tazel.Dsl;
 using Progmasoft.Tazel.Dsl.Build.Prelude;
 using Progmasoft.Tazel.Dsl.Common;
+using Progmasoft.Tazel.PluginApi.Steps;
 using Progmasoft.Tazel.Project;
 
 namespace Progmasoft.Tazel.Driver;
@@ -112,6 +113,12 @@ internal sealed class TargetProducts : IContentHashable
         sb.Append(action.Depfile ?? "").Append('\u001f');
         sb.Append(action.Identity ?? "").Append('\u001f');
         sb.Append(action.LogFile ?? "").Append('\u001f');
+        if (action.Work is { } work)
+        {
+            // The key names a step, not its code: a step planned again is another one to what holds the old action.
+            sb.Append(PlanInputs.IdentityOf(work)).Append('\u001f');
+        }
+
         AppendList(sb, "in", action.Inputs);
         AppendList(sb, "out", action.Outputs);
         foreach (var prerequisite in action.Prerequisites)
@@ -127,6 +134,8 @@ internal sealed class TargetProducts : IContentHashable
 internal sealed partial class Planner
 {
     private readonly Dictionary<ProjectTarget, TargetProducts> _planned = [];
+    private readonly Dictionary<(ProjectTarget Target, Files Files), IReadOnlyList<string>> _files = [];
+    private readonly Dictionary<ProjectTarget, Files> _defaultZigSources = [];
     private readonly Dictionary<(Platform Platform, BuildMode Mode), Planner> _configurations;
 
     public Planner(Workspace workspace, BuildOptions options, ToolchainChooser toolchains)
@@ -176,6 +185,55 @@ internal sealed partial class Planner
         var nextOptions = Options with { Platform = platform, Mode = mode };
         var nextChooser = new ToolchainChooser(Workspace, platform);
         return new Planner(Workspace, nextOptions, nextChooser, _configurations);
+    }
+
+    /// <summary>
+    /// Every set of files planning <paramref name="target"/> resolves, for <see cref="PlanInputs"/>: a file that a pattern
+    /// begins or ceases to match changes the plan without changing a project file. What only running reads, such as
+    /// RuntimeData, is not among them.
+    /// </summary>
+    internal IEnumerable<IReadOnlyList<string>> PlannedFiles(ProjectTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        IEnumerable<Files> sets = target.Settings switch
+        {
+            CCSettings settings =>
+            [
+                settings.Sources, settings.Headers, settings.TextualHeaders, LinkerInputsOf(settings),
+                (settings as IObjectiveCSettings)?.NonAutomaticReferenceCountingSources ?? Files.None,
+            ],
+            ZigCompiledSettings settings => [ZigSourcesOf(target, settings), settings.CSources],
+            ZigModuleSettings settings => [ZigSourcesOf(target, settings)],
+            StepSettings settings => [settings.Inputs],
+            _ => [],
+        };
+        return sets.Select(files => FilesOf(target, files));
+    }
+
+    /// <summary>The single paths planning <paramref name="target"/> requires to exist, in its package.</summary>
+    internal static IEnumerable<string> PlannedPaths(ProjectTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return target.Settings switch
+        {
+            CCSettings settings => (settings as IObjectiveCSettings)?.ModuleMap is { } map
+                ? settings.IncludeDirectories.Append(map)
+                : settings.IncludeDirectories,
+            ZigModuleSettings settings => [settings.RootSourceFile],
+            _ => [],
+        };
+    }
+
+    // The files of a target's set, resolved once in a build.
+    private IReadOnlyList<string> FilesOf(ProjectTarget target, Files files)
+    {
+        if (!_files.TryGetValue((target, files), out var resolved))
+        {
+            resolved = FileSets.Resolve(files, target.PackageDirectory, Layout.MainRoot, target.Place);
+            _files[(target, files)] = resolved;
+        }
+
+        return resolved;
     }
 
     /// <summary>Resolves the owner planner and target for a dependency edge without planning it yet.</summary>

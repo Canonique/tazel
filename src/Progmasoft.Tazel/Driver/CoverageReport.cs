@@ -20,12 +20,11 @@ namespace Progmasoft.Tazel.Driver;
 internal static class CoverageReport
 {
     public static async Task<bool> WriteAsync(
-        Planner planner, ToolchainChooser chooser,
+        Planner planner,
         IReadOnlyList<(ProjectTarget Target, TargetProducts Products, bool Built)> tests, Reporter reporter,
         CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(planner);
-        ArgumentNullException.ThrowIfNull(chooser);
         ArgumentNullException.ThrowIfNull(tests);
         var layout = planner.Layout;
         var programs = tests.Where(test => test.Built && test.Target.Family != Family.Zig && test.Products.Executable is not null)
@@ -44,7 +43,7 @@ internal static class CoverageReport
             return programs.Count == 0;
         }
 
-        var clangDirectory = chooser.UsedCC.Select(toolchain => Path.GetDirectoryName(toolchain.C.Program)).FirstOrDefault();
+        var clangDirectory = planner.AllUsedCCToolchains.Select(toolchain => Path.GetDirectoryName(toolchain.C.Program)).FirstOrDefault();
         var profdata = Tool("llvm-profdata", clangDirectory);
         var cov = Tool("llvm-cov", clangDirectory);
         var directory = layout.Full(layout.CoverageRoot);

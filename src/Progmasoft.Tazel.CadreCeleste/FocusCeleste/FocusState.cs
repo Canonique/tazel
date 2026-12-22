@@ -36,6 +36,10 @@ public sealed class FocusState
     private readonly SortedSet<string> _pendingViolations = new(StringComparer.Ordinal);
     private bool _pendingOverflow;
 
+    // Events during a build that concern no file known so far: the build may have read one before it changed.
+    private readonly HashSet<string> _unknownPaths = new(StringComparer.Ordinal);
+    private bool _building;
+
     /// <summary>Creates focus state scoped to <paramref name="moduleRoot"/>.</summary>
     public FocusState(string moduleRoot)
     {
@@ -62,10 +66,10 @@ public sealed class FocusState
     public IReadOnlyCollection<string> PendingViolations => _pendingViolations;
 
     /// <summary>
-    /// Processes file-watcher events between builds. Returns canonical module-relative paths that fall inside
+    /// Processes file-watcher events, between builds and during one. Returns the names of paths that fall inside
     /// <see cref="ActiveWorkingSet"/>; ignores paths outside both <see cref="ActiveWorkingSet"/> and
     /// <see cref="VerificationSet"/>; and records external violations for paths intersecting
-    /// <see cref="VerificationSet"/>.
+    /// <see cref="VerificationSet"/>. A path through a symbolic link counts by where it is and by where it leads.
     /// </summary>
     public IReadOnlyList<string> RecordExternalEvents(
         IEnumerable<string> changedPaths,
@@ -74,39 +78,31 @@ public sealed class FocusState
     {
         ArgumentNullException.ThrowIfNull(changedPaths);
         var inWorkingSet = new List<string>();
+        var paths = new FocusPaths(ModuleRoot);
 
-        if (watcherOverflow && IsFocused && VerificationSet.Count > 0)
+        if (watcherOverflow && IsFocused)
         {
             _pendingOverflow = true;
         }
 
         if (renamedDirectories is not null && IsFocused)
         {
-            foreach (var directory in renamedDirectories)
+            foreach (var name in renamedDirectories.SelectMany(paths.NamesOf))
             {
-                var canonicalDir = CanonicalizePath(directory);
-                if (canonicalDir is not null && VerificationSet.IntersectsDirectory(canonicalDir))
-                {
-                    _pendingViolations.Add(canonicalDir.Length == 0 ? "." : canonicalDir);
-                }
+                RecordOutside(name, VerificationSet.IntersectsDirectory(name));
             }
         }
 
-        foreach (var rawPath in changedPaths)
+        foreach (var name in changedPaths.SelectMany(paths.NamesOf))
         {
-            var canonical = CanonicalizePath(rawPath);
-            if (canonical is null)
+            if (!IsFocused || ActiveWorkingSet.ContainsPath(name))
             {
-                continue;
+                inWorkingSet.Add(name);
             }
 
-            if (!IsFocused || ActiveWorkingSet.ContainsPath(canonical))
+            if (IsFocused)
             {
-                inWorkingSet.Add(canonical);
-            }
-            else if (VerificationSet.IntersectsPath(canonical))
-            {
-                _pendingViolations.Add(canonical);
+                RecordOutside(name, VerificationSet.IntersectsPath(name));
             }
         }
 
@@ -122,6 +118,7 @@ public sealed class FocusState
         ArgumentNullException.ThrowIfNull(requested);
         ArgumentNullException.ThrowIfNull(engine);
 
+        _building = true;
         if (!IsFocused)
         {
             ClearPending();
@@ -166,16 +163,18 @@ public sealed class FocusState
 
     /// <summary>
     /// Applies Focus Celeste pruning at the end of a succeeded build. Failed builds never prune and keep the existing
-    /// focus state intact.
+    /// focus state intact, and so does a build that ends while an evaluation of a canceled one still runs. Violations
+    /// recorded during the build stay pending: it may have read those files before they changed.
     /// </summary>
     public FocusPlan? OnBuildFinished(bool succeeded, WorkingSet requested, GraphEngine engine)
     {
         ArgumentNullException.ThrowIfNull(requested);
         ArgumentNullException.ThrowIfNull(engine);
 
+        _building = false;
         if (!succeeded)
         {
-            return LastPlan;
+            return KeepFocus(engine);
         }
 
         if (!requested.IsActive)
@@ -184,11 +183,15 @@ public sealed class FocusState
             return null;
         }
 
-        var (plan, verificationSet) = engine.ApplyFocus(requested, ModuleRoot);
+        if (!engine.TryApplyFocus(requested, ModuleRoot, out var plan, out var verificationSet))
+        {
+            return KeepFocus(engine);
+        }
+
         ActiveWorkingSet = requested;
         VerificationSet = verificationSet;
         LastPlan = plan;
-        ClearPending();
+        MatchUnknownPaths();
         return plan;
     }
 
@@ -203,38 +206,39 @@ public sealed class FocusState
         ClearPending();
     }
 
-    private void ClearPending()
+    private FocusPlan? KeepFocus(GraphEngine engine)
     {
-        _pendingViolations.Clear();
-        _pendingOverflow = false;
+        if (IsFocused)
+        {
+            VerificationSet = engine.TrackFiles(ActiveWorkingSet, ModuleRoot, VerificationSet);
+            MatchUnknownPaths();
+        }
+
+        return LastPlan;
     }
 
-    private string? CanonicalizePath(string path)
+    private void RecordOutside(string name, bool tracked)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        if (tracked)
         {
-            return null;
+            _pendingViolations.Add(name.Length == 0 ? "." : name);
         }
+        else if (_building)
+        {
+            _unknownPaths.Add(name);
+        }
+    }
 
-        var candidate = path.Trim();
-        var full = Path.IsPathRooted(candidate) ? Path.GetFullPath(candidate) : Path.GetFullPath(Path.Combine(ModuleRoot, candidate));
-        if (File.Exists(full))
-        {
-            var resolved = File.ResolveLinkTarget(full, returnFinalTarget: true);
-            if (resolved is not null)
-            {
-                full = resolved.FullName;
-            }
-        }
-        else if (Directory.Exists(full))
-        {
-            var resolved = Directory.ResolveLinkTarget(full, returnFinalTarget: true);
-            if (resolved is not null)
-            {
-                full = resolved.FullName;
-            }
-        }
+    private void MatchUnknownPaths()
+    {
+        _pendingViolations.UnionWith(_unknownPaths.Where(VerificationSet.IntersectsPath));
+        _unknownPaths.Clear();
+    }
 
-        return WorkingSet.TryNormalizeRelative(full, ModuleRoot);
+    private void ClearPending()
+    {
+        _unknownPaths.Clear();
+        _pendingViolations.Clear();
+        _pendingOverflow = false;
     }
 }

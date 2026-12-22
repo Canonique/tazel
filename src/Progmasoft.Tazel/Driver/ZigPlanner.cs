@@ -115,7 +115,7 @@ internal sealed partial class Planner
     {
         var inputs = new List<string>();
         command.AddRange(ModuleOptions(target, settings, settings.OptimizationMode ?? defaultOptimization, inputs, includeDirectories));
-        var cSources = FileSets.Resolve(settings.CSources, target.PackageDirectory, Layout.MainRoot, target.Place);
+        var cSources = FilesOf(target, settings.CSources);
         AddCSources(command, settings, cSources);
         inputs.AddRange(cSources);
         var modules = ImportedModules(target);
@@ -294,18 +294,26 @@ internal sealed partial class Planner
         options.AddRange(includeDirectories.Select(include => "-I" + include));
         var root = RootFile(target);
         inputs.Add(root);
+        inputs.AddRange(FilesOf(target, ZigSourcesOf(target, settings)));
+        return options;
+    }
+
+    // The sources a Zig target names, or without any, every .zig file below the directory of its root file.
+    private Files ZigSourcesOf(ProjectTarget target, ZigModuleSettings settings)
+    {
         if (settings.Sources.Items.Count > 0)
         {
-            inputs.AddRange(FileSets.Resolve(settings.Sources, target.PackageDirectory, Layout.MainRoot, target.Place));
-        }
-        else
-        {
-            var rootDirectory = Path.GetDirectoryName(settings.RootSourceFile)!.Replace('\\', '/');
-            var pattern = rootDirectory.Length == 0 ? "**/*.zig" : $"{rootDirectory}/**/*.zig";
-            inputs.AddRange(FileSets.Resolve(new Glob(pattern), target.PackageDirectory, Layout.MainRoot, target.Place));
+            return settings.Sources;
         }
 
-        return options;
+        if (!_defaultZigSources.TryGetValue(target, out var files))
+        {
+            var rootDirectory = (Path.GetDirectoryName(settings.RootSourceFile) ?? "").Replace('\\', '/');
+            files = new Glob(rootDirectory.Length == 0 ? "**/*.zig" : $"{rootDirectory}/**/*.zig");
+            _defaultZigSources[target] = files;
+        }
+
+        return files;
     }
 
     private void AddCSources(List<string> command, ZigCompiledSettings settings, IReadOnlyList<string> cSources)

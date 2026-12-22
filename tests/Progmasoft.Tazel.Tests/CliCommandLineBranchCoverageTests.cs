@@ -44,7 +44,7 @@ public sealed class CliCommandLineBranchCoverageTests
         Assert.Equal("out", Assert.IsType<PackageCommand>(CommandLine.Parse(["package", "-o:out"])).OutputDir);
         Assert.Equal("out", Assert.IsType<PackageCommand>(CommandLine.Parse(["package", "-oout"])).OutputDir);
         Assert.True(Assert.IsType<VersionCommand>(CommandLine.Parse(["version", "-o=json"])).Json);
-        Assert.Equal("json", Assert.IsType<DumpCommand>(CommandLine.Parse(["dump", "-o", "json"])).Format);
+        Assert.Equal(DumpFormat.Json, Assert.IsType<DumpCommand>(CommandLine.Parse(["dump", "-o", "json"])).Format);
         Assert.Equal(LicenseFormat.Markdown, Assert.IsType<LicenseCommand>(CommandLine.Parse(["license", "-o", "md"])).Format);
         Assert.Equal("g:m", Assert.IsType<ModulesCommand>(CommandLine.Parse(["modules", "graph", "-d", "-i", "g:m"])).Invert);
         Assert.Equal("g:m", Assert.IsType<ModulesCommand>(CommandLine.Parse(["modules", "graph", "-i=g:m"])).Invert);
