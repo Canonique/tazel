@@ -129,12 +129,12 @@ internal sealed class TestRunner(
 
             var exclusive = test.Target.Settings.Tags.Contains("exclusive", StringComparer.Ordinal);
             var held = exclusive ? capacity : 1;
-            for (var i = 0; i < held; i++)
-            {
-                await slots.WaitAsync(cancel).ConfigureAwait(false);
-            }
-
-            await pool.AcquireAsync(needs, cancel).ConfigureAwait(false);
+            var waiting = Stopwatch.StartNew();
+            var taken = TakeAsync(held, needs);
+            // Free at once is no wait, whatever the calls themselves took.
+            var waits = !taken.IsCompletedSuccessfully;
+            await taken.ConfigureAwait(false);
+            var waited = waits ? waiting.Elapsed : TimeSpan.Zero;
             try
             {
                 // Under --notest-keep-going, no test starts once one has failed.
@@ -143,7 +143,7 @@ internal sealed class TestRunner(
                     return new TestOutcome(displayLabel, TestStatus.NotRun, TimeSpan.Zero, "not run: an earlier test failed under --notest-keep-going");
                 }
 
-                var outcome = await RunOneAsync(test.Target, test.Products, cancel).ConfigureAwait(false);
+                var outcome = await RunOneAsync(test.Target, test.Products, waited, cancel).ConfigureAwait(false);
                 Remember(test.Target, outcome.Status);
                 if (!this.test.KeepGoing && outcome.Status is TestStatus.Failed or TestStatus.TimedOut or TestStatus.Inconsistent)
                 {
@@ -164,6 +164,16 @@ internal sealed class TestRunner(
         }
 
         return outcomes.OrderBy(o => o.Label, StringComparer.Ordinal).ToList();
+
+        async Task TakeAsync(int jobs, ResourceNeeds needs)
+        {
+            for (var i = 0; i < jobs; i++)
+            {
+                await slots.WaitAsync(cancel).ConfigureAwait(false);
+            }
+
+            await pool.AcquireAsync(needs, cancel).ConfigureAwait(false);
+        }
     }
 
     /// <summary>The tests the filters choose, and among them the ones the test history chooses, in its order.</summary>
@@ -217,7 +227,7 @@ internal sealed class TestRunner(
         public string LogFile => Path.Combine(Logs, "test.log");
     }
 
-    private async Task<TestOutcome> RunOneAsync(ProjectTarget target, TargetProducts products, CancellationToken cancel)
+    private async Task<TestOutcome> RunOneAsync(ProjectTarget target, TargetProducts products, TimeSpan waited, CancellationToken cancel)
     {
         var settings = (ITestSettings)target.Settings;
         var runfiles = Runfiles.Prepare(target, products, layout);
@@ -238,6 +248,8 @@ internal sealed class TestRunner(
 
         // --nocache and --cache-test-results=no never write or delete the recorded pass.
         Forget(run, keepPass: noCache || test.CacheResults == TestCacheResults.No);
+        await File.WriteAllTextAsync(Path.Combine(run.Logs, WaitFile),
+            ((long)waited.TotalMilliseconds).ToString(CultureInfo.InvariantCulture) + "\n", cancel).ConfigureAwait(false);
         var watch = Stopwatch.StartNew();
         var log = new StringBuilder();
         var runs = new List<TestStatus>();
@@ -334,6 +346,11 @@ internal sealed class TestRunner(
 
     /// <summary>The file in a test's log directory that names its label.</summary>
     public const string LabelFile = "label";
+
+    /// <summary>
+    /// The file in a test's log directory with how many milliseconds its last run waited for a job and its Resources.
+    /// </summary>
+    public const string WaitFile = "waited";
 
     /// <summary>The outcome of a test that passed with the same key, or null when it has to run.</summary>
     private async Task<TestOutcome?> CachedAsync(TestRun run, CancellationToken cancel)

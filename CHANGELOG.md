@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- `tazel log what-ran` lists the actions of the last build besides the test runs, and says how long each action and test
+  waited for a job, for its `Resources` or for the machine's load. `tazel log what-failed` lists the actions that failed,
+  not those another failure stopped. The trace of a build keeps these times and when the build started.
 - **Breaking:** Tazel's namespaces, assemblies and NuGet packages are named `Canonique.Tazel.*` instead of
   `Progmasoft.Tazel.*`. The packages continue the version sequence. Project files with the old name keep working through
   0.8.x and 0.9.x with a warning, and `tazel limited-time C#` rewrites them; the old name is removed in 1.0.0. A plugin
