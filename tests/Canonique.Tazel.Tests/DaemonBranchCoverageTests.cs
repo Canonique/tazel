@@ -13,7 +13,8 @@ namespace Canonique.Tazel.Tests;
 
 public sealed class DaemonBranchCoverageTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), $"tazel-daemon-cov-{Guid.NewGuid():N}");
+    // Short: macOS allows 104 bytes for the path of a socket, and its temporary directory takes 49 of them.
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"td-{Guid.NewGuid().ToString("N")[..8]}");
 
     public DaemonBranchCoverageTests()
     {
