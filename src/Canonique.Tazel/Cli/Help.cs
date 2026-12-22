@@ -586,9 +586,10 @@ internal static class Help
             Read-only inspection commands:
               cache        state and size of local .tazel caches
               workspace    root directory of the current module
-              what-ran     recent recorded runs, newest first
+              what-ran     the actions of the last build and the recorded test runs, newest first, with how long each waited
+                           for a job, for its Resources or for the machine's load
               why <label>  why the target's actions ran in the last build: the first changed input, then each rebuild it caused
-              what-failed  recent failed runs, newest first
+              what-failed  those of what-ran that failed; an action another's failure stopped is HALTED
               what-up      operations currently in progress on the daemon
               snoop        watch operations in progress on the daemon
               daemon       whether the daemon is running, version and memory (never starts a daemon)
