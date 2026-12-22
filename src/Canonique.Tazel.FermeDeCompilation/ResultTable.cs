@@ -78,7 +78,9 @@ internal sealed class ResultTable : IDisposable
             using var connection = Connect(path);
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT count(*) = 2 AND total(sql IN ('{Results}', '{ResultBlobs}')) = 2 FROM sqlite_schema WHERE type = 'table'";
+            command.CommandText = "SELECT count(*) = 2 AND total(sql IN ($results, $blobs)) = 2 FROM sqlite_schema WHERE type = 'table'";
+            command.Parameters.AddWithValue("$results", Results);
+            command.Parameters.AddWithValue("$blobs", ResultBlobs);
             return command.ExecuteScalar() is 1L;
         }
         catch (SqliteException)

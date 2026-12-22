@@ -365,6 +365,7 @@ public sealed class FermeStoreTests : IDisposable
     [Fact]
     public async Task ABlobCutWhileItIsReadIsDamaged()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows lets nobody write to a blob that is read");
         using var store = Open();
         var digest = await PutAsync(store, "hello");
         var reader = store.OpenRead(digest, 1)!;
