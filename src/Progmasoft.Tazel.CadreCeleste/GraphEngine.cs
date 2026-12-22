@@ -825,6 +825,11 @@ public sealed class GraphEngine
             if (pruned)
             {
                 Interlocked.Increment(ref _prunedEvaluations);
+                // The nodes above stay green and hold the previous value: everybody keeps the same object.
+                if (previous!.ValuePresent)
+                {
+                    value = previous.Value;
+                }
             }
 
             var updated = new NodeRecord

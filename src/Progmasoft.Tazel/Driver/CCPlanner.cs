@@ -57,7 +57,7 @@ internal sealed partial class Planner
 
         var toolchain = Toolchains.CC(target.Family);
         var products = new TargetProducts();
-        var sources = FileSets.Resolve(settings.Sources, target.PackageDirectory, Layout.MainRoot, target.Place);
+        var sources = FilesOf(target, settings.Sources);
         var context = ContextOf(target, settings, toolchain, products);
         var objects = new List<string>();
         var compiles = new List<BuildAction>();
@@ -94,8 +94,8 @@ internal sealed partial class Planner
     /// </summary>
     private CompileContext ContextOf(ProjectTarget target, CCSettings settings, CCToolchain toolchain, TargetProducts products)
     {
-        var headers = FileSets.Resolve(settings.Headers, target.PackageDirectory, Layout.MainRoot, target.Place)
-            .Concat(FileSets.Resolve(settings.TextualHeaders, target.PackageDirectory, Layout.MainRoot, target.Place))
+        var headers = FilesOf(target, settings.Headers)
+            .Concat(FilesOf(target, settings.TextualHeaders))
             .ToList();
         products.PublicIncludes.Add(FileSets.ToRoot(target.Module.Root, Layout.MainRoot));
         // "." is the package's own directory, as Bazel's includes = ["."]; every other entry is a path below it.
@@ -129,7 +129,7 @@ internal sealed partial class Planner
         var objc = settings as IObjectiveCSettings;
         var nonArc = objc is null
             ? new HashSet<string>(StringComparer.Ordinal)
-            : FileSets.Resolve(objc.NonAutomaticReferenceCountingSources, target.PackageDirectory, Layout.MainRoot, target.Place)
+            : FilesOf(target, objc.NonAutomaticReferenceCountingSources)
                 .ToHashSet(StringComparer.Ordinal);
         var pic = target.Kind is not (TargetKind.Executable or TargetKind.Test) && Options.Platform.GetOS() != OS.Windows;
         return new CompileContext(target, settings, toolchain, EnabledFeatures(target, toolchain, settings.Features), includes, defines,
@@ -368,13 +368,7 @@ internal sealed partial class Planner
         command.AddRange(settings.SdkFrameworks.SelectMany(framework => new[] { "-framework", framework }));
         command.AddRange(settings.WeakSdkFrameworks.SelectMany(framework => new[] { "-weak_framework", framework }));
         command.AddRange(settings.SdkDynamicLibraries.Select(library => "-l" + library));
-        var extra = settings switch
-        {
-            CCSharedLibrarySettings library => library.AdditionalLinkerInputs,
-            CCExecutableSettings program => program.AdditionalLinkerInputs,
-            _ => Files.None,
-        };
-        var extraFiles = FileSets.Resolve(extra, target.PackageDirectory, Layout.MainRoot, target.Place);
+        var extraFiles = FilesOf(target, LinkerInputsOf(settings));
         if (Options.Coverage)
         {
             command.Add("-fprofile-instr-generate");
@@ -578,4 +572,11 @@ internal sealed partial class Planner
             }
         }
     }
+
+    private static Files LinkerInputsOf(CCSettings settings) => settings switch
+    {
+        CCSharedLibrarySettings library => library.AdditionalLinkerInputs,
+        CCExecutableSettings program => program.AdditionalLinkerInputs,
+        _ => Files.None,
+    };
 }

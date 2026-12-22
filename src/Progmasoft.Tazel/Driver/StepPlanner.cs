@@ -24,7 +24,7 @@ internal sealed partial class Planner
         var products = new TargetProducts();
         var directory = $"{Layout.PackageOut(target)}/_steps/{target.Label.Name}";
         var stamp = $"{directory}.step";
-        var inputs = FileSets.Resolve(settings.Inputs, target.PackageDirectory, Layout.MainRoot, target.Place);
+        var inputs = FilesOf(target, settings.Inputs);
         var outputs = settings.Outputs.Select(output => $"{directory}/{output}").ToList();
         var dependencies = new Dictionary<string, string>(StringComparer.Ordinal);
         var prerequisites = new List<BuildAction>();
