@@ -317,8 +317,8 @@ public sealed class CadreCelesteWiringTests
         using var module = new TemporaryModule();
         module.Write("MODULE.csx", TemporaryModule.ModuleFile).Write("in.txt", "i").Write("out.txt", "o");
         Assert.Equal(["not in a module, so there is no graph to show"],
-            Cli.DumpCommands.GraphLines(Path.GetTempPath(), "summary", null));
-        Assert.Contains("a build writes it", Assert.Single(Cli.DumpCommands.GraphLines(module.Root, "summary", null)), StringComparison.Ordinal);
+            Cli.DumpCommands.GraphLines(Path.GetTempPath(), Cli.CadreCelesteDumpView.Summary, null));
+        Assert.Contains("a build writes it", Assert.Single(Cli.DumpCommands.GraphLines(module.Root, Cli.CadreCelesteDumpView.Summary, null)), StringComparison.Ordinal);
 
         var action = new BuildAction
         {
@@ -329,20 +329,20 @@ public sealed class CadreCelesteWiringTests
         await graph.RecordAsync(action, token);
         graph.Save();
 
-        var summary = Cli.DumpCommands.GraphLines(module.Root, "summary", null);
+        var summary = Cli.DumpCommands.GraphLines(module.Root, Cli.CadreCelesteDumpView.Summary, null);
         Assert.Contains(summary, line => line.StartsWith("graph: ", StringComparison.Ordinal) && line.EndsWith("graph.sqlite3", StringComparison.Ordinal));
         Assert.Contains("nodes:    4", summary);
         Assert.Contains("red:      1 (in the last command)", summary);
 
-        var counts = Cli.DumpCommands.GraphLines(module.Root, "count", null);
+        var counts = Cli.DumpCommands.GraphLines(module.Root, Cli.CadreCelesteDumpView.Count, null);
         Assert.Equal(["action: 1", "actionkey: 1", "file: 2"], counts.Skip(1));
 
-        var deps = Cli.DumpCommands.GraphLines(module.Root, "deps", "^action:");
+        var deps = Cli.DumpCommands.GraphLines(module.Root, Cli.CadreCelesteDumpView.Deps, "^action:");
         var line = Assert.Single(deps.Skip(1));
         Assert.StartsWith(ActionGraph.NodeOf(action).ToString(), line, StringComparison.Ordinal);
         Assert.Contains("in.txt", line, StringComparison.Ordinal);
 
-        Assert.Contains("not kept", Assert.Single(Cli.DumpCommands.GraphLines(module.Root, "funcgraph", null)), StringComparison.Ordinal);
+        Assert.Contains("not kept", Assert.Single(Cli.DumpCommands.GraphLines(module.Root, Cli.CadreCelesteDumpView.FuncGraph, null)), StringComparison.Ordinal);
     }
 
     [Fact]
