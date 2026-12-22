@@ -129,15 +129,8 @@ internal sealed class ProcessPluginHostTransport : IPluginHostTransport
             throw new PluginHostException($"{worker} is not there; Tazel runs plugins in tazel-plugin-host, which comes with it");
         }
 
-        var muxer = System.IO.Path.GetFullPath(System.IO.Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..",
-            OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
-        if (!File.Exists(muxer))
-        {
-            muxer = Environment.ProcessPath is { } self && System.IO.Path.GetFileNameWithoutExtension(self) == "dotnet"
-                ? self
-                : throw new PluginHostException($"the .NET host is not at {muxer}, so tazel-plugin-host cannot be started");
-        }
-
+        var muxer = Cli.DotnetHost.Find()
+            ?? throw new PluginHostException("the .NET host is not where the runtime is, so tazel-plugin-host cannot be started");
         return [muxer, "exec", worker];
     }
 

@@ -1,0 +1,20 @@
+<!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
+<!-- SPDX-License-Identifier: MIT -->
+<!-- The messages, clients and service bases of the Remote Execution API, for Tazel's client and its own server. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Canonique.Tazel.Reapi</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Net.Client" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="tazel" />
+    <InternalsVisibleTo Include="tazel-ferme" />
+    <InternalsVisibleTo Include="Canonique.Tazel.Tests" />
+    <InternalsVisibleTo Include="Canonique.Tazel.Benchmarks" />
+    <InternalsVisibleTo Include="Canonique.Tazel.Fuzz" />
+  </ItemGroup>
+</Project>

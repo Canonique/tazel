@@ -8,6 +8,7 @@ using System.Text;
 using Canonique.Tazel.Dsl.Build.Prelude;
 using Canonique.Tazel.Dsl.Common;
 using Canonique.Tazel.Label;
+using Canonique.Tazel.Dsl.Options;
 using Canonique.Tazel.Output;
 
 namespace Canonique.Tazel.Cli;
@@ -23,7 +24,7 @@ internal static class CommandLine
     /// <summary>The commands, as <c>tazel help</c> lists them.</summary>
     public static IReadOnlyList<string> Commands { get; } =
         ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "modules", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "custom", "exec",
-            "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "options", "custom-cmds", "envs", "tool", "ignore", "toolchain", "plugins", "login", "logout", "doc", "machine-readable"];
+            "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "options", "custom-cmds", "envs", "tool", "ignore", "toolchain", "ferme", "plugins", "login", "logout", "doc", "machine-readable"];
 
     private static readonly string[] Building = ["build", "run", "test", "coverage", "dist", "cquery", "aquery", "ide"];
     private static readonly string[] BuildSettingsScoped = [.. Building, "toolchain"];
@@ -57,6 +58,9 @@ internal static class CommandLine
         new("manifest", OptionKind.Value, null, "plugins"),
         new("sbom", OptionKind.Value, null, "plugins"),
         new("older-than", OptionKind.Value, null, "trash"),
+        new("options-file", OptionKind.Value, null, "ferme"),
+        .. FermeOptionsFile.Names.Select(name => new OptionSpec(name, OptionKind.Value, null, "ferme")),
+        new("scopes", OptionKind.Value, null, "ferme"),
         new("force", OptionKind.Flag, null, "new", "init"),
         new("list", OptionKind.Flag, null, "package"),
         new("allow-dirty", OptionKind.Flag, null, "package"),

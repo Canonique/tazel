@@ -26,6 +26,8 @@ cache = Cache.Define(new() {
 - `Read` takes results from the cache before an action runs; `Write` gives it the results of actions that ran here.
   A machine that only reads, such as a pull request build, never writes.
 
+Tazel has a cache server of its own, the [Ferme de Compilation](ferme.md), for a `grpcs://` address.
+
 ## S3 and Redis
 
 Tazel also keeps a remote cache in an S3 bucket or on a Redis server itself, with no proxy between. Results are signed

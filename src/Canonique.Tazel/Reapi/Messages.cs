@@ -11,7 +11,7 @@ using Rpc = Google.Rpc;
 namespace Canonique.Tazel.Reapi;
 
 // What Tazel reads of the messages of the Remote Execution API v2. The messages themselves are the classes generated
-// from the vendored .proto files (Reapi/Generated, Reapi/protos); these records hold the parts Tazel uses, checked as
+// from the vendored .proto files (Canonique.Tazel.Reapi); these records hold the parts Tazel uses, checked as
 // they are read, so the rest of Tazel never handles a generated class.
 
 /// <summary>A <c>Digest</c>: the SHA-256 of a blob, as lower-case hexadecimal, and its size.</summary>

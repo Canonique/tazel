@@ -77,15 +77,7 @@ internal sealed class FermeStore : IDisposable
         ArgumentNullException.ThrowIfNull(directory);
         ArgumentNullException.ThrowIfNull(limits);
         var full = Path.GetFullPath(directory);
-        if (OperatingSystem.IsWindows())
-        {
-            Directory.CreateDirectory(full);
-        }
-        else
-        {
-            Directory.CreateDirectory(full, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
+        MakeDirectory(full);
         FileStream held;
         try
         {
@@ -104,6 +96,19 @@ internal sealed class FermeStore : IDisposable
         {
             held.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>Makes <paramref name="directory"/>, which nobody else may look into, when it is not there.</summary>
+    public static void MakeDirectory(string directory)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(directory);
+        }
+        else
+        {
+            Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
     }
 

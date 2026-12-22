@@ -1,0 +1,128 @@
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Canonique.Tazel.FermeDeCompilation.Server;
+
+/// <summary>How a Ferme runs.</summary>
+internal sealed record FermeSettings
+{
+    /// <summary>4 MiB, as most servers of the API.</summary>
+    public const int DefaultMaxBatchBytes = 4 << 20;
+
+    /// <summary>The directory of the store and of the tokens.</summary>
+    public required string Directory { get; init; }
+
+    /// <summary>What the store may hold.</summary>
+    public required StoreLimits Limits { get; init; }
+
+    /// <summary>The instance name of the API every request has to carry; usually none.</summary>
+    public string Instance { get; init; } = "";
+
+    /// <summary>What a client without a token may do.</summary>
+    public Scopes Anonymous { get; init; }
+
+    /// <summary>The most bytes of blobs in one batch.</summary>
+    public int MaxBatchBytes { get; init; } = DefaultMaxBatchBytes;
+
+    /// <summary>How long an upload may say nothing.</summary>
+    public TimeSpan UploadIdle { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>The file of the tokens.</summary>
+    public string TokensPath => Path.Combine(Directory, "tokens");
+}
+
+/// <summary>The server of a Ferme.</summary>
+internal static class FermeServer
+{
+    // What the messages of a batch have beside the bytes of the blobs.
+    private const int MessageOverhead = 1 << 20;
+
+    /// <summary>
+    /// The server over <paramref name="store"/>, not started; <paramref name="listen"/> says where it listens.
+    /// </summary>
+    public static WebApplication Create(FermeSettings settings, FermeStore store, Action<IWebHostBuilder> listen)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(listen);
+        var builder = WebApplication.CreateSlimBuilder();
+        // Those of ASP.NET Core name clients by their addresses, which a Ferme does not keep.
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(static kestrel =>
+        {
+            kestrel.AddServerHeader = false;
+            // The limits are those of the messages and of the store; a blob streams for as long as it is large.
+            kestrel.Limits.MaxRequestBodySize = null;
+        });
+        // Between bind and listen nobody can connect yet, so nobody else ever reaches the socket.
+        builder.WebHost.UseSockets(static sockets => sockets.CreateBoundListenSocket = static endpoint =>
+        {
+            var socket = SocketTransportOptions.CreateDefaultBoundListenSocket(endpoint);
+            if (endpoint is UnixDomainSocketEndPoint && !OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(endpoint.ToString()!, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            return socket;
+        });
+        listen(builder.WebHost);
+        builder.Services.AddSingleton(settings);
+        builder.Services.AddSingleton(store);
+        builder.Services.AddSingleton(new TokenFile(settings.TokensPath));
+        builder.Services.AddSingleton<AccessInterceptor>();
+        builder.Services.AddGrpc(grpc =>
+        {
+            grpc.MaxReceiveMessageSize = settings.MaxBatchBytes + MessageOverhead;
+            grpc.MaxSendMessageSize = null;
+            grpc.Interceptors.Add<AccessInterceptor>();
+        });
+        var app = builder.Build();
+        app.MapGrpcService<CapabilitiesService>();
+        app.MapGrpcService<StorageService>();
+        app.MapGrpcService<ActionCacheService>();
+        app.MapGrpcService<ByteStreamService>();
+        return app;
+    }
+
+    /// <summary>
+    /// Makes the server listen at <paramref name="address"/>: <c>grpcs://host:port</c> with
+    /// <paramref name="tls"/>, <c>grpc://host:port</c> without TLS, or <c>grpc+unix:///path</c>.
+    /// </summary>
+    public static void Listen(KestrelServerOptions kestrel, Uri address, (X509Certificate2 Certificate, X509Certificate2Collection Chain)? tls)
+    {
+        ArgumentNullException.ThrowIfNull(kestrel);
+        ArgumentNullException.ThrowIfNull(address);
+        void Configure(ListenOptions options)
+        {
+            options.Protocols = HttpProtocols.Http2;
+            if (tls is { } files)
+            {
+                options.UseHttps(https => (https.ServerCertificate, https.ServerCertificateChain) = files);
+            }
+        }
+
+        if (address.Scheme == "grpc+unix")
+        {
+            kestrel.ListenUnixSocket(address.AbsolutePath, Configure);
+        }
+        else if (address.Host == "localhost")
+        {
+            kestrel.ListenLocalhost(address.Port, Configure);
+        }
+        else
+        {
+            kestrel.Listen(IPAddress.Parse(address.DnsSafeHost), address.Port, Configure);
+        }
+    }
+}

@@ -26,6 +26,9 @@ public enum ConfigurationFamily
 
     /// <summary><c>.tazelignore</c>.</summary>
     Ignore,
+
+    /// <summary><c>ferme_options.txt</c>.</summary>
+    Ferme,
 }
 
 /// <summary>

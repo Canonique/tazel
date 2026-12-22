@@ -7,7 +7,7 @@ using System.Collections.Generic;
 namespace Canonique.Tazel.FermeDeCompilation;
 
 /// <summary>Why a store refused something; the services answer each with a status of its own.</summary>
-public enum StoreRefusal
+internal enum StoreRefusal
 {
     /// <summary>Something else.</summary>
     None,
@@ -32,7 +32,7 @@ public enum StoreRefusal
 }
 
 /// <summary>A store refused something.</summary>
-public sealed class StoreException : Exception
+internal sealed class StoreException : Exception
 {
     /// <summary>A refusal and what to say about it.</summary>
     public StoreException(StoreRefusal refusal, string message, Exception? inner = null)

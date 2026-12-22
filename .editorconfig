@@ -25,7 +25,7 @@ dotnet_diagnostic.MA0006.severity = none
 # Method length is already enforced by Codacy/Lizard; keep MA0051 advisory.
 dotnet_diagnostic.MA0051.severity = suggestion
 
-[src/Canonique.Tazel/Reapi/Generated/**.cs]
+[src/Canonique.Tazel.Reapi/Generated/**.cs]
 generated_code = true
 
 [src/Canonique.Tazel/**.cs]

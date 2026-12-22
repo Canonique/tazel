@@ -10,11 +10,18 @@
     <TieredPGO>true</TieredPGO>
     <!-- [LibraryImport] (FileClone) generates unsafe marshalling code. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- tazel-ferme below needs the ASP.NET Core runtime; tazel itself must start without it. -->
+    <DisableTransitiveFrameworkReferences>true</DisableTransitiveFrameworkReferences>
+    <!-- Two versions of one library: tazel and tazel-ferme share a directory, so one of them would get the wrong one. -->
+    <MSBuildWarningsAsErrors>$(MSBuildWarningsAsErrors);MSB3277</MSBuildWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Canonique.Tazel.CadreCeleste/Canonique.Tazel.CadreCeleste.csproj" />
     <ProjectReference Include="../Canonique.Tazel.Dsl/Canonique.Tazel.Dsl.csproj" />
     <ProjectReference Include="../Canonique.Tazel.PluginApi/Canonique.Tazel.PluginApi.csproj" />
+    <ProjectReference Include="../Canonique.Tazel.Reapi/Canonique.Tazel.Reapi.csproj" />
+    <!-- tazel-ferme ships beside tazel as well, for tazel ferme. -->
+    <ProjectReference Include="../Canonique.Tazel.FermeDeCompilation/Canonique.Tazel.FermeDeCompilation.csproj" />
     <!-- tazel-plugin-host ships beside tazel, which starts it; Tazel never references its types. -->
     <ProjectReference Include="../Canonique.Tazel.PluginHost/Canonique.Tazel.PluginHost.csproj" />
   </ItemGroup>
