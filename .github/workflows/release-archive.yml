@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+# SPDX-License-Identifier: MIT
+
+# Builds Tazel's archive for one platform from the sources of a release's tag and keeps it as an artifact of the run.
+# release.yml calls it once for each platform.
+name: Release archive
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag of the release, such as tazel-0.1.0
+        required: true
+        type: string
+      os:
+        description: The runner to build on
+        required: true
+        type: string
+      rid:
+        description: The runtime identifier to build for, such as linux-x64
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  archive:
+    name: Archive
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ env.TAG }}
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          # The newest 10.0 SDK, with every security fix; global.json only sets the lowest one (10.0.100).
+          dotnet-version: 11.0.x
+          global-json-file: global.json
+
+      - name: Check the version
+        shell: bash
+        run: |
+          version=$(dotnet msbuild src/Canonique.Tazel -getProperty:Version)
+          test "tazel-$version" = "$TAG" || { echo "the tag $TAG is not tazel-$version" >&2; exit 1; }
+
+      # Framework-dependent: the archive runs on the .NET 10 runtime of the machine. ReadyToRun: the assemblies carry
+      # machine code for the RID beside their IL, so a command does not wait for the JIT to compile Tazel and its
+      # libraries first; on another runtime the IL runs as it is.
+      - name: Publish
+        shell: bash
+        env:
+          RID: ${{ inputs.rid }}
+        run: |
+          dotnet publish src/Canonique.Tazel -c Release -r "$RID" --self-contained false -p:PublishReadyToRun=true \
+            -o "artifacts/$TAG-$RID"
+          cd artifacts
+          if [[ "$RID" == win-* ]]; then
+            zip -qr "$TAG-$RID.zip" "$TAG-$RID"
+          else
+            tar -cJf "$TAG-$RID.tar.xz" "$TAG-$RID"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ inputs.rid }}
+          path: |
+            artifacts/*.tar.xz
+            artifacts/*.zip
+          if-no-files-found: error
+          retention-days: 7
