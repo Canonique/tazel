@@ -145,6 +145,59 @@ public sealed class ToolchainArchiveTests : IDisposable
         Assert.Contains("has no bin/clang", missing.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("..")]
+    [InlineData(".")]
+    [InlineData("")]
+    [InlineData("../elsewhere")]
+    [InlineData("t/../../elsewhere")]
+    [InlineData("<absolute>")]
+    [InlineData("gone")]
+    public void AMarkerThatNamesNoDirectoryOfTheArchiveIsNotFollowed(string marker)
+    {
+        var elsewhere = Path.Combine(_home, "Toolchains", "elsewhere");
+        Directory.CreateDirectory(elsewhere);
+        File.WriteAllText(Path.Combine(elsewhere, "tool"), "not from the archive");
+        var bytes = TarXz(("t/", null, null), ("t/tool", "from the archive", null));
+        var tool = Toolchain.Archive(Serve("t.tar.xz", bytes), Sha(bytes)).File("tool");
+        var path = ToolchainArchives.Resolve(tool, "test");
+        File.WriteAllText(Path.Combine(_home, "Toolchains", Sha(bytes), ".tazel-complete"), marker == "<absolute>" ? elsewhere : marker);
+
+        // The archive is fetched, checked and unpacked again.
+        Assert.Equal(path, ToolchainArchives.Resolve(tool, "test"));
+        Assert.Equal("from the archive", File.ReadAllText(path));
+        Assert.Equal(2, _requests);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("../elsewhere")]
+    [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    public void WhatIsNoSha256NamesNothingInTheStore(string sha256)
+    {
+        var error = Assert.Throws<ProjectException>(() => ToolchainArchives.Ensure(sha256, _base + "t.tar.xz", "test"));
+        Assert.Contains("is not the SHA-256", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, _requests);
+    }
+
+    [Fact]
+    public void ALinkInPlaceOfTheUnpackedDirectoryIsNotFollowed()
+    {
+        var elsewhere = Path.Combine(_home, "elsewhere");
+        Directory.CreateDirectory(elsewhere);
+        File.WriteAllText(Path.Combine(elsewhere, "tool"), "not from the archive");
+        var bytes = TarXz(("t/", null, null), ("t/tool", "from the archive", null));
+        var tool = Toolchain.Archive(Serve("t.tar.xz", bytes), Sha(bytes)).File("tool");
+        var path = ToolchainArchives.Resolve(tool, "test");
+        Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        Directory.CreateSymbolicLink(Path.GetDirectoryName(path)!, elsewhere);
+
+        Assert.Equal(path, ToolchainArchives.Resolve(tool, "test"));
+        Assert.Equal("from the archive", File.ReadAllText(path));
+        // Making room for the archive removed the link, not what it led to.
+        Assert.Equal("not from the archive", File.ReadAllText(Path.Combine(elsewhere, "tool")));
+    }
+
     [Fact]
     public void AnArchiveThatIsNotItsSha256IsNeverUnpacked()
     {

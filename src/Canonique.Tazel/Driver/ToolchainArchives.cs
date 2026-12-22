@@ -60,8 +60,14 @@ internal static class ToolchainArchives
     /// <summary>The top directory of the archive <paramref name="sha256"/>, fetched from <paramref name="url"/> if needed.</summary>
     public static string Ensure(string sha256, string url, string place)
     {
+        // Resolve has checked it; it names a directory of the store, so it is checked here too, whoever asks.
+        if (!ToolchainArchiveReference.IsSha256(sha256))
+        {
+            throw new ProjectException($"{place}: '{sha256}' is not the SHA-256 of a toolchain archive");
+        }
+
         var store = Path.Combine(TazelHome.Directory(), "Toolchains");
-        var destination = Path.Combine(store, sha256);
+        var destination = Path.Combine(store, Path.GetFileName(sha256));
         if (TopOf(destination) is { } done)
         {
             return done;
@@ -100,6 +106,8 @@ internal static class ToolchainArchives
         }
     }
 
+    // The top directory the marker names, or null when there is no whole toolchain: a marker that names anything but a
+    // directory of destination is not Tazel's, and the archive is fetched and checked again.
     private static string? TopOf(string destination)
     {
         var marker = Path.Combine(destination, Marker);
@@ -108,8 +116,15 @@ internal static class ToolchainArchives
             return null;
         }
 
-        var top = Path.Combine(destination, File.ReadAllText(marker).Trim());
-        return Directory.Exists(top) ? top : null;
+        var name = File.ReadAllText(marker).Trim();
+        if (name.Length == 0 || name == "." || name == ".." || name != Path.GetFileName(name))
+        {
+            return null;
+        }
+
+        // Unpacking makes a directory of the store; a link in its place leads to files nobody checked.
+        var top = new DirectoryInfo(Path.Combine(destination, name));
+        return top.Exists && top.LinkTarget is null ? top.FullName : null;
     }
 
     private static FileStream Acquire(string file)
