@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Canonique.Tazel.CadreCeleste/Canonique.Tazel.CadreCeleste.csproj" />
     <Project Path="src/Canonique.Tazel.Dsl/Canonique.Tazel.Dsl.csproj" />
+    <Project Path="src/Canonique.Tazel.FermeDeCompilation/Canonique.Tazel.FermeDeCompilation.csproj" />
     <Project Path="src/Canonique.Tazel/Canonique.Tazel.csproj" />
     <Project Path="src/Canonique.Tazel.Guest/Canonique.Tazel.Guest.csproj" />
     <Project Path="src/Canonique.Tazel.Packaging/Canonique.Tazel.Packaging.csproj" />
