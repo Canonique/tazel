@@ -18,17 +18,17 @@ internal sealed class LogCommands(Reporter reporter, string workingDirectory, Ve
         ["out", "build", "testlogs", "coverage", "zig-cache", "package", "downloads", Project.ScriptCache.Directory];
 
     /// <summary>Dispatches one <c>tazel log &lt;action&gt;</c> subcommand.</summary>
-    public int Run(string action, string? argument = null) => action switch
+    public int Run(LogAction action, string? argument = null) => action switch
     {
-        "why" => Why(argument ?? throw new CommandLineException("tazel log why takes one target label")),
-        "workspace" => Workspace(),
-        "cache" => Cache(),
-        "daemon" => Daemon(),
-        "registries" => Registries(),
-        "what-ran" => WhatRan(failedOnly: false),
-        "what-failed" => WhatRan(failedOnly: true),
-        "what-up" => WhatUp(),
-        "snoop" => Snoop(),
+        LogAction.Why => Why(argument ?? throw new CommandLineException("tazel log why takes one target label")),
+        LogAction.Workspace => Workspace(),
+        LogAction.Cache => Cache(),
+        LogAction.Daemon => Daemon(),
+        LogAction.Registries => Registries(),
+        LogAction.WhatRan => WhatRan(failedOnly: false),
+        LogAction.WhatFailed => WhatRan(failedOnly: true),
+        LogAction.WhatUp => WhatUp(),
+        LogAction.Snoop => Snoop(),
         _ => throw new CommandLineException($"tazel log has no '{action}'"),
     };
 

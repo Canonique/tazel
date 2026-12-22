@@ -35,28 +35,50 @@ internal static class QueryOutput
         "maxrank",
     ];
 
-    private static readonly Dictionary<string, Action<Reporter, IReadOnlyList<ProjectTarget>, string?>> Formatters =
-        new(StringComparer.Ordinal)
+    private static readonly Dictionary<QueryFormat, Action<Reporter, IReadOnlyList<ProjectTarget>, string?>> Formatters =
+        new()
         {
-            ["label"] = (r, t, c) => WriteEach(r, t, x => FormatLabel(x, c)),
-            ["labelkind"] = (r, t, c) => WriteEach(r, t, x => $"{Query.KindOf(x)} {FormatLabel(x, c)}"),
-            ["package"] = (r, t, _) => WritePackages(r, t),
-            ["location"] = (r, t, c) => WriteEach(r, t, x => $"{x.Place}: {Query.KindOf(x)} {FormatLabel(x, c)}"),
-            ["graph"] = (r, t, _) => WriteGraph(r, t),
-            ["xml"] = WriteXml,
-            ["minrank"] = (r, t, _) => WriteRanks(r, t, max: false),
-            ["maxrank"] = (r, t, _) => WriteRanks(r, t, max: true),
-            ["proto"] = WriteJsonTargets,
-            ["streamedproto"] = WriteJsonTargets,
-            ["streamed-jsonproto"] = WriteJsonTargets,
-            ["csx"] = (r, t, _) => WriteCsxTargets(r, t),
-            ["C#"] = (r, t, _) => WriteCsxTargets(r, t),
-            ["build"] = (r, t, _) => WriteCsxTargets(r, t),
+            [QueryFormat.Label] = (r, t, c) => WriteEach(r, t, x => FormatLabel(x, c)),
+            [QueryFormat.LabelKind] = (r, t, c) => WriteEach(r, t, x => $"{Query.KindOf(x)} {FormatLabel(x, c)}"),
+            [QueryFormat.Package] = (r, t, _) => WritePackages(r, t),
+            [QueryFormat.Location] = (r, t, c) => WriteEach(r, t, x => $"{x.Place}: {Query.KindOf(x)} {FormatLabel(x, c)}"),
+            [QueryFormat.Graph] = (r, t, _) => WriteGraph(r, t),
+            [QueryFormat.Xml] = WriteXml,
+            [QueryFormat.MinRank] = (r, t, _) => WriteRanks(r, t, max: false),
+            [QueryFormat.MaxRank] = (r, t, _) => WriteRanks(r, t, max: true),
+            [QueryFormat.Proto] = WriteJsonTargets,
+            [QueryFormat.StreamedProto] = WriteJsonTargets,
+            [QueryFormat.StreamedJsonProto] = WriteJsonTargets,
+            [QueryFormat.Csx] = (r, t, _) => WriteCsxTargets(r, t),
+            [QueryFormat.CSharp] = (r, t, _) => WriteCsxTargets(r, t),
+            [QueryFormat.Build] = (r, t, _) => WriteCsxTargets(r, t),
         };
+
+    private static readonly Dictionary<string, QueryFormat> FormatsByName = new(StringComparer.Ordinal)
+    {
+        ["label"] = QueryFormat.Label,
+        ["labelkind"] = QueryFormat.LabelKind,
+        ["build"] = QueryFormat.Build,
+        ["package"] = QueryFormat.Package,
+        ["location"] = QueryFormat.Location,
+        ["graph"] = QueryFormat.Graph,
+        ["xml"] = QueryFormat.Xml,
+        ["proto"] = QueryFormat.Proto,
+        ["streamedproto"] = QueryFormat.StreamedProto,
+        ["streamed-jsonproto"] = QueryFormat.StreamedJsonProto,
+        ["csx"] = QueryFormat.Csx,
+        ["C#"] = QueryFormat.CSharp,
+        ["minrank"] = QueryFormat.MinRank,
+        ["maxrank"] = QueryFormat.MaxRank,
+    };
+
+    /// <summary>Parses a <c>--output</c> format name into a strongly typed <see cref="QueryFormat"/>.</summary>
+    public static bool TryParseFormat(string text, out QueryFormat format) =>
+        FormatsByName.TryGetValue(text, out format);
 
     /// <summary>Writes formatted target results for <c>query</c> or <c>cquery</c>.</summary>
     public static void WriteTargets(
-        Reporter reporter, IReadOnlyList<ProjectTarget> targets, string format, string? configuration)
+        Reporter reporter, IReadOnlyList<ProjectTarget> targets, QueryFormat format, string? configuration)
     {
         if (!Formatters.TryGetValue(format, out var write))
         {
@@ -84,12 +106,12 @@ internal static class QueryOutput
 
     /// <summary>Writes one <c>aquery</c> action in the requested format.</summary>
     public static void WriteAction(
-        Reporter reporter, BuildAction action, ProjectTarget target, string configuration, string format)
+        Reporter reporter, BuildAction action, ProjectTarget target, string configuration, QueryFormat format)
     {
         var command = action.Work is null
             ? Reporter.Quote(action.Command)
             : "(in Tazel) " + string.Join(' ', action.Command);
-        if (format is "streamed-jsonproto" or "proto" or "streamedproto")
+        if (format is QueryFormat.StreamedJsonProto or QueryFormat.Proto or QueryFormat.StreamedProto)
         {
             var payload = new
             {

@@ -12,24 +12,24 @@ namespace Progmasoft.Tazel.Tests;
 public sealed class QueryOutputTests
 {
     [Theory]
-    [InlineData("label")]
-    [InlineData("labelkind")]
-    [InlineData("build")]
-    [InlineData("package")]
-    [InlineData("location")]
-    [InlineData("graph")]
-    [InlineData("xml")]
-    [InlineData("proto")]
-    [InlineData("streamedproto")]
-    [InlineData("streamed-jsonproto")]
-    [InlineData("csx")]
-    [InlineData("C#")]
-    [InlineData("minrank")]
-    [InlineData("maxrank")]
-    public void CommandLineAcceptsAllQueryOutputFormats(string format)
+    [InlineData("label", nameof(QueryFormat.Label))]
+    [InlineData("labelkind", nameof(QueryFormat.LabelKind))]
+    [InlineData("build", nameof(QueryFormat.Build))]
+    [InlineData("package", nameof(QueryFormat.Package))]
+    [InlineData("location", nameof(QueryFormat.Location))]
+    [InlineData("graph", nameof(QueryFormat.Graph))]
+    [InlineData("xml", nameof(QueryFormat.Xml))]
+    [InlineData("proto", nameof(QueryFormat.Proto))]
+    [InlineData("streamedproto", nameof(QueryFormat.StreamedProto))]
+    [InlineData("streamed-jsonproto", nameof(QueryFormat.StreamedJsonProto))]
+    [InlineData("csx", nameof(QueryFormat.Csx))]
+    [InlineData("C#", nameof(QueryFormat.CSharp))]
+    [InlineData("minrank", nameof(QueryFormat.MinRank))]
+    [InlineData("maxrank", nameof(QueryFormat.MaxRank))]
+    public void CommandLineAcceptsAllQueryOutputFormats(string format, string expectedName)
     {
         var cmd = Assert.IsType<QueryCommand>(CommandLine.Parse(["query", "//...", "--output", format]));
-        Assert.Equal(format, cmd.Format);
+        Assert.Equal(Enum.Parse<QueryFormat>(expectedName), cmd.Format);
     }
 
     [Theory]

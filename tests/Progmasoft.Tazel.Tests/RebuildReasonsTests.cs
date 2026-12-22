@@ -166,7 +166,7 @@ public sealed class RebuildReasonsTests
     public void LogWhyParsesItsLabel()
     {
         var command = Assert.IsType<LogCommand>(CommandLine.Parse(["log", "why", "//app:greeter"]));
-        Assert.Equal("why", command.Action);
+        Assert.Equal(LogAction.Why, command.Action);
         Assert.Equal("//app:greeter", command.Argument);
     }
 
