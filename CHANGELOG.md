@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- A toolchain store whose marker does not name the top directory of its own archive is not used: the archive is fetched and
+  checked against its SHA-256 again.
 - **Breaking:** Tazel's namespaces, assemblies and NuGet packages are named `Canonique.Tazel.*` instead of
   `Progmasoft.Tazel.*`. The packages continue the version sequence. Project files with the old name keep working through
   0.8.x and 0.9.x with a warning, and `tazel limited-time C#` rewrites them; the old name is removed in 1.0.0. A plugin

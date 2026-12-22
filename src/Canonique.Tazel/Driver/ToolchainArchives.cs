@@ -100,6 +100,8 @@ internal static class ToolchainArchives
         }
     }
 
+    // The top directory the marker names, or null when there is no whole toolchain: a marker that names anything but a
+    // directory of destination is not Tazel's, and the archive is fetched and checked again.
     private static string? TopOf(string destination)
     {
         var marker = Path.Combine(destination, Marker);
@@ -108,8 +110,9 @@ internal static class ToolchainArchives
             return null;
         }
 
-        var top = Path.Combine(destination, File.ReadAllText(marker).Trim());
-        return Directory.Exists(top) ? top : null;
+        var name = File.ReadAllText(marker).Trim();
+        var top = Path.Combine(destination, Path.GetFileName(name));
+        return name.Length > 0 && name == Path.GetFileName(name) && name is not ("." or "..") && Directory.Exists(top) ? top : null;
     }
 
     private static FileStream Acquire(string file)

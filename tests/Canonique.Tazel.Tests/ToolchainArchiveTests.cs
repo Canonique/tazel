@@ -145,6 +145,29 @@ public sealed class ToolchainArchiveTests : IDisposable
         Assert.Contains("has no bin/clang", missing.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("..")]
+    [InlineData(".")]
+    [InlineData("")]
+    [InlineData("../elsewhere")]
+    [InlineData("t/../../elsewhere")]
+    [InlineData("<absolute>")]
+    public void AMarkerThatNamesNoDirectoryOfTheArchiveIsNotFollowed(string marker)
+    {
+        var elsewhere = Path.Combine(_home, "Toolchains", "elsewhere");
+        Directory.CreateDirectory(elsewhere);
+        File.WriteAllText(Path.Combine(elsewhere, "tool"), "not from the archive");
+        var bytes = TarXz(("t/", null, null), ("t/tool", "from the archive", null));
+        var tool = Toolchain.Archive(Serve("t.tar.xz", bytes), Sha(bytes)).File("tool");
+        var path = ToolchainArchives.Resolve(tool, "test");
+        File.WriteAllText(Path.Combine(_home, "Toolchains", Sha(bytes), ".tazel-complete"), marker == "<absolute>" ? elsewhere : marker);
+
+        // The archive is fetched, checked and unpacked again.
+        Assert.Equal(path, ToolchainArchives.Resolve(tool, "test"));
+        Assert.Equal("from the archive", File.ReadAllText(path));
+        Assert.Equal(2, _requests);
+    }
+
     [Fact]
     public void AnArchiveThatIsNotItsSha256IsNeverUnpacked()
     {
