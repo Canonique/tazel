@@ -10,6 +10,7 @@
     <Project Path="src/Canonique.Tazel.PluginHost/Canonique.Tazel.PluginHost.csproj" />
     <Project Path="src/Canonique.Tazel.PluginSdk/Canonique.Tazel.PluginSdk.csproj" />
     <Project Path="src/Canonique.Tazel.PluginTemplates/Canonique.Tazel.PluginTemplates.csproj" />
+    <Project Path="src/Canonique.Tazel.Reapi/Canonique.Tazel.Reapi.csproj" />
     <Project Path="src/Canonique.Tazel.Portal.ModulesProtocol/Canonique.Tazel.Portal.ModulesProtocol.csproj" />
     <Project Path="src/Canonique.Tazel.Portal.PluginsProtocol/Canonique.Tazel.Portal.PluginsProtocol.csproj" />
   </Folder>

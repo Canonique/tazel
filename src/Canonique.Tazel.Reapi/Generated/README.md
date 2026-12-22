@@ -19,8 +19,8 @@ To regenerate them after updating the `.proto` files, build a throwaway project 
     <PackageReference Include="Grpc.Tools" Version="2.86.0" PrivateAssets="all" />
     <PackageReference Include="Google.Protobuf" Version="3.36.2" />
     <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
-    <Protobuf Include="<repository>/src/Canonique.Tazel/Reapi/protos/**/*.proto"
-              ProtoRoot="<repository>/src/Canonique.Tazel/Reapi/protos"
+    <Protobuf Include="<repository>/src/Canonique.Tazel.Reapi/protos/**/*.proto"
+              ProtoRoot="<repository>/src/Canonique.Tazel.Reapi/protos"
               GrpcServices="Both" Access="Internal" OutputDir="$(MSBuildProjectDirectory)/out" CompileOutputs="true" />
   </ItemGroup>
 </Project>

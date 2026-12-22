@@ -15,6 +15,7 @@
     <ProjectReference Include="../Canonique.Tazel.CadreCeleste/Canonique.Tazel.CadreCeleste.csproj" />
     <ProjectReference Include="../Canonique.Tazel.Dsl/Canonique.Tazel.Dsl.csproj" />
     <ProjectReference Include="../Canonique.Tazel.PluginApi/Canonique.Tazel.PluginApi.csproj" />
+    <ProjectReference Include="../Canonique.Tazel.Reapi/Canonique.Tazel.Reapi.csproj" />
     <!-- tazel-plugin-host ships beside tazel, which starts it; Tazel never references its types. -->
     <ProjectReference Include="../Canonique.Tazel.PluginHost/Canonique.Tazel.PluginHost.csproj" />
   </ItemGroup>
