@@ -904,11 +904,6 @@ public sealed class GraphEngine
             if (pruned)
             {
                 Interlocked.Increment(ref _prunedEvaluations);
-                // The nodes above stay green and hold the previous value: everybody keeps the same object.
-                if (previous!.ValuePresent)
-                {
-                    value = previous.Value;
-                }
             }
 
             var updated = new NodeRecord
@@ -916,7 +911,8 @@ public sealed class GraphEngine
                 Id = id,
                 IsInput = false,
                 Unknown = false,
-                Value = value,
+                // The nodes above a pruned node stay green and hold its previous value: everybody keeps the same object.
+                Value = pruned && previous!.ValuePresent ? previous.Value : value,
                 ValuePresent = error is null,
                 Error = error,
                 Hash = hash,

@@ -119,18 +119,24 @@ internal static class PlanInputs
         {
             case null:
                 text.Append('~');
-                return;
+                break;
             case string word:
                 Field(text, word);
-                return;
+                break;
             case bool or Enum:
                 Field(text, value.ToString()!);
-                return;
+                break;
             case IFormattable plain when !KnownAssemblies.Contains(value.GetType().Assembly):
                 Field(text, plain.ToString(null, CultureInfo.InvariantCulture));
-                return;
+                break;
+            default:
+                AppendObject(text, value, above);
+                break;
         }
+    }
 
+    private static void AppendObject(StringBuilder text, object value, HashSet<object> above)
+    {
         // A constraint setting names its default value, which names the setting.
         if (!value.GetType().IsValueType && !above.Add(value))
         {
