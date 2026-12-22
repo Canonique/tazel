@@ -80,9 +80,11 @@ internal static class PluginPackages
             : api.Major == ApiVersion.Major && api.Minor <= ApiVersion.Minor;
         if (!compatible)
         {
+            // The packages of the plugin API are named Canonique.Tazel since 0.8.0.
+            var package = api < new Version(0, 8) ? "Progmasoft.Tazel.PluginApi" : "Canonique.Tazel.PluginApi";
             throw new ProjectException(
-                $"{shown} was built against Canonique.Tazel.PluginApi {api.ToString(3)}, and this Tazel has " +
-                $"{ApiVersion.ToString(3)}");
+                $"{shown} was built against {package} {api.ToString(3)}, and this Tazel has Canonique.Tazel.PluginApi " +
+                $"{ApiVersion.ToString(3)}; build it again with Canonique.Tazel.PluginSdk {ApiVersion.ToString(3)}");
         }
     }
 

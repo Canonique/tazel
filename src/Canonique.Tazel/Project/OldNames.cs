@@ -5,6 +5,7 @@ using System;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Canonique.Tazel.Project;
@@ -25,12 +26,24 @@ internal static class OldNames
     public static bool In(string code)
     {
         ArgumentNullException.ThrowIfNull(code);
-        return code.Contains(Before + ".Tazel", StringComparison.Ordinal);
+        for (var at = code.IndexOf(Before, StringComparison.Ordinal); at >= 0;
+             at = code.IndexOf(Before, at + Before.Length, StringComparison.Ordinal))
+        {
+            // C# allows white space around the dot of a name.
+            var rest = code.AsSpan(at + Before.Length).TrimStart();
+            if (rest.StartsWith(".") && rest[1..].TrimStart().StartsWith("Tazel", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
     /// <paramref name="code"/> with <c>Progmasoft.Tazel</c> written as <c>Canonique.Tazel</c> wherever it is a name of the
-    /// code; strings and comments stay as they are. No line moves.
+    /// code; strings, comments and a member <c>Tazel</c> of something the file itself calls <c>Progmasoft</c> stay as they
+    /// are. No line moves.
     /// </summary>
     public static string Rewrite(string code)
     {
@@ -40,8 +53,11 @@ internal static class OldNames
         }
 
         var root = CSharpSyntaxTree.ParseText(code, CSharpParseOptions.Default.WithKind(SourceCodeKind.Script)).GetRoot();
-        var changes = root.DescendantTokens()
-            .Where(token => token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == Before &&
+        var named = root.DescendantTokens().Where(token => token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == Before).ToList();
+        // An identifier that is not a use of a name declares one: a variable, a parameter, a method.
+        var declared = named.Exists(token => token.Parent is not IdentifierNameSyntax);
+        var changes = named
+            .Where(token => !(declared && token.Parent?.Parent is MemberAccessExpressionSyntax) &&
                 !token.GetPreviousToken().IsKind(SyntaxKind.DotToken) &&
                 token.GetNextToken() is var dot && dot.IsKind(SyntaxKind.DotToken) && dot.GetNextToken().ValueText == "Tazel")
             .Select(token => new TextChange(token.Span, Now));

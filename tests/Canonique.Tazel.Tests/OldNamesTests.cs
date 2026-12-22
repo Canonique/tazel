@@ -7,6 +7,7 @@ using System;
 using System.IO;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
+using Canonique.Tazel.Packaging;
 using Canonique.Tazel.Project;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -49,6 +50,26 @@ public sealed class OldNamesTests
                 var other = Progmasoft.LibZstd.Name + mine.Progmasoft.Tazel;
                 """));
 
+        // A name with space around its dot is found also when no other is in the file.
+        Assert.True(OldNames.In("using Progmasoft\n    . Tazel.Dsl;"));
+        Assert.Equal("using Canonique\n    . Tazel.Dsl;", OldNames.Rewrite("using Progmasoft\n    . Tazel.Dsl;"));
+
+        // What the file itself calls Progmasoft keeps its member, and a type is still a type.
+        Assert.Equal(
+            """
+            using Canonique.Tazel.Dsl.Common;
+            var Progmasoft = new { Tazel = 1 };
+            Canonique.Tazel.Dsl.DslException? error = null;
+            System.Console.WriteLine(Progmasoft.Tazel);
+            """,
+            OldNames.Rewrite(
+                """
+                using Progmasoft.Tazel.Dsl.Common;
+                var Progmasoft = new { Tazel = 1 };
+                Progmasoft.Tazel.Dsl.DslException? error = null;
+                System.Console.WriteLine(Progmasoft.Tazel);
+                """));
+
         const string current = "using Canonique.Tazel.Dsl.Common;";
         Assert.Same(current, OldNames.Rewrite(current));
     }
@@ -81,6 +102,49 @@ public sealed class OldNamesTests
         var (after, quiet) = await module.TazelAsync(".", "build", mode, "//...");
         Assert.True(after == 0, quiet);
         Assert.DoesNotContain("Progmasoft", quiet, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AModuleOfSomebodyElseWithTheOldNameBuildsWithoutAWarning()
+    {
+        using var library = new TemporaryModule()
+            .Write("MODULE.csx", OldModule)
+            .Write("BUILD.csx", """
+                using Progmasoft.Tazel.Dsl.Build.Prelude;
+                CC.StaticLibrary("lib", new() { Sources = ["lib.c"], Visibility = Visibility.Public });
+                """)
+            .Write("lib.c", "int lib(void) { return 0; }\n");
+        var (packaged, said) = await library.TazelAsync(".", "package");
+        Assert.True(packaged == 0, said);
+        var archive = Path.Combine(library.Root, ".tazel", "package", "com.example.sample-0.1.0.tazel.tar.xz");
+
+        using var app = new TemporaryModule();
+        Directory.CreateDirectory(Path.Combine(app.Root, "deps"));
+        File.Copy(archive, Path.Combine(app.Root, "deps", "lib.tazel.tar.xz"));
+        app.Write("MODULE.csx", TemporaryModule.ModuleFile.Replace("sample", "app", StringComparison.Ordinal) + $$"""
+
+                dependencies = Dependencies.Define(LocalModule.From(new() { Name = "lib", Include = "deps/lib.tazel.tar.xz", Sha256 = "{{Archive.Sha256Sums.Sha256(archive)}}" }));
+                """)
+            .Write("BUILD.csx", """
+                using Canonique.Tazel.Dsl.Build.Prelude;
+                CC.StaticLibrary("app", new() { Sources = ["app.c"], Depends = ["@lib//:lib"] });
+                """)
+            .Write("app.c", "int app(void) { return 0; }\n");
+
+        var (status, output) = await app.TazelAsync(".", "build", "//:app");
+        Assert.True(status == 0, output);
+        Assert.DoesNotContain("Progmasoft", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("0.5.0", "Progmasoft.Tazel.PluginApi 0.5.0")]
+    [InlineData("0.99.0", "Canonique.Tazel.PluginApi 0.99.0")]
+    public void AManifestOfAnotherApiSaysHowToBuildThePluginAgain(string api, string named)
+    {
+        var manifest = new TazelPluginManifest("com.example", "example", "1.0.0", api, "Example.dll");
+        var error = Assert.Throws<ProjectException>(() => PluginPackages.CheckApi(manifest, "example.tazelplugin"));
+        Assert.Contains($"was built against {named}", error.Message, StringComparison.Ordinal);
+        Assert.Contains("build it again with Canonique.Tazel.PluginSdk", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
