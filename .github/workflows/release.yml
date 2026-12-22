@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+# SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 # SPDX-License-Identifier: MIT
 
 # Runs when a GitHub release of Tazel is published: builds Tazel for each platform, attaches the archives and their
@@ -35,64 +36,31 @@ jobs:
   build:
     name: Build (${{ matrix.rid }})
     if: startsWith(github.event.release.tag_name || inputs.tag, 'tazel-')
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
     strategy:
       fail-fast: true
       matrix:
-        include:
-          - { os: ubuntu-26.04, rid: linux-x64 }
-          - { os: ubuntu-26.04, rid: linux-arm64 }
-          - { os: ubuntu-26.04, rid: linux-musl-x64 }
-          - { os: ubuntu-26.04, rid: linux-musl-arm64 }
-          - { os: ubuntu-26.04, rid: win-x64 }
-          - { os: ubuntu-26.04, rid: win-arm64 }
-          # On macOS, so that the SDK signs the launcher, which arm64 Macs require.
-          - { os: macos-15, rid: osx-arm64 }
-          - { os: macos-15, rid: osx-x64 }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: refs/tags/${{ env.TAG }}
+        rid: [linux-x64, linux-arm64, linux-musl-x64, linux-musl-arm64, win-x64, win-arm64]
+    uses: $/.github/workflows/release-archive.yml
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
+      os: ubuntu-26.04
+      rid: ${{ matrix.rid }}
 
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          # The newest 10.0 SDK, with every security fix; global.json only sets the lowest one (10.0.100).
-          dotnet-version: 11.0.x
-          global-json-file: global.json
-
-      - name: Check the version
-        shell: bash
-        run: |
-          version=$(dotnet msbuild src/Canonique.Tazel -getProperty:Version)
-          test "tazel-$version" = "$TAG" || { echo "the tag $TAG is not tazel-$version" >&2; exit 1; }
-
-      # Framework-dependent: the archive runs on the .NET 10 runtime of the machine. ReadyToRun: the assemblies carry
-      # machine code for the RID beside their IL, so a command does not wait for the JIT to compile Tazel and its
-      # libraries first; on another runtime the IL runs as it is.
-      - name: Publish
-        shell: bash
-        env:
-          RID: ${{ matrix.rid }}
-        run: |
-          dotnet publish src/Canonique.Tazel -c Release -r "$RID" --self-contained false -p:PublishReadyToRun=true \
-            -o "artifacts/$TAG-$RID"
-          cd artifacts
-          if [[ "$RID" == win-* ]]; then
-            zip -qr "$TAG-$RID.zip" "$TAG-$RID"
-          else
-            tar -cJf "$TAG-$RID.tar.xz" "$TAG-$RID"
-          fi
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: archive-${{ matrix.rid }}
-          path: |
-            artifacts/*.tar.xz
-            artifacts/*.zip
-          if-no-files-found: error
-          retention-days: 7
+  # Apart from the others: GitHub can be out of macOS machines for hours, and the other archives and the NuGet packages
+  # do not wait for one. When a job here ends without a machine, "Re-run failed jobs" adds the archives later.
+  # On macOS, so that the SDK signs the launcher, which arm64 Macs require.
+  build-macos:
+    name: Build (${{ matrix.rid }})
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'tazel-')
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [osx-arm64, osx-x64]
+    uses: $/.github/workflows/release-archive.yml
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
+      os: macos-15
+      rid: ${{ matrix.rid }}
 
   attach:
     name: Attach
@@ -121,6 +89,35 @@ jobs:
           sha256sum -- *.tar.xz *.zip > "$TAG.sha256sums"
           # The options come before --: what follows it are the files, whatever their names.
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber -- *.tar.xz *.zip "$TAG.sha256sums"
+
+  # After attach, so that the sums it writes, which name every archive, are the last ones.
+  attach-macos:
+    name: Attach (macOS)
+    needs: [attach, build-macos]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # to attach the archives to the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ env.TAG }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          path: artifacts/release
+          merge-multiple: true
+
+      - name: Attach the macOS archives and the sums of all
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd artifacts/release
+          sha256sum -- *.tar.xz *.zip > "$TAG.sha256sums"
+          # The options come before --: what follows it are the files, whatever their names.
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber -- *-osx-*.tar.xz "$TAG.sha256sums"
 
   nuget:
     name: Publish the NuGet packages
