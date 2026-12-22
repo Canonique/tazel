@@ -169,6 +169,24 @@ public sealed class ToolchainArchiveTests : IDisposable
     }
 
     [Fact]
+    public void ALinkInPlaceOfTheUnpackedDirectoryIsNotFollowed()
+    {
+        var elsewhere = Path.Combine(_home, "elsewhere");
+        Directory.CreateDirectory(elsewhere);
+        File.WriteAllText(Path.Combine(elsewhere, "tool"), "not from the archive");
+        var bytes = TarXz(("t/", null, null), ("t/tool", "from the archive", null));
+        var tool = Toolchain.Archive(Serve("t.tar.xz", bytes), Sha(bytes)).File("tool");
+        var path = ToolchainArchives.Resolve(tool, "test");
+        Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        Directory.CreateSymbolicLink(Path.GetDirectoryName(path)!, elsewhere);
+
+        Assert.Equal(path, ToolchainArchives.Resolve(tool, "test"));
+        Assert.Equal("from the archive", File.ReadAllText(path));
+        // Making room for the archive removed the link, not what it led to.
+        Assert.Equal("not from the archive", File.ReadAllText(Path.Combine(elsewhere, "tool")));
+    }
+
+    [Fact]
     public void AnArchiveThatIsNotItsSha256IsNeverUnpacked()
     {
         var bytes = TarXz(("t/", null, null), ("t/tool", "x", null));

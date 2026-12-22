@@ -111,8 +111,14 @@ internal static class ToolchainArchives
         }
 
         var name = File.ReadAllText(marker).Trim();
-        var top = Path.Combine(destination, Path.GetFileName(name));
-        return name.Length > 0 && name == Path.GetFileName(name) && name is not ("." or "..") && Directory.Exists(top) ? top : null;
+        if (name is "" or "." or ".." || name != Path.GetFileName(name))
+        {
+            return null;
+        }
+
+        // Unpacking makes a directory of the store; a link in its place leads to files nobody checked.
+        var top = new DirectoryInfo(Path.Combine(destination, name));
+        return top is { Exists: true, LinkTarget: null } ? top.FullName : null;
     }
 
     private static FileStream Acquire(string file)
