@@ -235,18 +235,15 @@ public sealed class WorkingSet
             return CoversWholeModule;
         }
 
-        var normalized = TryNormalizeRelative(path, moduleRoot);
-        if (normalized is null)
-        {
-            return false;
-        }
+        return TryNormalizeRelative(path, moduleRoot) is { } normalized && ContainsName(normalized);
+    }
 
+    /// <summary><see cref="ContainsPath"/> of an active working set, for a name that is already canonical.</summary>
+    internal bool ContainsName(string name)
+    {
         foreach (var entry in Entries)
         {
-            if (string.Equals(normalized, entry, StringComparison.Ordinal) ||
-                (normalized.Length > entry.Length &&
-                 normalized.StartsWith(entry, StringComparison.Ordinal) &&
-                 normalized[entry.Length] == '/'))
+            if (name.StartsWith(entry, StringComparison.Ordinal) && (name.Length == entry.Length || name[entry.Length] == '/'))
             {
                 return true;
             }

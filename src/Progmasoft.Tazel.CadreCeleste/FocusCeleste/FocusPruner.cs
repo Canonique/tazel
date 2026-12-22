@@ -21,14 +21,24 @@ internal static class FocusPruner
     /// Partitions <paramref name="nodes"/> into working set, active reverse closure, frontier, and pruned set;
     /// seals frontier nodes; evicts pruned nodes; extracts the compact <see cref="VerificationSet"/>; and compacts
     /// <paramref name="interner"/> when dead interned keys exceed 50% of total interned IDs.
+    /// <para>
+    /// A sealed node stands for everything behind it, so: only a node that is current is sealed, and one that is not is
+    /// evicted, to be evaluated again; an input is never sealed, since it has nothing to drop and must see its changes; the
+    /// files of <paramref name="tracked"/>, from earlier passes, stay in the verification set; and
+    /// <paramref name="sealedHashes"/> gets the hash of every current node a sealed one may have read, by
+    /// <see cref="SealedKeyOf"/>.
+    /// </para>
     /// </summary>
     public static (FocusPlan Plan, VerificationSet VerificationSet) Prune(
         Dictionary<int, GraphEngine.NodeRecord> nodes,
         KeyInterner interner,
         WorkingSet workingSet,
-        string? moduleRoot)
+        string? moduleRoot,
+        VerificationSet tracked,
+        Dictionary<ContentHash, ContentHash> sealedHashes)
     {
         var stopwatch = Stopwatch.StartNew();
+        var paths = new FocusPaths(moduleRoot);
         if (!workingSet.IsActive || nodes.Count == 0)
         {
             stopwatch.Stop();
@@ -47,15 +57,24 @@ internal static class FocusPruner
 
         var idBound = interner.Count;
         var (offsets, rdeps) = BuildTransientCsr(nodes, idBound);
-        var active = FindActiveSet(nodes, interner, workingSet, moduleRoot, idBound, offsets, rdeps);
+        var active = FindActiveSet(nodes, interner, workingSet, paths, offsets, rdeps);
+        var outdated = FindOutdated(nodes, offsets, rdeps);
         var (frontier, frontierDepsById, activeCount, activeDirs) = DiscoverFrontier(nodes, interner, moduleRoot, idBound, active);
-        var (frontierCount, toRemove, verificationPaths) = SealFrontierAndCollectPruned(nodes, interner, moduleRoot, active, frontier);
-        var frontierDependencies = MaterializeFrontierDependencies(interner, frontierDepsById);
+        var toRemove = SealFrontier(nodes, active, frontier, outdated);
+        var verificationSet = Track(nodes, interner, workingSet, paths, tracked);
+        // What a sealed node may have read: the evicted nodes, and the inputs at the frontier, which stay.
+        foreach (var (id, node) in nodes.Where(entry => !active[entry.Key] && !entry.Value.IsFrontier && !outdated[entry.Key]))
+        {
+            sealedHashes[SealedKeyOf(interner.GetKey(id))] = node.Hash;
+        }
 
         foreach (var prunedId in toRemove)
         {
+            frontierDepsById.Remove(prunedId);
             nodes.Remove(prunedId);
         }
+
+        var frontierDependencies = MaterializeFrontierDependencies(interner, frontierDepsById);
 
         // Compact KeyInterner when dead interned keys exceed 50% of total interned IDs.
         var compacted = false;
@@ -66,12 +85,11 @@ internal static class FocusPruner
             compacted = true;
         }
 
-        var verificationSet = VerificationSet.Create(verificationPaths);
         stopwatch.Stop();
         var plan = new FocusPlan(
             workingSet,
             ActiveCount: activeCount,
-            FrontierCount: frontierCount,
+            FrontierCount: frontierDependencies.Count,
             PrunedCount: toRemove.Count,
             VerificationSetCount: verificationSet.Count,
             ActiveDirectories: [.. activeDirs],
@@ -85,20 +103,44 @@ internal static class FocusPruner
         Dictionary<int, GraphEngine.NodeRecord> nodes,
         KeyInterner interner,
         WorkingSet workingSet,
-        string? moduleRoot,
-        int idBound,
+        FocusPaths paths,
         int[] offsets,
-        int[] rdeps)
+        int[] rdeps) =>
+        WithDependents(
+            nodes.Where(entry => entry.Value.IsInput && FileNamesOf(interner.GetKey(entry.Key), paths).Any(workingSet.ContainsName))
+                .Select(entry => entry.Key),
+            offsets,
+            rdeps);
+
+    // The nodes that are not known to be current: an input that is unknown, a node with a dependency that changed since or
+    // is not in the graph, and what depends on them.
+    private static BitArray FindOutdated(Dictionary<int, GraphEngine.NodeRecord> nodes, int[] offsets, int[] rdeps) =>
+        WithDependents(
+            nodes.Values.Where(node => IsOutdated(nodes, node)).Select(node => node.Id),
+            offsets,
+            rdeps);
+
+    private static bool IsOutdated(Dictionary<int, GraphEngine.NodeRecord> nodes, GraphEngine.NodeRecord node)
     {
-        var active = new BitArray(idBound);
-        var queue = new Queue<int>();
-        foreach (var (id, node) in nodes)
+        foreach (var id in node.Dependencies)
         {
-            if (node.IsInput && IsWorkingSetInput(interner.GetKey(id), workingSet, moduleRoot))
+            if (!nodes.TryGetValue(id, out var dependency) || dependency.ChangedAt > node.VerifiedAt)
             {
-                active[id] = true;
-                queue.Enqueue(id);
+                return true;
             }
+        }
+
+        return node.Unknown;
+    }
+
+    private static BitArray WithDependents(IEnumerable<int> seeds, int[] offsets, int[] rdeps)
+    {
+        var active = new BitArray(offsets.Length - 1);
+        var queue = new Queue<int>();
+        foreach (var id in seeds)
+        {
+            active[id] = true;
+            queue.Enqueue(id);
         }
 
         while (queue.Count > 0)
@@ -176,45 +218,54 @@ internal static class FocusPruner
         }
     }
 
-    private static (int FrontierCount, List<int> ToRemove, List<string> VerificationPaths) SealFrontierAndCollectPruned(
-        Dictionary<int, GraphEngine.NodeRecord> nodes,
-        KeyInterner interner,
-        string? moduleRoot,
-        BitArray active,
-        BitArray frontier)
+    // Seals the current evaluated nodes of the frontier, and returns the nodes to evict.
+    private static List<int> SealFrontier(
+        Dictionary<int, GraphEngine.NodeRecord> nodes, BitArray active, BitArray frontier, BitArray outdated)
     {
-        var verificationPaths = new List<string>();
         var toRemove = new List<int>();
-        var frontierCount = 0;
         foreach (var (id, node) in nodes)
         {
-            if (active[id])
+            if (active[id] || (frontier[id] && node.IsInput))
             {
                 continue;
             }
 
-            if (frontier[id])
+            if (frontier[id] && !outdated[id])
             {
-                frontierCount++;
                 node.IsFrontier = true;
                 node.Dependencies = [];
                 continue;
             }
 
             toRemove.Add(id);
-            if (node.IsInput && TryCanonicalFilePath(interner.GetKey(id), moduleRoot) is { } canonical)
-            {
-                verificationPaths.Add(canonical);
-            }
         }
 
-        return (frontierCount, toRemove, verificationPaths);
+        return toRemove;
     }
 
-    private static string? TryCanonicalFilePath(NodeKey key, string? moduleRoot) =>
-        string.Equals(key.Kind, FileKind, StringComparison.Ordinal)
-            ? WorkingSet.TryNormalizeRelative(key.Name, moduleRoot)
-            : null;
+    /// <summary>
+    /// <paramref name="tracked"/> with every name of a file of the graph by which an event must not pass unnoticed: all but
+    /// the name in the working set that the file's own node goes by, whose events update that node.
+    /// </summary>
+    public static VerificationSet Track(
+        Dictionary<int, GraphEngine.NodeRecord> nodes, KeyInterner interner, WorkingSet workingSet, FocusPaths paths,
+        VerificationSet tracked)
+    {
+        var found = new List<string>(tracked.Paths);
+        foreach (var id in nodes.Where(entry => entry.Value.IsInput).Select(entry => entry.Key))
+        {
+            var names = FileNamesOf(interner.GetKey(id), paths);
+            found.AddRange(names.Where((name, index) => index > 0 || !workingSet.ContainsName(name)));
+        }
+
+        return VerificationSet.Create(found);
+    }
+
+    private static IReadOnlyList<string> FileNamesOf(NodeKey key, FocusPaths paths) =>
+        string.Equals(key.Kind, FileKind, StringComparison.Ordinal) ? paths.NamesOf(key.Name) : [];
+
+    /// <summary>The name <paramref name="key"/> has among the hashes of evicted nodes, which hold no strings.</summary>
+    public static ContentHash SealedKeyOf(NodeKey key) => ContentHash.FromString($"{key.Kind}\0{key.Name}");
 
     private static Dictionary<NodeKey, IReadOnlyList<NodeKey>> MaterializeFrontierDependencies(
         KeyInterner interner,
@@ -318,9 +369,6 @@ internal static class FocusPruner
             nodes[record.Id] = record;
         }
     }
-
-    private static bool IsWorkingSetInput(NodeKey key, WorkingSet workingSet, string? moduleRoot) =>
-        string.Equals(key.Kind, FileKind, StringComparison.Ordinal) && workingSet.ContainsPath(key.Name, moduleRoot);
 
     private static string? TryDirectoryOf(NodeKey key, string? moduleRoot)
     {

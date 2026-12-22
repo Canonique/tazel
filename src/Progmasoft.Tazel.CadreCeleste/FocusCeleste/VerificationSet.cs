@@ -8,7 +8,8 @@ namespace Progmasoft.Tazel.CadreCeleste.FocusCeleste;
 
 /// <summary>
 /// Compact set of canonical module-relative file paths and watched directory prefixes belonging to the pruned
-/// subgraph, enabling fast external-edit intersection checks without retaining pruned nodes or edges.
+/// subgraph or to its boundary, enabling fast external-edit intersection checks without retaining pruned nodes or
+/// edges. A file outside the module is named by its absolute path (see <see cref="FocusPaths"/>).
 /// </summary>
 public sealed class VerificationSet
 {
@@ -26,7 +27,7 @@ public sealed class VerificationSet
         _directories = directories;
     }
 
-    /// <summary>Number of pruned file paths tracked in this verification set.</summary>
+    /// <summary>Number of file paths tracked in this verification set.</summary>
     public int Count => _paths.Count;
 
     /// <summary>Canonical module-relative file paths in the pruned subgraph.</summary>

@@ -20,7 +20,14 @@ public sealed record GraphNodeSnapshot(
     bool HasValue,
     string? ErrorMessage,
     IReadOnlyList<NodeKey> Dependencies,
-    string? Stamp = null);
+    string? Stamp = null)
+{
+    /// <summary>
+    /// Whether Focus Celeste sealed the node: its dependencies were dropped, so <see cref="Dependencies"/> is empty without
+    /// saying that it has none. Such a node is never stored or restored.
+    /// </summary>
+    public bool IsFrontier { get; init; }
+}
 
 /// <summary>Point-in-time introspection snapshot of a <see cref="GraphEngine"/>.</summary>
 public sealed record GraphSnapshot(
