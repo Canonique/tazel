@@ -306,7 +306,10 @@ A test runs in its runfiles directory, `<program>.runfiles`, where its `RuntimeD
 environment is `PATH`, its `InheritedEnvironmentVariables`, `TEST_TMPDIR`, `TEST_SRCDIR`, `TEST_TARGET`, the shard
 variables and its `EnvironmentVariables`. Its log is `testlogs/<key>/test.log` in the configuration directory, beside
 a `label` file; the key is the label made readable followed by 16 hexadecimal digits of the SHA-256 of the label, so
-`//a_b:c` and `//a:b_c` never share one. `tazel log what-ran` lists the runs of every configuration. A test tagged
+`//a_b:c` and `//a:b_c` never share one. `tazel log what-ran` lists the runs of every configuration, and the
+actions of the last build, newest first. `waited` says how long one was ready and waited: an action for one of `--jobs` or
+for the load under `--cpu-load-scheduling` and `--memory-load-scheduling`, a test for one of `--local-test-jobs` and its
+`Resources`. A test tagged
 `exclusive` runs alone.
 
 A test that passed is not run again while what it runs with is the same: its program and the shared libraries

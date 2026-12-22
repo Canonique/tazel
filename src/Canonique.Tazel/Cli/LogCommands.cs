@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Canonique.Tazel.Driver;
@@ -197,15 +198,13 @@ internal sealed class LogCommands(Reporter reporter, string workingDirectory, Ve
                 return Directory.Exists(logs)
                     ? Directory.EnumerateDirectories(logs)
                         .Where(directory => Path.GetFileName(directory) != TestRunner.PassedDirectory)
-                        .Select(directory => (Configuration: configuration, Logs: logs, Log: new FileInfo(Path.Combine(directory, "test.log"))))
+                        .Select(directory => (Configuration: configuration, Log: new FileInfo(Path.Combine(directory, "test.log"))))
                         .Where(entry => entry.Log.Exists)
                     : [];
-            })
-            .OrderByDescending(entry => entry.Log.LastWriteTimeUtc)
-            .ToList();
+            });
 
-        var shown = new List<string>();
-        foreach (var (configuration, logs, log) in entries)
+        var shown = LastBuild(state, failedOnly);
+        foreach (var (configuration, log) in entries)
         {
             var key = log.Directory!.Name;
             var labelFile = Path.Combine(log.DirectoryName!, TestRunner.LabelFile);
@@ -218,7 +217,11 @@ internal sealed class LogCommands(Reporter reporter, string workingDirectory, Ve
             }
 
             var status = passed ? "PASSED" : "FAILED";
-            shown.Add($"{log.LastWriteTimeUtc:O}  {status,-6}  {label}  ({where})");
+            var waitFile = Path.Combine(log.DirectoryName!, TestRunner.WaitFile);
+            var waited = File.Exists(waitFile) &&
+                long.TryParse(File.ReadAllText(waitFile).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var milliseconds)
+                    ? milliseconds * 1000 : 0;
+            shown.Add((new DateTimeOffset(log.LastWriteTimeUtc), $"{status,-6}  {label}  ({where}){Waited(waited)}"));
         }
 
         if (shown.Count == 0)
@@ -227,13 +230,36 @@ internal sealed class LogCommands(Reporter reporter, string workingDirectory, Ve
             return 0;
         }
 
-        foreach (var line in shown)
+        foreach (var (time, line) in shown.OrderByDescending(entry => entry.Time))
         {
-            reporter.Plain(line);
+            reporter.Plain($"{time.UtcDateTime:O}  {line}");
         }
 
         return 0;
     }
+
+    // The actions the last build ran, from its trace: when each ended, how long it ran, and how long it was ready and waited
+    // for a job slot or the machine's load.
+    private static List<(DateTimeOffset Time, string Line)> LastBuild(string state, bool failedOnly)
+    {
+        if (BuildTrace.ReadBuild(state) is not { } build)
+        {
+            return [];
+        }
+
+        return build.Spans.Where(span => span.Failed || !failedOnly).Select(span =>
+        {
+            var status = span.Ok ? "RAN" : span.Failed ? "FAILED" : "HALTED";
+            return (build.Started + TimeSpan.FromMicroseconds(span.End),
+                $"{status,-6}  {span.Description}  ({Milliseconds(span.Duration - span.Held)}){Waited(span.Waited + span.Held)}");
+        }).ToList();
+    }
+
+    // Less than a millisecond is the cost of starting anything, not a wait for something.
+    private static string Waited(long microseconds) => microseconds < 1000 ? "" : $"  waited {Milliseconds(microseconds)}";
+
+    private static string Milliseconds(long microseconds) =>
+        (microseconds / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " ms";
 
     /// <summary>The configurations and labels of the tests whose last run failed, from state.sqlite3.</summary>
     private static HashSet<(string Configuration, string Label)> FailedTests(string state)

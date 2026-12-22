@@ -60,6 +60,7 @@ internal sealed class Executor(
         var hint = missing is not null && action.MissingOutputHints.TryGetValue(missing, out var said) ? $"; {said}" : "";
         var output = result.ExitCode == 0 ? result.Output + $"{missing} was not written{hint}\n" : result.Output;
         Interlocked.Increment(ref _failed);
+        timeline?.AddFailure(action);
         reporter.ActionFailed(action.Description, action.Command, output);
         if (!keepGoing)
         {
@@ -98,7 +99,7 @@ internal sealed class Executor(
 
             var remotely = execution is not null && execution.WhyLocal(action) is null;
             var gate = remotely ? remoteSlots : slots;
-            await gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            await WaitedAsync(action, gate.WaitAsync(CancellationToken.None)).ConfigureAwait(false);
             try
             {
                 return !stop.IsCancellationRequested && await MakeAsync(action, total, stop, remotely).ConfigureAwait(false);
@@ -249,10 +250,23 @@ internal sealed class Executor(
         return true;
     }
 
+    // Waits for what action needs of the machine, and keeps for tazel log what-ran how long it took.
+    private async Task WaitedAsync(BuildAction action, Task free)
+    {
+        if (free.IsCompletedSuccessfully)
+        {
+            return;
+        }
+
+        var from = timeline?.Now ?? 0;
+        await free.ConfigureAwait(false);
+        timeline?.AddWait(action, from);
+    }
+
     /// <summary>Runs here an action that held a remote slot, once a local one is free.</summary>
     private async Task<ProcessResult> RunWithLocalSlotAsync(BuildAction action, bool forced, CancellationToken cancel)
     {
-        await _slots!.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        await WaitedAsync(action, _slots!.WaitAsync(CancellationToken.None)).ConfigureAwait(false);
         try
         {
             return await RunAsync(action, forced, cancel).ConfigureAwait(false);
@@ -287,7 +301,7 @@ internal sealed class Executor(
         // Under load scheduling a program starts when the machine's measured load leaves room for it.
         if (load is not null)
         {
-            await load.EnterAsync(cancel).ConfigureAwait(false);
+            await WaitedAsync(action, load.EnterAsync(cancel)).ConfigureAwait(false);
         }
 
         try

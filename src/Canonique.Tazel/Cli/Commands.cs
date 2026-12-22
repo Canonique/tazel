@@ -1075,11 +1075,11 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         try
         {
             RebuildReasons.Write(state, reasons.All);
-            BuildTrace.Write(state, timeline.Spans());
+            BuildTrace.Write(state, timeline.Spans(), timeline.Started);
         }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException)
         {
-            reporter.Warning($"tazel log why and tazel trace will not know this build: {problem.Message}");
+            reporter.Warning($"tazel log why, tazel log what-ran and tazel trace will not know this build: {problem.Message}");
         }
     }
 
