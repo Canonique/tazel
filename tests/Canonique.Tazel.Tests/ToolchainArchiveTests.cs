@@ -152,6 +152,7 @@ public sealed class ToolchainArchiveTests : IDisposable
     [InlineData("../elsewhere")]
     [InlineData("t/../../elsewhere")]
     [InlineData("<absolute>")]
+    [InlineData("gone")]
     public void AMarkerThatNamesNoDirectoryOfTheArchiveIsNotFollowed(string marker)
     {
         var elsewhere = Path.Combine(_home, "Toolchains", "elsewhere");
@@ -166,6 +167,17 @@ public sealed class ToolchainArchiveTests : IDisposable
         Assert.Equal(path, ToolchainArchives.Resolve(tool, "test"));
         Assert.Equal("from the archive", File.ReadAllText(path));
         Assert.Equal(2, _requests);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("../elsewhere")]
+    [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    public void WhatIsNoSha256NamesNothingInTheStore(string sha256)
+    {
+        var error = Assert.Throws<ProjectException>(() => ToolchainArchives.Ensure(sha256, _base + "t.tar.xz", "test"));
+        Assert.Contains("is not the SHA-256", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, _requests);
     }
 
     [Fact]
