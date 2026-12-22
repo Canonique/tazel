@@ -518,7 +518,7 @@ internal static class Help
         ["logout"] = new("tazel logout: remove the locally stored Tazel Portal Personal Access Token.", """
             tazel logout [--api <url>]
 
-            Removes the stored Personal Access Token for the given API address (default https://api.tazel.net).
+            Removes the stored Personal Access Token for the given API address (default https://tazel.canoniqueapis.com).
             To revoke the token itself, revoke it on dash.tazel.net.
             """),
         ["plugins"] = new("tazel plugins trust|untrust|trusted|push|yank|unyank: manage trusted plugins and publish to Tazel Portal.", """
