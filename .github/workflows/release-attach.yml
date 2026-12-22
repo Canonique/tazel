@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+# SPDX-License-Identifier: MIT
+
+# Attaches archives that this run has built to a release, and names them in the release's sums file. release.yml calls it.
+name: Release attach
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag of the release, such as tazel-0.1.0
+        required: true
+        type: string
+      archives:
+        description: The pattern of the artifacts to attach
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  attach:
+    name: Upload
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # to attach the archives to the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.archives }}
+          path: release
+          merge-multiple: true
+
+      - name: Attach the archives and their sums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          sums="$TAG.sha256sums"
+          (cd release && sha256sum -- *) > built
+          # The archives already on the release that this run has not built keep their sums.
+          touch published
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if grep -qxF -- "$sums" <<< "$assets"; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$sums" --output published --clobber
+          fi
+          awk 'NR == FNR { built[$2] } NR == FNR || !($2 in built)' built published | sort -k 2 > "release/$sums"
+          # The options come before --: what follows it are the files, whatever their names.
+          cd release
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber -- *

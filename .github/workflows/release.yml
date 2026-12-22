@@ -65,59 +65,23 @@ jobs:
   attach:
     name: Attach
     needs: build
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    uses: $/.github/workflows/release-attach.yml
     permissions:
       contents: write # to attach the archives to the release
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: refs/tags/${{ env.TAG }}
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
+      archives: "archive-{linux,win}-*"
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: archive-*
-          path: artifacts/release
-          merge-multiple: true
-
-      - name: Attach the archives and their sums
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd artifacts/release
-          sha256sum -- *.tar.xz *.zip > "$TAG.sha256sums"
-          # The options come before --: what follows it are the files, whatever their names.
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber -- *.tar.xz *.zip "$TAG.sha256sums"
-
-  # After attach, so that the sums it writes, which name every archive, are the last ones.
+  # After attach, because both write the sums file.
   attach-macos:
     name: Attach (macOS)
     needs: [attach, build-macos]
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    uses: $/.github/workflows/release-attach.yml
     permissions:
       contents: write # to attach the archives to the release
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: refs/tags/${{ env.TAG }}
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: archive-*
-          path: artifacts/release
-          merge-multiple: true
-
-      - name: Attach the macOS archives and the sums of all
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd artifacts/release
-          sha256sum -- *.tar.xz *.zip > "$TAG.sha256sums"
-          # The options come before --: what follows it are the files, whatever their names.
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber -- *-osx-*.tar.xz "$TAG.sha256sums"
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
+      archives: archive-osx-*
 
   nuget:
     name: Publish the NuGet packages
