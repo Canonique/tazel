@@ -34,6 +34,7 @@ public sealed class ModulesPortalProtocolTests
         Assert.Equal("msg", ex2.Message);
         Assert.Equal("inner", ex3.InnerException?.Message);
         Assert.Equal(HttpStatusCode.Forbidden, ex4.StatusCode);
+        Assert.Equal(new Uri("https://tazel.canoniqueapis.com"), ModuleProtocolConstants.DefaultApiAddress);
 
         ModuleProtocolValidation.ValidateGroup("com.example.sub_1");
         Assert.Throws<ModuleProtocolException>(() => ModuleProtocolValidation.ValidateGroup(""));

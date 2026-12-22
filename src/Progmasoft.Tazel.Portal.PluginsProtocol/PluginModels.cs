@@ -15,7 +15,7 @@ public static class PluginProtocolConstants
     public static Uri DefaultRepositoryAddress { get; } = new("https://plugins.tazel.net");
 
     /// <summary>The default authenticated API address of Tazel Portal.</summary>
-    public static Uri DefaultApiAddress { get; } = new("https://api.tazel.net");
+    public static Uri DefaultApiAddress { get; } = new("https://tazel.canoniqueapis.com");
 
     /// <summary>The JSON Schema identifier for a plugin's <c>index.json</c>.</summary>
     public static string IndexSchema => "https://schemastore.progmasoft.com/tazel-plugin-index.json";

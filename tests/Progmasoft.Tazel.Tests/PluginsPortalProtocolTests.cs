@@ -35,6 +35,7 @@ public sealed class PluginsPortalProtocolTests
         Assert.Equal("msg", ex2.Message);
         Assert.Equal("inner", ex3.InnerException?.Message);
         Assert.Equal(HttpStatusCode.Unauthorized, ex4.StatusCode);
+        Assert.Equal(new Uri("https://tazel.canoniqueapis.com"), PluginProtocolConstants.DefaultApiAddress);
 
         PluginProtocolValidation.ValidateGroup("com.example.plugins_1");
         Assert.Throws<PluginProtocolException>(() => PluginProtocolValidation.ValidateGroup(""));
