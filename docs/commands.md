@@ -25,7 +25,7 @@
 | `tazel vendor` | copies the modules of Tazel Portal Modules and their manifests into `vendor/` |
 | `tazel clean [--expunge] [--dry-run]` | removes the outputs, the test logs, zig's cache and the compiled project files; `--expunge` moves all of `.tazel` to the Trash (see `tazel trash`); `--dry-run` lists what would be removed or moved, and changes nothing |
 | `tazel doc [<subject> [<subtopic>...]] [--short\|--long]` | the documentation as pure Markdown on standard output, offline: the index, `cli [<command>...]` (the help of the commands) or a subject of these docs; an unknown subject is `error[E0100]` with a suggestion |
-| `tazel machine-readable cli [--format proto\|json] [--output <file>]` | every command, option and value of the command line, from the model the parser and `tazel help` use, as the message `tazel.cli.v1.Cli` of [`cli.proto`](../src/Progmasoft.Tazel/Cli/Protos/tazel/cli/v1/cli.proto) (schema 1): protobuf by default, or its JSON mapping. Binary protobuf goes to `--output` or to a redirected standard output and is refused on a terminal |
+| `tazel machine-readable cli [--format proto\|json] [--output <file>]` | every command, option and value of the command line, from the model the parser and `tazel help` use, as the message `tazel.cli.v1.Cli` of [`cli.proto`](../src/Canonique.Tazel/Cli/Protos/tazel/cli/v1/cli.proto) (schema 1): protobuf by default, or its JSON mapping. Binary protobuf goes to `--output` or to a redirected standard output and is refused on a terminal |
 | `tazel plugins trust [--allow-programs] <archive>\|untrust <group.name\|sha256>\|trusted` | the plugins you trust to run, by the SHA-256 of their archive ([Plugins](plugins.md#trust)) |
 | `tazel toolchain list\|which\|doctor\|fetch [--platform <name>]` | `list` shows the toolchains MODULE.csx registers and what each runs on and builds for; `which` shows the toolchain of each language family a build for the platform would take, and why; `doctor` lists this machine's own compilers and tools with their versions; `fetch` downloads the archives of the registered toolchains into `$TAZEL_HOME/Toolchains/` for offline builds |
 | `tazel trash list\|size\|restore <fingerprint>\|empty [--older-than <days>] [--dry-run]` | the caches `clean --expunge` moved to `$TAZEL_HOME/Projects/<key>/Trash/`: lists them (newest first), sums their size, moves one back to its module's `.tazel/` (refused while one exists; a fingerprint is given by at least 8 digits), or removes them, all or those older than `--older-than` days |
@@ -591,7 +591,7 @@ shell-expansion: s(`$HOME`);
 files read:
 
 ```cs
-using Progmasoft.Tazel.Dsl.Environment;
+using Canonique.Tazel.Dsl.Environment;
 
 var exampleVersion = GetEnvironment.From("example-version"); // "0.1.0"; null for a name the file does not have
 ```

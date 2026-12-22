@@ -9,7 +9,7 @@ labels, as in Bazel: `//app:greeter`, `//:math`, `@dep//:lib`.
 
 ```cs
 // BUILD.csx
-using Progmasoft.Tazel.Dsl.Build.Prelude;
+using Canonique.Tazel.Dsl.Build.Prelude;
 
 var math = CC.StaticLibrary("math", new()
 {
@@ -62,14 +62,14 @@ tazel-0.7.0-linux-x64/tazel version
 ```
 
 Put the unpacked directory on `PATH`. On Windows, unpack the `.zip` and run `tazel.exe`. Plugins are built with the
-NuGet packages `Progmasoft.Tazel.PluginSdk` and `Progmasoft.Tazel.PluginApi` ([plugins](docs/plugins.md)).
+NuGet packages `Canonique.Tazel.PluginSdk` and `Canonique.Tazel.PluginApi` ([plugins](docs/plugins.md)).
 
 ## Building Tazel
 
 ```text
 dotnet build Tazel.slnx
 dotnet test --solution Tazel.slnx
-dotnet run --project src/Progmasoft.Tazel -- version
+dotnet run --project src/Canonique.Tazel -- version
 ```
 
 ## License

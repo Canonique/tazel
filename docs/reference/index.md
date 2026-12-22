@@ -3,6 +3,6 @@
 
 # Tazel project files
 
-The reference of the types `MODULE.csx` and `BUILD.csx` are written against: `Progmasoft.Tazel.Dsl.Module.Prelude`,
-`Progmasoft.Tazel.Dsl.Build.Prelude`, `Progmasoft.Tazel.Dsl.Build.Toolchain.Prelude`, and
-`Progmasoft.Tazel.Dsl.Common`, which every project file sees without a `using`.
+The reference of the types `MODULE.csx` and `BUILD.csx` are written against: `Canonique.Tazel.Dsl.Module.Prelude`,
+`Canonique.Tazel.Dsl.Build.Prelude`, `Canonique.Tazel.Dsl.Build.Toolchain.Prelude`, and
+`Canonique.Tazel.Dsl.Common`, which every project file sees without a `using`.

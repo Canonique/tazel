@@ -1,0 +1,242 @@
+// SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
+using Canonique.Tazel.CadreCeleste;
+using Canonique.Tazel.Project;
+
+namespace Canonique.Tazel.Driver;
+
+/// <summary>
+/// The actions of a build as a Cadre Celeste graph (CadreCeleste.md, "Wiring into builds"), kept in
+/// <c>.tazel/graph/graph.sqlite3</c> between commands. Each action is a node <c>action:&lt;ActionId&gt;</c> that depends,
+/// in this order, on its key (command, directory and environment, an input), the actions it reads, and the files it read
+/// and wrote (inputs). A file is checked by its stamp first (FileStamps: size, modification and change time, and identity where the system gives them), and read only when they moved, so a
+/// build in which nothing changed reads no file. The executor asks <see cref="IsCurrentAsync"/> before the action cache;
+/// a green action is skipped without hashing anything. The action cache stays the authority when the graph does not know.
+/// </summary>
+internal sealed class ActionGraph
+{
+    /// <summary>The graph's file below the state directory.</summary>
+    public const string RelativePath = "graph/graph.sqlite3";
+
+    private const string FileKind = "file";
+    private const string KeyKind = "actionkey";
+    private const string ActionKind = "action";
+
+    // A file modified this recently may still change within the same tick of its clock, so its stamp is not trusted
+    // the next time and its content is read (git's "racy" files).
+    private static readonly TimeSpan RacyWindow = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// How long the graph keeps an action that no command asked for: other configurations and removed targets go after
+    /// this, so the graph does not grow without end.
+    /// </summary>
+    public static readonly TimeSpan UnusedFor = TimeSpan.FromDays(30);
+
+    // The meta entry with the revision and the time at which each recent command started: "revision:unix seconds;...".
+    private const string CommandsEntry = "commands";
+
+    private readonly GraphEngine _engine = new();
+    private readonly PlanGraph _planner;
+    private readonly Digests _digests;
+    private readonly string _path;
+    private readonly List<(long Revision, long Seconds)> _commands = [];
+
+    // The graph as loaded, so that saving writes only what changed.
+    private GraphSnapshot? _loaded;
+
+    private ActionGraph(string path, Digests digests)
+    {
+        _path = path;
+        _digests = digests;
+        _planner = new PlanGraph(_engine);
+        // Reading a file's state is cheap enough that cancellation is not checked.
+        _engine.RegisterInputResolver(FileKind, (key, previousStamp, previousHash, _) =>
+            ValueTask.FromResult(Resolve(key.Name, previousStamp, previousHash)));
+    }
+
+    /// <summary>
+    /// Opens the graph of the state directory <paramref name="state"/>. A graph of another schema, or one that does not
+    /// open, is a cache: it is replaced by an empty one, and <paramref name="said"/> says so.
+    /// </summary>
+    public static ActionGraph Open(string state, Digests digests, Action<string>? said = null, DateTimeOffset? now = null)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(digests);
+        var graph = new ActionGraph(Path.Combine(state, RelativePath), digests);
+        if (File.Exists(graph._path))
+        {
+            try
+            {
+                var snapshot = CadreCelesteStore.Load(graph._path);
+                graph._engine.RestoreMetadata(snapshot);
+                graph._loaded = snapshot;
+                graph._commands.AddRange(ParseCommands(snapshot.Extra.GetValueOrDefault(CommandsEntry)));
+            }
+            catch (Exception problem) when (problem is InvalidDataException or SqliteException or IOException or FormatException)
+            {
+                said?.Invoke($"the Cadre Celeste graph {graph._path} is from another Tazel or does not open ({problem.Message}); " +
+                    "this build starts a new one");
+            }
+        }
+
+        // Nothing watches the files between commands, so every file is unknown until it is checked by its stamp.
+        graph._engine.MarkAllInputsUnknown();
+        graph._commands.Add((graph._engine.Revision, (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds()));
+        return graph;
+    }
+
+    /// <summary>The engine, for <c>tazel dump</c> and the tests.</summary>
+    public GraphEngine Engine => _engine;
+
+    /// <summary>The node of <paramref name="action"/>.</summary>
+    public static NodeKey NodeOf(BuildAction action) => new(ActionKind, ActionStore.IdOf(action));
+
+    /// <summary>The planning node of <paramref name="label"/> under <paramref name="layout"/>.</summary>
+    public static NodeKey PlanNodeOf(OutputLayout layout, Label.TargetLabel label) => PlanGraph.PlanNodeOf(layout, label);
+
+    /// <summary>
+    /// Plans <paramref name="targets"/> incrementally inside Cadre Celeste, reusing cached results for green planning
+    /// nodes and pruning downstream re-planning when a re-evaluated dependency yields the same content hash.
+    /// </summary>
+    public Task<List<(ProjectTarget Target, TargetProducts Products)>> PlanAsync(
+        Planner planner, IReadOnlyList<ProjectTarget> targets, CancellationToken cancel) =>
+        _planner.PlanAsync(planner, targets, cancel);
+
+    /// <summary>
+    /// Whether <paramref name="action"/> is current by the graph: its key, the actions it reads and every file it read or
+    /// wrote are as when it was last recorded. The actions it reads must have been handled in this build first.
+    /// </summary>
+    public async Task<bool> IsCurrentAsync(BuildAction action, CancellationToken cancel)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        SetKey(action);
+        return await _engine.IsGreenAsync(NodeOf(action), cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Records <paramref name="action"/> after it was made or found current: its dependencies, and the digests of its
+    /// outputs as its value, so an action whose outputs come out the same changes nothing above it.
+    /// </summary>
+    public async Task RecordAsync(BuildAction action, CancellationToken cancel)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        SetKey(action);
+        var discovered = action.Depfile is { } depfile && File.Exists(action.Full(depfile))
+            ? Depfiles.Inputs(await File.ReadAllTextAsync(action.Full(depfile), cancel).ConfigureAwait(false))
+            : [];
+        var files = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in action.Inputs.Concat(discovered).Concat(action.Outputs).Select(action.Full))
+        {
+            if (seen.Add(path))
+            {
+                files.Add(path);
+            }
+        }
+
+        // The action just wrote its outputs; what this build knew of them is from before.
+        foreach (var output in action.Outputs.Select(action.Full))
+        {
+            await _engine.RefreshInputAsync(new NodeKey(FileKind, output), cancel).ConfigureAwait(false);
+        }
+
+        var dependencies = new List<NodeKey> { KeyOf(action) };
+        dependencies.AddRange(action.Prerequisites.Select(NodeOf));
+        dependencies.AddRange(files.Select(file => new NodeKey(FileKind, file)));
+        var outputs = new StringBuilder();
+        foreach (var output in action.Outputs.Select(action.Full))
+        {
+            outputs.Append(output).Append('\0').Append(_digests.Of(output) ?? "missing").Append('\n');
+        }
+
+        await _engine.RecordAsync(NodeOf(action), dependencies, ContentHash.FromString(outputs.ToString()), cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Writes the graph back, in one transaction, without the actions no command asked for in <see cref="UnusedFor"/>
+    /// and the files and keys only they depended on.
+    /// </summary>
+    public void Save(DateTimeOffset? now = null)
+    {
+        var pruned = Pruned((now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds());
+        CadreCelesteStore.Save(_path, pruned, _loaded);
+        // A second save in this process is against what was just written, which has a new generation.
+        _loaded = null;
+    }
+
+    private GraphSnapshot Pruned(long now)
+    {
+        var snapshot = _engine.Snapshot();
+        var recent = _commands.Where(command => now - command.Seconds < (long)UnusedFor.TotalSeconds).ToList();
+        // An action or plan node last verified before the first recent command was not asked for by any of them.
+        var cutoff = recent.Count == 0 ? long.MaxValue : recent.Min(command => command.Revision);
+        var kept = snapshot.Nodes
+            .Where(node => node.Key.Kind is ActionKind or PlanGraph.PlanKind && node.VerifiedAt >= cutoff)
+            .ToList();
+        var keptActionIds = kept
+            .Where(node => node.Key.Kind == ActionKind)
+            .Select(node => node.Key.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        var referenced = kept.SelectMany(node => node.Dependencies).ToHashSet();
+        var others = snapshot.Nodes.Where(node => node.Key.Kind switch
+        {
+            ActionKind or PlanGraph.PlanKind => false,
+            KeyKind => keptActionIds.Contains(node.Key.Name),
+            _ => referenced.Contains(node.Key),
+        });
+        return snapshot with
+        {
+            Nodes = [.. kept, .. others],
+            Extra = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [CommandsEntry] = string.Join(';', recent.Select(command => $"{command.Revision}:{command.Seconds}")),
+            },
+        };
+    }
+
+    private static IEnumerable<(long Revision, long Seconds)> ParseCommands(string? text)
+    {
+        foreach (var entry in (text ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = entry.Split(':');
+            if (parts.Length == 2 && long.TryParse(parts[0], System.Globalization.CultureInfo.InvariantCulture, out var revision) &&
+                long.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out var seconds))
+            {
+                yield return (revision, seconds);
+            }
+        }
+    }
+
+    private static NodeKey KeyOf(BuildAction action) => new(KeyKind, ActionStore.IdOf(action));
+
+    // The action's key is an input set by the build itself; the same key as before is no change.
+    private void SetKey(BuildAction action) => _engine.SetInput(KeyOf(action), null, ContentHash.FromString(action.Key));
+
+    // The file's state by its stamp: the old hash when the stamp did not move, else its digest.
+    private (object? Value, ContentHash Hash, string? Stamp) Resolve(string path, string? previousStamp, ContentHash previousHash)
+    {
+        if (FileStamps.Of(path) is not var (stamp, touched))
+        {
+            return (null, ContentHash.FromString("missing"), "missing");
+        }
+
+        if (previousStamp == stamp)
+        {
+            return (null, previousHash, stamp);
+        }
+
+        _digests.Forget(path);
+        var digest = _digests.Of(path);
+        var racy = DateTime.UtcNow - touched < RacyWindow;
+        return (digest, ContentHash.FromString(digest ?? "unreadable"), racy ? null : stamp);
+    }
+}

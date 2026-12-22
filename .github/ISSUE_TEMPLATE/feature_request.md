@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Propose an improvement to Progmasoft Tazel
+about: Propose an improvement to Tazel
 title: "[Feature] "
 ---
 

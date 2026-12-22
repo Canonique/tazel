@@ -4,19 +4,19 @@
 # Plugins
 
 A plugin adds to what `BUILD.csx` files can declare. It is a .NET 10 class library made with the project SDK
-`Progmasoft.Tazel.PluginSdk` and packed by `dotnet pack` into `$group.$name-$version.tazel.tar.xz`.
+`Canonique.Tazel.PluginSdk` and packed by `dotnet pack` into `$group.$name-$version.tazel.tar.xz`.
 
 ## Making a plugin
 
 ```text
-dotnet new install Progmasoft.Tazel.PluginTemplates
+dotnet new install Canonique.Tazel.PluginTemplates
 dotnet new tazel-plugin -n Greeter --group com.example.tools --pluginName greeter
 cd Greeter
 dotnet pack -c Release -o out
 ```
 
 ```xml
-<Project Sdk="Progmasoft.Tazel.PluginSdk/0.7.0">
+<Project Sdk="Canonique.Tazel.PluginSdk/0.7.0">
   <PropertyGroup>
     <TazelPluginGroup>com.example.tools</TazelPluginGroup>
     <TazelPluginName>greeter</TazelPluginName>
@@ -28,7 +28,7 @@ dotnet pack -c Release -o out
 The SDK:
 
 - targets `net10.0`, the runtime of Tazel;
-- references `Progmasoft.Tazel.PluginApi` of its own version with `ExcludeAssets="runtime"` and `PrivateAssets="all"`:
+- references `Canonique.Tazel.PluginApi` of its own version with `ExcludeAssets="runtime"` and `PrivateAssets="all"`:
   the plugin compiles against it, never ships it, and does not pass it on;
 - stops the build when the group, the name or the SemVer version is missing or wrong;
 - writes the group, name and version into the assembly as `TazelPluginAttribute`;
@@ -39,8 +39,8 @@ The SDK:
 ## The plugin
 
 ```cs
-using Progmasoft.Tazel.PluginApi;
-using Progmasoft.Tazel.PluginApi.Steps;
+using Canonique.Tazel.PluginApi;
+using Canonique.Tazel.PluginApi.Steps;
 
 namespace Greeter;
 
@@ -51,7 +51,7 @@ public sealed class Plugin : ITazelPlugin
 
 public static class Greetings
 {
-    public static Progmasoft.Tazel.Dsl.Common.Target File(string name, string text) =>
+    public static Canonique.Tazel.Dsl.Common.Target File(string name, string text) =>
         Step.Declare(name, new()
         {
             Outputs = ["greeting.txt"],
@@ -70,7 +70,7 @@ public static class Greetings
 ## Steps
 
 `Step.Declare(name, new() { ... })` declares a build step; a `BUILD.csx` may call it directly too, with
-`using Progmasoft.Tazel.PluginApi.Steps;`.
+`using Canonique.Tazel.PluginApi.Steps;`.
 
 | Setting | What it is |
 | --- | --- |
@@ -117,7 +117,7 @@ and writes the files of its own steps; a step that asks Tazel to run a program f
 
 Tazel never loads a plugin. It reads the plugin's assemblies only to compile the module's project files against them;
 `tazel-plugin-host`, a process that comes with Tazel, loads each plugin into a load context of its own (so two
-plugins' libraries do not clash, while `Progmasoft.Tazel.PluginApi` and `Progmasoft.Tazel.Dsl` are shared), runs the
+plugins' libraries do not clash, while `Canonique.Tazel.PluginApi` and `Canonique.Tazel.Dsl` are shared), runs the
 module's BUILD.csx files and the steps they declare, and sends back what they declared as data. A worker that dies is
 started again, at most three times in a command, and nothing it made is taken.
 

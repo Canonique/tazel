@@ -10,12 +10,12 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Progmasoft.Tazel.PluginHost;
+namespace Canonique.Tazel.PluginHost;
 
 /// <summary>
 /// Carries the settings a project file declared, and the globals a MODULE.csx set, across the boundary of the plugin
 /// host: a closed set of value types (strings, numbers, booleans, the enums, versions, URLs, time spans, lists and
-/// string-keyed maps) and the classes and structs of Progmasoft.Tazel.Dsl and Progmasoft.Tazel.PluginApi, nothing
+/// string-keyed maps) and the classes and structs of Canonique.Tazel.Dsl and Canonique.Tazel.PluginApi, nothing
 /// else. A type of a plugin, a delegate or any other type is refused, so Tazel never creates an object of a type it
 /// does not ship, and every value is checked as it is read: nulls where the type does not allow them, enum values
 /// that are not defined, URLs that are not https, members that are missing or extra, depth and size.
@@ -193,7 +193,7 @@ internal static class DslValueCodec
         {
             throw new NotSupportedException(
                 $"{where} is a {actual.FullName}, which cannot cross the plugin host boundary; only the types of " +
-                "Progmasoft.Tazel.Dsl and Progmasoft.Tazel.PluginApi can");
+                "Canonique.Tazel.Dsl and Canonique.Tazel.PluginApi can");
         }
 
         var shape = ShapeOf(actual) ?? throw new NotSupportedException(

@@ -65,7 +65,7 @@ jobs:
       - name: Check the version
         shell: bash
         run: |
-          version=$(dotnet msbuild src/Progmasoft.Tazel -getProperty:Version)
+          version=$(dotnet msbuild src/Canonique.Tazel -getProperty:Version)
           test "tazel-$version" = "$TAG" || { echo "the tag $TAG is not tazel-$version" >&2; exit 1; }
 
       # Framework-dependent: the archive runs on the .NET 10 runtime of the machine. ReadyToRun: the assemblies carry
@@ -76,7 +76,7 @@ jobs:
         env:
           RID: ${{ matrix.rid }}
         run: |
-          dotnet publish src/Progmasoft.Tazel -c Release -r "$RID" --self-contained false -p:PublishReadyToRun=true \
+          dotnet publish src/Canonique.Tazel -c Release -r "$RID" --self-contained false -p:PublishReadyToRun=true \
             -o "artifacts/$TAG-$RID"
           cd artifacts
           if [[ "$RID" == win-* ]]; then

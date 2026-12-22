@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a reproducible problem in Progmasoft Tazel
+about: Report a reproducible problem in Tazel
 title: "[Bug] "
 ---
 

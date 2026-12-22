@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Progmasoft.Tazel.MicroVM;
+namespace Canonique.Tazel.MicroVM;
 
 /// <summary>The kinds of message between Tazel and the agent of its MicroVM.</summary>
 internal enum MessageKind : byte
