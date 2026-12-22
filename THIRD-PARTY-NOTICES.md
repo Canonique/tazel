@@ -17,7 +17,7 @@ Tazel ships with the libraries below. Their licenses are in [LICENSES/](LICENSES
 | [SQLitePCLRaw](https://github.com/ericsink/SQLitePCL.raw) (with SQLite, public domain) | Apache-2.0 | Copyright (c) Eric Sink |
 | [Microsoft.Z3](https://github.com/Z3Prover/z3) | MIT | Copyright (c) Microsoft Corporation |
 | [Google.Protobuf](https://github.com/protocolbuffers/protobuf) | BSD-3-Clause | Copyright 2008 Google Inc. |
-| [Grpc.Net.Client](https://github.com/grpc/grpc-dotnet) and Grpc.Core.Api | Apache-2.0 | Copyright 2019 The gRPC Authors |
+| [Grpc.Net.Client](https://github.com/grpc/grpc-dotnet), Grpc.AspNetCore.Server (in `tazel-ferme`), Grpc.Net.Common and Grpc.Core.Api | Apache-2.0 | Copyright 2019 The gRPC Authors |
 | [AWSSDK.S3](https://github.com/aws/aws-sdk-net) and AWSSDK.Core | Apache-2.0 | Copyright Amazon.com, Inc. or its affiliates |
 | [StackExchange.Redis](https://github.com/StackExchange/StackExchange.Redis) and RESPite | MIT | Copyright (c) 2014 Stack Exchange |
 | [Progmasoft.LibZstd.NET](https://github.com/Canonique/libzstd.net) and Progmasoft.InvokeLibZstd.NET | BSD-3-Clause | Copyright (c) 2026 Progmasoft |

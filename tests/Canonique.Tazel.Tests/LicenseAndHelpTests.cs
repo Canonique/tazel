@@ -80,7 +80,8 @@ public sealed class LicenseAndHelpTests
     {
         var text = LicenseText.Format(LicenseFormat.Text);
         Assert.Contains("License: MIT", text, StringComparison.Ordinal);
-        Assert.Contains("Progmasoft Patent Grant 1.1", text, StringComparison.Ordinal);
+        Assert.Contains("Progmasoft Patent Grant 1.1 and Canonique Patent Grant 1.0", text, StringComparison.Ordinal);
+        Assert.Contains("2026 Canonique", text, StringComparison.Ordinal);
         Assert.Contains("Spectre.Console", text, StringComparison.Ordinal);
         Assert.Contains("NuGet.Versioning", text, StringComparison.Ordinal);
 
