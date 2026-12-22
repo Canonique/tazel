@@ -188,13 +188,13 @@ public sealed class GraphEngine
         return new Operation(this);
     }
 
-    private readonly struct Operation(GraphEngine engine) : IDisposable
+    private readonly record struct Operation(GraphEngine Engine) : IDisposable
     {
         public void Dispose()
         {
-            lock (engine._stateGate)
+            lock (Engine._stateGate)
             {
-                engine._operations--;
+                Engine._operations--;
             }
         }
     }
