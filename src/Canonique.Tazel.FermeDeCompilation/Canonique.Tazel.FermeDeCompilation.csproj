@@ -13,7 +13,8 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <PackageReference Include="Grpc.AspNetCore" />
+    <!-- Not Grpc.AspNetCore: it adds a client factory whose libraries would ship beside those of ASP.NET Core. -->
+    <PackageReference Include="Grpc.AspNetCore.Server" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
   <ItemGroup>

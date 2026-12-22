@@ -12,6 +12,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- tazel-ferme below needs the ASP.NET Core runtime; tazel itself must start without it. -->
     <DisableTransitiveFrameworkReferences>true</DisableTransitiveFrameworkReferences>
+    <!-- Two versions of one library: tazel and tazel-ferme share a directory, so one of them would get the wrong one. -->
+    <MSBuildWarningsAsErrors>$(MSBuildWarningsAsErrors);MSB3277</MSBuildWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Canonique.Tazel.CadreCeleste/Canonique.Tazel.CadreCeleste.csproj" />
