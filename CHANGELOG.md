@@ -7,7 +7,8 @@
 ## Unreleased
 
 - `tazel ferme serve` on macOS says that the file at the path of its socket is no socket, as on Linux, instead of only
-  "Socket operation on non-socket". The file was and is left alone.
+  "Socket operation on non-socket".
+- `tazel ferme serve` no longer deletes a file at the path of its socket that another program has locked.
 
 ## 0.8.0 - 2026-12-23
 

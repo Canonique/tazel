@@ -182,7 +182,7 @@ internal static class Program
     }
 
     // Connecting to a file that is no socket is refused as well (macOS: NotSocket), and that file is somebody's. A socket
-    // cannot be opened.
+    // cannot be opened, and only the system's own error for that counts: a file another process has locked fails as well.
     private static bool IsSocket(string path)
     {
         if (OperatingSystem.IsWindows())
@@ -195,9 +195,10 @@ internal static class Program
             File.OpenHandle(path).Dispose();
             return false;
         }
-        catch (IOException)
+        catch (IOException error)
         {
-            return true;
+            // ENXIO on Linux; EOPNOTSUPP on macOS and the BSDs, which number it differently.
+            return error.HResult == (OperatingSystem.IsLinux() ? 6 : OperatingSystem.IsMacOS() ? 102 : 45);
         }
     }
 }
