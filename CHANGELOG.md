@@ -6,6 +6,11 @@
 
 ## Unreleased
 
+- Resolving dependencies without the Z3 library on the system is an error that says which package to install, instead of an
+  unhandled exception.
+- Z3 is found where only its full version is in the file name, such as `libz3.so.4.16` on Fedora or `libz3.so.5.4` on Alpine.
+- The Linux, macOS and `win-arm64` archives no longer contain the `libz3.dll` of Windows x64, 16 MB that nothing there
+  could load.
 - `tazel ferme serve` on macOS says that the file at the path of its socket is no socket, as on Linux, instead of only
   "Socket operation on non-socket".
 - `tazel ferme serve` no longer deletes a file at the path of its socket that another program has locked.

@@ -42,8 +42,11 @@
     <PackageReference Include="Lzma.Net" />
     <PackageReference Include="BouncyCastle.Cryptography" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
-    <!-- Exclude x64-only managed Microsoft.Z3.dll (breaks ARM64); keep build assets for Windows libz3.dll. -->
-    <PackageReference Include="Microsoft.Z3" ExcludeAssets="compile;runtime" />
+    <!--
+      Only its libz3, which it has for win-x64 and osx-x64. Its managed assembly is x64 alone, and its build assets copy
+      the DLL of win-x64 into the output of every platform.
+    -->
+    <PackageReference Include="Microsoft.Z3" ExcludeAssets="compile;runtime;build;buildTransitive" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Canonique.Tazel.Packaging/Canonique.Tazel.Packaging.csproj" />

@@ -61,7 +61,14 @@ tar -xJf tazel-0.8.0-linux-x64.tar.xz
 tazel-0.8.0-linux-x64/tazel version
 ```
 
-Put the unpacked directory on `PATH`. On Windows, unpack the `.zip` and run `tazel.exe`. Plugins are built with the
+Put the unpacked directory on `PATH`. On Windows, unpack the `.zip` and run `tazel.exe`.
+
+A module with `dependencies` also needs the Z3 library, which chooses their versions. The archives for `win-x64` and
+`osx-x64` contain it. Elsewhere install it: `libz3-4` on Debian and Ubuntu, `z3-libs` on Fedora, `z3` on Arch Linux,
+Alpine, FreeBSD and Homebrew; on `win-arm64` put the `libz3.dll` of a
+[Z3 release](https://github.com/Z3Prover/z3/releases) for arm64 beside `tazel.exe`.
+
+Plugins are built with the
 NuGet packages `Canonique.Tazel.PluginSdk` and `Canonique.Tazel.PluginApi` ([plugins](docs/plugins.md)).
 
 ## Building Tazel
