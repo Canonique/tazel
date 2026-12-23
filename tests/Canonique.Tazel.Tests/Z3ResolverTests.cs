@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using NuGet.Versioning;
 using Canonique.Tazel.Lock;
@@ -167,4 +169,42 @@ public sealed class Z3ResolverTests
     [Fact]
     public void AVersionOrRangeNuGetCannotReadIsAResolutionError() =>
         Assert.Throws<ResolutionException>(() => Z3ModuleResolver.ParseRange("not a version"));
+
+    // Fedora and Alpine have libz3.so.5.5 and no plain name.
+    [Fact]
+    public void AnInstalledLibraryIsFoundByAnyVersionTheNewestFirst()
+    {
+        var root = Directory.CreateTempSubdirectory("tazel-z3-").FullName;
+        try
+        {
+            var (first, second) = (Path.Combine(root, "first"), Path.Combine(root, "second"));
+            Directory.CreateDirectory(first);
+            Directory.CreateDirectory(second);
+            foreach (var name in new[] { "libz3.so.4", "libz3.so.4.8.12", "libz3.so.4.16", "libz3.so", "libz3.so.old", "libz3.a" })
+            {
+                File.WriteAllText(Path.Combine(first, name), "");
+            }
+
+            File.WriteAllText(Path.Combine(second, "libz3.so.5.5"), "");
+            var found = Z3Native.Installed([first, Path.Combine(root, "none"), second]).ToList();
+            Assert.Equal(
+                [Path.Combine(first, "libz3.so.4.16"), Path.Combine(first, "libz3.so.4.8.12"), Path.Combine(first, "libz3.so.4"), Path.Combine(second, "libz3.so.5.5")],
+                found);
+
+            // None of them is a library, so none loads, and the next is tried instead of failing.
+            Assert.Equal(IntPtr.Zero, Z3Native.Load(found));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AMissingLibraryIsAResolutionErrorThatSaysWhatToInstall()
+    {
+        var error = Assert.Throws<ResolutionException>(() => Z3Native.Require(IntPtr.Zero));
+        Assert.Contains("install", error.Message, StringComparison.Ordinal);
+        Z3Native.Require(1);
+    }
 }

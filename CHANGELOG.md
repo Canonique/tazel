@@ -6,6 +6,12 @@
 
 ## Unreleased
 
+- Resolving dependencies without the Z3 library on the system is an error that says which package to install, instead of an
+  unhandled exception.
+- Z3 is found where only its full version is in the file name, such as `libz3.so.5.5` on Fedora and Alpine.
+- The Linux, macOS and `win-arm64` archives no longer contain the `libz3.dll` of Windows x64, 16 MB that nothing there
+  could load.
+
 ## 0.8.0 - 2026-12-23
 
 - `tazel ferme serve`: the Ferme de Compilation, Tazel's own remote cache server over the Remote Execution API, with TLS,
