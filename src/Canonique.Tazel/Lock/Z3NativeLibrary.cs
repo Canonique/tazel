@@ -26,16 +26,17 @@ internal static class Z3Native
         : OperatingSystem.IsWindows() ? [] : ["libz3.so.4", "libz3.so"];
 
     // Most distributions put the whole version in the name (libz3.so.4.16, libz3.so.5.5) and the plain one in a
-    // development package, so the directories are searched as well.
+    // development package, so the directories are searched as well, those of LD_LIBRARY_PATH first, as the loader does.
     private static readonly string[] Directories = OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()
         ? []
-        : ["/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/lib"];
+        : [.. (Environment.GetEnvironmentVariable("LD_LIBRARY_PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries),
+            "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/lib"];
 
     private static readonly Lazy<IntPtr> Library = new(() =>
     {
         var library = NativeLibrary.TryLoad("libz3", typeof(Z3Native).Assembly, null, out var own)
             ? own
-            : Load([.. Names, .. Installed(Directories)]);
+            : Load(Names.Concat(Installed(Directories)));
         NativeLibrary.SetDllImportResolver(typeof(Z3Native).Assembly, (name, _, _) => name == "libz3" ? library : IntPtr.Zero);
         return library;
     });
@@ -75,8 +76,7 @@ internal static class Z3Native
     /// <summary>The files libz3.so.VERSION in <paramref name="directories"/>, in their order, the newest of each first.</summary>
     internal static IEnumerable<string> Installed(IEnumerable<string> directories) => directories
         .Where(Directory.Exists)
-        .SelectMany(directory => Directory.EnumerateFiles(directory, "libz3.so*")
-            .Where(path => Path.GetFileName(path).StartsWith("libz3.so.", StringComparison.Ordinal)) // "libz3.so.*" takes libz3.so too
+        .SelectMany(directory => Directory.EnumerateFiles(directory, "libz3.so.*", new EnumerationOptions { IgnoreInaccessible = true })
             .Select(path => (Path: path, Version: ParseVersion(Path.GetFileName(path)["libz3.so.".Length..])))
             .Where(file => file.Version is not null)
             .OrderByDescending(file => file.Version)

@@ -193,6 +193,20 @@ public sealed class Z3ResolverTests
 
             // None of them is a library, so none loads, and the next is tried instead of failing.
             Assert.Equal(IntPtr.Zero, Z3Native.Load(found));
+
+            // A directory that cannot be read is passed over.
+            if (!OperatingSystem.IsWindows() && !Environment.IsPrivilegedProcess)
+            {
+                File.SetUnixFileMode(first, UnixFileMode.None);
+                try
+                {
+                    Assert.Equal([Path.Combine(second, "libz3.so.5.5")], Z3Native.Installed([first, second]));
+                }
+                finally
+                {
+                    File.SetUnixFileMode(first, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                }
+            }
         }
         finally
         {
