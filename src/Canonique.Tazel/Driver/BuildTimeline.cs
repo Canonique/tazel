@@ -40,6 +40,9 @@ public sealed record TraceSpan(int Id, string Description, string? Target, long 
 
     /// <summary>Whether it failed itself; one that is neither this nor <see cref="Ok"/> was stopped by another's failure.</summary>
     public bool Failed { get; init; }
+
+    /// <summary>Whether its outputs came from the remote cache, so that it did not run.</summary>
+    public bool Cached { get; init; }
 }
 
 /// <summary>
@@ -52,6 +55,7 @@ internal sealed class BuildTimeline
     private readonly ConcurrentQueue<(BuildAction Action, long Start, long End, bool Ok)> _ran = new();
     private readonly ConcurrentQueue<(BuildAction Action, long From, long To)> _waits = new();
     private readonly ConcurrentDictionary<BuildAction, bool> _failed = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<BuildAction, bool> _cached = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>When the build started.</summary>
     public DateTimeOffset Started { get; } = DateTimeOffset.UtcNow;
@@ -67,6 +71,9 @@ internal sealed class BuildTimeline
 
     /// <summary>Records that <paramref name="action"/> failed itself.</summary>
     public void AddFailure(BuildAction action) => _failed[action] = true;
+
+    /// <summary>Records that the outputs of <paramref name="action"/> came from the remote cache.</summary>
+    public void AddCached(BuildAction action) => _cached[action] = true;
 
     /// <summary>The spans, ordered by start, with their lanes and what each waited for.</summary>
     public IReadOnlyList<TraceSpan> Spans()
@@ -99,6 +106,7 @@ internal sealed class BuildTimeline
                 Waited = waits[action].Where(wait => wait.From < start).Sum(wait => wait.To - wait.From),
                 Held = waits[action].Where(wait => wait.From >= start).Sum(wait => wait.To - wait.From),
                 Failed = _failed.ContainsKey(action),
+                Cached = _cached.ContainsKey(action),
             });
         }
 
@@ -150,7 +158,8 @@ public static class BuildTrace
         var document = new TraceDocument(
             [.. spans.Select(span => new TraceEvent(
                 span.Description, span.Target ?? "action", "X", span.Start, span.Duration, 1, span.Lane + 1,
-                new TraceArgs(span.Id, span.Target, span.Ok, span.After, span.Waited, span.Held, span.Ok ? null : span.Failed)))],
+                new TraceArgs(span.Id, span.Target, span.Ok, span.After, span.Waited, span.Held, span.Ok ? null : span.Failed,
+                    span.Cached)))],
             "ms",
             started is { } time ? new TraceBuild(time) : null);
         var partial = file + ".partial";
@@ -189,6 +198,7 @@ public static class BuildTrace
                     Held = item.Args.Held,
                     // Before 0.8.0 a trace did not say which failure stopped the others.
                     Failed = item.Args.Failed ?? !item.Args.Ok,
+                    Cached = item.Args.Cached,
                 })
                 .ToList();
             var started = document.OtherData?.Started ??
@@ -238,7 +248,8 @@ internal sealed record TraceArgs(
     int Id, string? Target, bool Ok, IReadOnlyList<int>? After,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long Waited = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long Held = 0,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Failed = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Failed = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Cached = false);
 
 internal sealed record TraceEvent(string Name, string Cat, string Ph, long Ts, long Dur, int Pid, int Tid, TraceArgs? Args);
 

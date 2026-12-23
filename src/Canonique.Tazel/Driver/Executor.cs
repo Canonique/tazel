@@ -187,6 +187,7 @@ internal sealed class Executor(
 
         if (!forced && remote is not null && await remote.FetchAsync(action, stop.Token).ConfigureAwait(false))
         {
+            timeline?.AddCached(action);
             Made(action, total, $"{action.Description} (remote cache)", "", record: true);
             await RecordInGraphAsync(action, writes, CancellationToken.None).ConfigureAwait(false);
             return true;
