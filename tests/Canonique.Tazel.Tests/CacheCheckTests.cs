@@ -113,6 +113,16 @@ public sealed class CacheCheckTests
     }
 
     [Fact]
+    public async Task CleanOfAModuleNeverBuiltHasNothingToDo()
+    {
+        using var module = Sample();
+        Assert.False(Directory.Exists(Path.Combine(module.Root, ".tazel")));
+        var (status, output) = await Tazel(module, "clean");
+        Assert.True(status == 0, output);
+        Assert.False(Directory.Exists(Path.Combine(module.Root, ".tazel")));
+    }
+
+    [Fact]
     public async Task CleanRemovesTheRecordsWithTheOutputs()
     {
         SkipWithoutCompiler();

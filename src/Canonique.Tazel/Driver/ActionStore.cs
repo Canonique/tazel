@@ -310,9 +310,15 @@ internal sealed class ActionStore : IDisposable
         }
     }
 
-    /// <summary>Removes the database at <paramref name="path"/> with its journal files.</summary>
+    /// <summary>Removes the database at <paramref name="path"/> with its journal files, if there is one.</summary>
     public static void Remove(string path)
     {
+        // File.Delete takes a file that is not there, but not a directory that is not: .tazel/ of a module never built.
+        if (!Directory.Exists(System.IO.Path.GetDirectoryName(path)))
+        {
+            return;
+        }
+
         foreach (var file in new[] { path, path + "-wal", path + "-shm", path + "-journal" })
         {
             File.Delete(file);
