@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+# SPDX-License-Identifier: MIT
+
+codecov:
+  notify:
+    # The reports of Linux and Windows; the code of one system is never run on the other.
+    after_n_builds: 2
+
+coverage:
+  status:
+    # The lines a pull request changes.
+    patch:
+      default:
+        target: 95%
+    # All of Tazel. It is reported and does not fail yet: main was at 90.85 % when the target was set.
+    project:
+      default:
+        target: 95%
+        informational: true
+
+ignore:
+  # Written by protoc from the .proto files, not by us.
+  - "src/Canonique.Tazel.Reapi/Generated"
