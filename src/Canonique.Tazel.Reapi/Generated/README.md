@@ -3,7 +3,8 @@
 
 # Generated REAPI code
 
-The `.cs` files here are generated from the `.proto` files in [`../protos/`](../protos/) by Grpc.Tools 2.86.0, with
+The `.cs` files here are generated from the `.proto` files in [`../protos/`](../protos/), those of the Remote Execution API
+and `canonique/`, Tazel's own, by Grpc.Tools 2.86.0, with
 `GrpcServices="Both"` (clients for Tazel, service bases for tests and Tazel's own server) and `Access="Internal"`.
 Do not edit them. They are kept in the repository so that building Tazel needs no `protoc`, which Grpc.Tools does not
 ship for every host Tazel builds on.
