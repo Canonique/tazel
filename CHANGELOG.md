@@ -6,6 +6,10 @@
 
 ## Unreleased
 
+- A REAPI server that sends a blob zstd-compressed can no longer make Tazel set aside up to 128 MiB to decompress a
+  small one: a compressed blob that asks for more than 8 MiB, and more than its size rounded up to a power of two, is
+  refused.
+
 ## 0.8.2 - 2026-12-23
 
 - An action that read a file before another action of the same build wrote it, such as a program that includes a step's
