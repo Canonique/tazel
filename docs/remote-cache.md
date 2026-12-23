@@ -1,4 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
+<!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: MIT -->
 
 # Remote cache
@@ -69,7 +70,8 @@ them, each with its digest, as one more file of the result. A result is taken on
 has here the digest it had where it was made, so a header that differs makes the action run.
 
 Each file is checked against its SHA-256 and its size before it is put in place, and a result that would write
-outside the module is refused. Steps of plugins run in Tazel itself and are never taken from the cache.
+outside the module is refused. Steps of plugins run in `tazel-plugin-host` and are never taken
+from the cache.
 
 ## When the cache is not there
 

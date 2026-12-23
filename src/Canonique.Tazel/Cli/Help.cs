@@ -553,7 +553,7 @@ internal static class Help
             tazel toolchain doctor
             tazel toolchain fetch
 
-            Read-only; nothing is built or fetched.
+            Nothing is built, and only fetch downloads anything.
               list     the toolchains MODULE.csx registers, in the order they are tried: the platform each runs on and
                        the one it builds for, with their constraint values, its Sysroot, and whether it runs here
               which    for each family (C and C++, Objective-C, Zig), the toolchain a build for the platform would take

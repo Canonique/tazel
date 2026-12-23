@@ -1,4 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
+<!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: MIT -->
 
 # Plugins
@@ -16,7 +17,7 @@ dotnet pack -c Release -o out
 ```
 
 ```xml
-<Project Sdk="Canonique.Tazel.PluginSdk/0.7.0">
+<Project Sdk="Canonique.Tazel.PluginSdk/0.8.0">
   <PropertyGroup>
     <TazelPluginGroup>com.example.tools</TazelPluginGroup>
     <TazelPluginName>greeter</TazelPluginName>
@@ -96,7 +97,7 @@ plugins = Plugins.Define(LocalPlugin.From("plugins/com.example.tools.greeter-0.1
 Tazel checks `tazel-plugin.json` (group, name, SemVer version, and a plugin API with the MAJOR and, before 1.0.0, the
 MINOR of this Tazel's), asks the trust policy whether this exact archive may run, unpacks it once below
 `.tazel/plugins/<sha256>` and checks the unpacked files every time it uses them. `Plugin.From`, a plugin of Tazel
-Portal, is refused by this Tazel, which fetches nothing.
+Portal, is refused: this Tazel fetches no plugins.
 
 ### Trust
 

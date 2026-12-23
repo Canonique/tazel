@@ -15,11 +15,11 @@
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
     <InvariantGlobalization>true</InvariantGlobalization>
     <Authors>Canonique</Authors>
-    <Copyright>Copyright (c) 2026 Progmasoft</Copyright>
+    <Copyright>Copyright (c) 2026 Progmasoft and Canonique</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://tazel.net</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Canonique/tazel</RepositoryUrl>
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
     <IsPackable>false</IsPackable>
     <!-- Tazel speaks English; the compilers' message translations are left out of what it ships. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
