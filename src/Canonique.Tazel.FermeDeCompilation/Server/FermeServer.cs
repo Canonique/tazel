@@ -75,9 +75,10 @@ internal static class FermeServer
     private const int MessageOverhead = 1 << 20;
 
     /// <summary>
-    /// The server over <paramref name="store"/>, not started; <paramref name="listen"/> says where it listens.
+    /// The server over <paramref name="store"/>, not started; <paramref name="listen"/> says where it listens, and the
+    /// scheduler takes its times from <paramref name="clock"/>.
     /// </summary>
-    public static WebApplication Create(FermeSettings settings, FermeStore store, Action<IWebHostBuilder> listen)
+    public static WebApplication Create(FermeSettings settings, FermeStore store, Action<IWebHostBuilder> listen, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(listen);
@@ -115,7 +116,7 @@ internal static class FermeServer
         builder.Services.AddSingleton(_ => new CompressedReads(settings.CompressedReads, settings.MemoryWait));
         if (settings.Execution is { } execution)
         {
-            builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton(clock ?? TimeProvider.System);
             builder.Services.AddSingleton(services => new Scheduler(execution, services.GetRequiredService<TimeProvider>()));
             builder.Services.AddHostedService<SchedulerClock>();
         }

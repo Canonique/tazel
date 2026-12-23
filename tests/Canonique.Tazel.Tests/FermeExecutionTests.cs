@@ -20,6 +20,7 @@ using Grpc.Core;
 using Grpc.Core.Interceptors;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using Re = Build.Bazel.Remote.Execution.V2;
 using Stage = Build.Bazel.Remote.Execution.V2.ExecutionStage.Types.Value;
@@ -191,17 +192,23 @@ public sealed class FermeExecutionTests : IAsyncDisposable
     [Fact]
     public async Task AWorkerKeepsWhatItNamesAndGetsNothingAfterItDrained()
     {
-        await StartAsync(settings => settings with { Execution = settings.Execution! with { LeaseTime = TimeSpan.FromSeconds(3) } });
+        var clock = new Clock();
+        await StartAsync(clock: clock);
         using var client = ClientOf(Client);
         var worker = await WorkerAsync("one", 2);
         var asked = client.ExecuteAsync(await UploadAsync(client, "a"), skipCacheLookup: false, Cancel);
         var lease = await worker.LeaseAsync();
 
-        // Well past the time of a lease: the server's clock runs, and would give the action to the other slot.
-        for (var i = 0; i < 9; i++)
+        // Well past the 30 seconds of a lease, after which the other slot would get the action.
+        for (var i = 0; i < 4; i++)
         {
+            clock.Advance(TimeSpan.FromSeconds(20));
             await worker.SendAsync(new WorkerMessage { Running = new Running { Leases = { lease.Id } } });
-            await Task.Delay(TimeSpan.FromMilliseconds(500), Cancel);
+            // The server hears a worker in order: when it has the result of another action, it has heard that as well.
+            var other = client.ExecuteAsync(await UploadAsync(client, $"other {i}"), skipCacheLookup: false, Cancel);
+            await worker.FinishAsync(await worker.LeaseAsync(), new Re.ActionResult());
+            Assert.Equal(0, (await other).Result!.ExitCode);
+            _app!.Services.GetRequiredService<Scheduler>().Tick();
         }
 
         await worker.SendAsync(new WorkerMessage { Drain = new Drain() });
@@ -479,12 +486,12 @@ public sealed class FermeExecutionTests : IAsyncDisposable
         return blob.Digest;
     }
 
-    private async Task StartAsync(Func<FermeSettings, FermeSettings>? change = null)
+    private async Task StartAsync(Func<FermeSettings, FermeSettings>? change = null, TimeProvider? clock = null)
     {
         var settings = new FermeSettings { Directory = _root, Limits = new StoreLimits(1 << 24, 1 << 22, 0), Execution = new SchedulerSettings() };
         settings = change?.Invoke(settings) ?? settings;
         _store = FermeStore.Open(_root, settings.Limits);
-        _app = FermeServer.Create(settings, _store, web => web.UseTestServer());
+        _app = FermeServer.Create(settings, _store, web => web.UseTestServer(), clock);
         await _app.StartAsync(Cancel);
     }
 
@@ -531,6 +538,20 @@ public sealed class FermeExecutionTests : IAsyncDisposable
     }
 
     // Takes leases, and says what it is told to.
+    // Its time stands still until it is moved; its timers are those of the system.
+    private sealed class Clock : TimeProvider
+    {
+        private long _ticks = DateTimeOffset.UnixEpoch.Ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override DateTimeOffset GetUtcNow() => new(GetTimestamp(), TimeSpan.Zero);
+
+        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
+
+        public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
+    }
+
     private sealed class Worker(AsyncDuplexStreamingCall<WorkerMessage, FermeMessage> call, ReapiClient store) : IDisposable
     {
         public ReapiClient Store => store;

@@ -554,6 +554,8 @@ public sealed class FermeCompressionTests : IAsyncDisposable
 
         Assert.Equal(StatusCode.ResourceExhausted, await RawAsync(WriteAsync(bytes, Upload(Digest.Of(late)), [Zstd.Compress(late)])));
         Assert.Equal(0, Windows.Statistics.CurrentQueuedCount);
+        holder.Dispose();
+        await UntilAsync(() => Windows.Statistics.CurrentAvailablePermits == 8);
     }
 
     [Fact]
