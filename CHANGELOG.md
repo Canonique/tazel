@@ -18,6 +18,41 @@
   `Progmasoft.Tazel.*`. The packages continue the version sequence. Project files with the old name keep working through
   0.8.x and 0.9.x with a warning, and `tazel limited-time C#` rewrites them; the old name is removed in 1.0.0. A plugin
   has to be built again with `Canonique.Tazel.PluginSdk`, and one that was not is refused with a message that says so.
+- **Breaking:** a plugin runs only after you trust it: `tazel plugins trust <archive>`, with `--allow-programs` when its
+  steps start programs. Trust holds for that exact file, by its SHA-256; `untrust` and `trusted` undo and list it. Plugins
+  no longer run inside Tazel but in `tazel-plugin-host`, a process of its own. That process is not a sandbox: outside the
+  MicroVM a plugin still has your permissions.
+- **Breaking:** `portalModules = PortalModules.Define(...)` in MODULE.csx is `moduleArchive = ModuleArchive.Define(...)`;
+  `tazel limited-time C#` rewrites it.
+- Security: unpacking a toolchain or a module refuses links and Windows drive letters that lead out of its directory, and
+  counts the bytes it really writes against the limits. A `tazel-toolchain:` reference written by hand is checked like
+  one of `Toolchain.Archive`.
+- Security: the shell of `s(...)` starts by its full path (`/bin/sh`, `%SystemRoot%\System32\cmd.exe`), so a `sh` or
+  `cmd.exe` earlier in `PATH` is not run instead.
+- Security: an HTTP remote cache's redirects are not followed, so its token and headers go to no other server, and what a
+  remote cache may send is limited in size.
+- The MicroVM is given its whole minute to start, and is stopped when it does not become ready; output of a command in it
+  no longer breaks the connection when two streams write at once.
+- `tazel dist` builds release archives (`.tar.xz`, `.zip` for Windows) with their `.sha256sums` and CycloneDX 1.6 SBOMs,
+  for the targets and platforms given or those of `Release.Define` in MODULE.csx; `--check-reproducible` packs twice and
+  compares, `--sign` signs.
+- `--platform` and `--mode` take lists (`--platform=linux-amd64,windows-x64 --mode=debug,release`), and one command builds
+  every combination. In `Depends`, `Exec("//tools:gen")` builds a target for this machine and
+  `OnPlatform("//firmware:image", "board")` for another platform. A test that cannot run here is reported as built, not
+  tested.
+- Build settings: `Setting.Bool`, `String`, `Int` and `List` declare a setting in BUILD.csx, `Build.Get` reads it, and
+  `--//pkg:name=value` sets it on the command line.
+- Toolchains by download: `Toolchain.Archive(url, sha256)`, and `Toolchain.Fetch(ToolchainKind.Zig, version)`, whose
+  archive is pinned in `LOCK.sqlite3`. `tazel toolchain fetch` gets them all, so that builds need no network for them.
+- Large blobs travel zstd-compressed to and from a REAPI server that offers it; `--noremote-cache-compression` turns it
+  off.
+- `tazel exec '<line>'` and `tazel exec -- <args>` run one command as `s(...)` would, in the MicroVM when it is on.
+- `tazel doc [<subject>]` prints this documentation as Markdown, without a network.
+- `--message-language` and `message-language` in `tazel_options.txt` choose the language of the headings of messages;
+  the default is the system's.
+- `tazel login`, `tazel logout` and `tazel plugins push|yank|unyank`, for Tazel Portal, which is not open yet. In CI the
+  token comes from `TAZEL_PAT_KEY`. The NuGet packages `Canonique.Tazel.Portal.ModulesProtocol` and `PluginsProtocol` are
+  its clients for .NET.
 - `--working-set <path>[,...]` (or `auto`) and `--working-set-strict`, also as `working-set` and `working-set-strict` in
   `tazel_options.txt`, for Focus Celeste. They are read and checked, and change nothing until the daemon keeps the graph
   in memory between commands.
