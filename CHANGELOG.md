@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+## 0.8.1 - 2026-12-23
+
 - Resolving dependencies without the Z3 library on the system is an error that says which package to install, instead of an
   unhandled exception.
 - Z3 is found where only its full version is in the file name, such as `libz3.so.4.16` on Fedora or `libz3.so.5.4` on Alpine.
