@@ -214,7 +214,7 @@ public sealed class PluginHostSessionTests
 
     public static TheoryData<string> BadDeclarations => new()
     {
-        "twice", "no handle", "settings", "toolchain family",
+        "twice", "no handle", "settings", "toolchain family", "definition",
     };
 
     [Theory]
@@ -229,6 +229,9 @@ public sealed class PluginHostSessionTests
                 "BUILD.csx: tazel-plugin-host declared gen with a step handle that does not fit it"),
             "settings" => (new EvaluatedReply([new DeclaredTarget((int)Family.CC, (int)TargetKind.Executable, "app", 1, 0, [9, 9, 9])], [], []),
                 "BUILD.csx: tazel-plugin-host sent a CCExecutableSettings Tazel does not take: "),
+            "definition" => (new EvaluatedReply([], [], [],
+                    [new DeclaredDefinition("board", 1, DslValueCodec.Encode(TargetConstraint.FromLabel("//:x"), typeof(object)))]),
+                "BUILD.csx: tazel-plugin-host declared board as a LabeledConstraint"),
             _ => (new EvaluatedReply([], [new DeclaredToolchain((int)Family.Plugin, "tools", 1, [])], []),
                 "BUILD.csx: tazel-plugin-host declared a toolchain of the family "),
         };

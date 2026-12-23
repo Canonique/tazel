@@ -281,7 +281,7 @@ internal sealed class PluginHostServer(Stream input, Stream output, TextWriter d
         }
 
         var (platform, mode) = BuildOf(request.Platform, request.Mode);
-        var scope = new DeclarationScope(request.PackagePath, request.ShownPath);
+        var scope = new DeclarationScope(request.PackagePath, request.ShownPath, request.Repository);
         var module = new ModuleGlobals();
         var settingsRegistry = new BuildSettingsRegistry(preResolvedWire: BuildSettingsRegistry.ParseWireEntries(request.Settings));
         try
@@ -317,7 +317,9 @@ internal sealed class PluginHostServer(Stream input, Stream output, TextWriter d
                         .ToList(),
                     scope.Toolchains.Select(toolchain => new DeclaredToolchain((int)toolchain.Family, toolchain.Name, toolchain.Line,
                         DslValueCodec.Encode(toolchain.Settings, typeof(object)))).ToList(),
-                    []);
+                    [],
+                    scope.Definitions.Select(definition => new DeclaredDefinition(definition.Name, definition.Line,
+                        DslValueCodec.Encode(definition.Value, typeof(object)))).ToList());
         }
         catch (NotSupportedException error)
         {

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -9,6 +10,7 @@ using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using Canonique.Tazel.Dsl.Common;
 
 namespace Canonique.Tazel.PluginHost;
 
@@ -23,7 +25,8 @@ namespace Canonique.Tazel.PluginHost;
 /// <remarks>
 /// An object is written by member name, so both sides need the same types: <see cref="Schema"/> is a fingerprint of
 /// them that the handshake compares. A class with a constructor without parameters is written as the properties it
-/// can set; one without as the properties its constructor takes by name.
+/// can set; one without as the properties its constructor takes by name. Platforms, constraints and the short platform
+/// names have neither, and are written as <see cref="Dsl.Common.PlatformWire"/> writes them.
 /// </remarks>
 internal static class DslValueCodec
 {
@@ -46,6 +49,7 @@ internal static class DslValueCodec
     private const byte List = 10;
     private const byte Map = 11;
     private const byte Object = 12;
+    private const byte Declared = 13;
 
     private static readonly Assembly[] Allowed =
         [typeof(Dsl.DslException).Assembly, typeof(PluginApi.ITazelPlugin).Assembly];
@@ -152,6 +156,10 @@ internal static class DslValueCodec
             case TimeSpan span when type == typeof(TimeSpan):
                 writer.Byte(TimeSpanValue);
                 writer.Long(span.Ticks);
+                return;
+            case TargetConstraint or ConstraintSetting or PlatformNames when type.IsInstanceOfType(value):
+                writer.Byte(Declared);
+                writer.String(PlatformWire.EncodeDeclared(value));
                 return;
         }
 
@@ -260,6 +268,8 @@ internal static class DslValueCodec
                 return ReadList(reader, type, element, depth, ref budget, delegates, where);
             case Object:
                 return ReadObject(reader, type, depth, ref budget, delegates, where);
+            case Declared:
+                return ReadDeclared(reader.String(), type, where);
             default:
                 throw new PluginHostProtocolException($"{where} holds a value of the tag {tag}, which is not a {declared.Name}");
         }
@@ -286,12 +296,31 @@ internal static class DslValueCodec
         throw new PluginHostProtocolException($"{where} is {raw}, which is not a {type.Name}");
     }
 
-    /// <summary>A URL as <c>Remote.From</c> takes it: https, or http on this machine.</summary>
     private static Uri ReadUri(string text, string where) =>
-        Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
-        (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))
+        Uri.TryCreate(text, UriKind.Absolute, out var uri) && Dsl.Module.Prelude.Remote.Takes(uri)
             ? uri
-            : throw new PluginHostProtocolException($"{where} is not an https URL");
+            : throw new PluginHostProtocolException($"{where} is not a URL Remote.From takes");
+
+    // The types a constructor cannot rebuild, which travel as PlatformWire writes them.
+    private static bool IsDeclared(Type type) =>
+        type.IsAssignableTo(typeof(TargetConstraint)) || type == typeof(ConstraintSetting) || type == typeof(PlatformNames);
+
+    private static object ReadDeclared(string text, Type declared, string where)
+    {
+        object value;
+        try
+        {
+            value = PlatformWire.DecodeDeclared(text);
+        }
+        catch (FormatException error)
+        {
+            throw new PluginHostProtocolException($"{where} could not be rebuilt: {error.Message}", error);
+        }
+
+        return declared.IsInstanceOfType(value)
+            ? value
+            : throw new PluginHostProtocolException($"{where} is a {value.GetType().Name}, which is not a {declared.Name}");
+    }
 
     private static object ReadMap(
         PluginHostProtocol.PayloadReader reader, Type valueType, int depth, ref int budget,
@@ -432,6 +461,11 @@ internal static class DslValueCodec
                     continue;
                 }
 
+                if (IsDeclared(type))
+                {
+                    text.Append("  declared\n");
+                }
+
                 if (ShapeOf(type) is { } shape)
                 {
                     foreach (var member in shape.Members)
@@ -470,7 +504,7 @@ internal static class DslValueCodec
         public static Shape Build(Type type)
         {
             var shape = new Shape { _type = type };
-            if (!IsCarried(type) || type.IsAbstract || type.IsInterface || type.IsEnum || type.IsGenericTypeDefinition ||
+            if (!IsCarried(type) || IsDeclared(type) || type.IsAbstract || type.IsInterface || type.IsEnum || type.IsGenericTypeDefinition ||
                 typeof(Delegate).IsAssignableFrom(type))
             {
                 return shape;
