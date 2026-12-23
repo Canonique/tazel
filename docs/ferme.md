@@ -68,6 +68,19 @@ anonymous: cache-read;
   do. Whoever may write decides what the others link: let everybody write only where you trust everybody, or sign the
   results ([Signed results](remote-cache.md#signed-results)).
 
+## Compression
+
+Tazel sends and fetches blobs too large for a batch zstd-compressed (`compressed-blobs/zstd/` of the Remote Execution
+API), unless `--noremote-cache-compression` is given, and other clients may too. Batches travel as they are, and the
+Ferme keeps every blob as it is, so `max-size` counts uncompressed bytes.
+
+- A blob is compressed anew each time it is read, at zstd level 1, which takes about 2 MiB of memory a read.
+- An upload is decompressed as it comes. It takes a window of 8 MiB, or for a larger blob its size rounded up to a power
+  of two, at most 128 MiB, and all uploads together take at most 512 MiB. Others wait their turn, each holding the 6 MiB
+  at most that its client sent ahead. They may ask for 2 GiB of windows between them, which is 256 uploads of small
+  blobs and about 1.5 GiB held; one more is refused with `RESOURCE_EXHAUSTED`.
+- A compressed read takes no `read_limit`. An upload that breaks off begins anew, compressed or not.
+
 ## What it keeps
 
 - A file has its name, its SHA-256, only once all of it came and was checked. A wrong or broken-off upload leaves nothing.

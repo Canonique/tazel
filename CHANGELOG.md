@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- `tazel ferme serve` offers zstd: blobs too large for a batch travel compressed (`compressed-blobs/zstd/`) between it and
+  a client that asks for that, as Tazel does unless `--noremote-cache-compression` is given.
 - A REAPI server that sends a blob zstd-compressed can no longer make Tazel set aside up to 128 MiB to decompress a
   small one: a compressed blob that asks for more than 8 MiB, and more than its size rounded up to a power of two, is
   refused.

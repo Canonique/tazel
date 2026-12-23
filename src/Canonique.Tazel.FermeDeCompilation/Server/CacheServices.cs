@@ -33,6 +33,8 @@ internal sealed class CapabilitiesService(FermeSettings settings) : Re.Capabilit
             SymlinkAbsolutePathStrategy = Re.SymlinkAbsolutePathStrategy.Types.Value.Disallowed,
         };
         cache.DigestFunctions.Add(Re.DigestFunction.Types.Value.Sha256);
+        // Of ByteStream only: batches take and give blobs as they are.
+        cache.SupportedCompressors.Add(Re.Compressor.Types.Value.Zstd);
         var capabilities = new Re.ServerCapabilities
         {
             CacheCapabilities = cache,

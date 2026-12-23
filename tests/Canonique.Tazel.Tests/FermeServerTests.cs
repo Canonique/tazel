@@ -302,7 +302,7 @@ public sealed class FermeServerTests : IAsyncDisposable
         Assert.Equal(StatusCode.OutOfRange, await RawAsync(ReadAsync(11, 0)));
         Assert.Equal(StatusCode.OutOfRange, await RawAsync(ReadAsync(-1, 0)));
         Assert.Equal(StatusCode.InvalidArgument, await RawAsync(ReadAsync(0, -1)));
-        foreach (var name in new[] { "", "blobs", $"blobs/{digest}/more", $"compressed-blobs/zstd/{digest}", $"blobs/{digest.Hash}/+10", $"blobs/{digest.Hash}/-1", "blobs/../10" })
+        foreach (var name in new[] { "", "blobs", $"blobs/{digest}/more", $"compressed-blobs/brotli/{digest}", $"compressed-blobs/identity/{digest}", $"compressed-blobs/{digest}", $"blobs/{digest.Hash}/+10", $"blobs/{digest.Hash}/-1", "blobs/../10" })
         {
             Assert.Equal(StatusCode.InvalidArgument, await RawAsync(ReadAsync(0, 0, name)));
         }

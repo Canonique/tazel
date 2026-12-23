@@ -40,6 +40,12 @@ internal sealed record FermeSettings
     /// <summary>How long an upload may say nothing.</summary>
     public TimeSpan UploadIdle { get; init; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>
+    /// The most memory the windows of all compressed uploads take together, in MiB; never less than the largest window
+    /// an upload may need, which is 128.
+    /// </summary>
+    public int UploadWindowsMiB { get; init; } = 512;
+
     /// <summary>How it runs actions; null when it only keeps results.</summary>
     public SchedulerSettings? Execution { get; init; }
 
@@ -68,6 +74,11 @@ internal static class FermeServer
             kestrel.AddServerHeader = false;
             // The limits are those of the messages and of the store; a blob streams for as long as it is large.
             kestrel.Limits.MaxRequestBodySize = null;
+            // A compressed upload that waits for memory leaves what its client sent ahead unread, which counts against the
+            // window of the whole connection. That is as large as the windows of all its streams, so those that wait never
+            // keep the data of the one they wait for from coming.
+            var http2 = kestrel.Limits.Http2;
+            http2.InitialConnectionWindowSize = http2.MaxStreamsPerConnection * http2.InitialStreamWindowSize;
         });
         // Between bind and listen nobody can connect yet, so nobody else ever reaches the socket.
         builder.WebHost.UseSockets(static sockets => sockets.CreateBoundListenSocket = static endpoint =>
@@ -85,6 +96,7 @@ internal static class FermeServer
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton(new TokenFile(settings.TokensPath));
         builder.Services.AddSingleton<AccessInterceptor>();
+        builder.Services.AddSingleton(_ => new UploadWindows(settings.UploadWindowsMiB));
         if (settings.Execution is { } execution)
         {
             builder.Services.AddSingleton(TimeProvider.System);
