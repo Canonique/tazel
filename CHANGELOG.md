@@ -6,6 +6,14 @@
 
 ## Unreleased
 
+- A module with plugins has its build settings. One declared in a `BUILD.csx` was lost on the way from
+  `tazel-plugin-host`: the command line could not set it, and another package could not read it.
+- A toolchain archive with a symbolic link that leads outside it through another of its links is refused: its target was
+  checked as text, where a `..` after a link starts somewhere else on disk. So are links that go round in a loop and a
+  link without a target, which stopped Tazel with an unhandled exception.
+- On Windows, a link of a toolchain archive to a directory through a link that comes later in the archive leads there,
+  and so does a link whose target is written with `/`.
+
 ## 0.8.2 - 2026-12-23
 
 - An action that read a file before another action of the same build wrote it, such as a program that includes a step's

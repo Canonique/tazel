@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -141,6 +142,7 @@ public static class Setting
         BuildSettingsRegistry.ValidateDefault(canonical, kind, defaultValue, allowed, min, max, place);
         var registry = BuildSettingsRegistry.Current;
         registry.Declare(canonical, kind, defaultValue, allowed, min, max, place);
+        scope.Settings.Add(new SettingDeclaration(name, kind, defaultValue, allowed, min, max, line));
         return new SettingHandle<T>(canonical);
     }
 }
@@ -155,16 +157,13 @@ internal sealed partial class BuildSettingsRegistry
     private readonly ConcurrentDictionary<string, DeclaredBuildSetting> _declared = new(StringComparer.Ordinal);
     private readonly IReadOnlyList<BuildSettingOverride> _overrides;
     private readonly Func<string, bool>? _ensurePackageLoaded;
-    private readonly IReadOnlyDictionary<string, string>? _preResolvedWire;
 
     public BuildSettingsRegistry(
         IReadOnlyList<BuildSettingOverride>? overrides = null,
-        Func<string, bool>? ensurePackageLoaded = null,
-        IReadOnlyDictionary<string, string>? preResolvedWire = null)
+        Func<string, bool>? ensurePackageLoaded = null)
     {
         _overrides = overrides ?? [];
         _ensurePackageLoaded = ensurePackageLoaded;
-        _preResolvedWire = preResolvedWire;
     }
 
     /// <summary>An empty registry with no CLI overrides.</summary>
@@ -248,11 +247,6 @@ internal sealed partial class BuildSettingsRegistry
         IReadOnlyList<string>? allowed, int? min, int? max, string place)
     {
         var matching = _overrides.Where(o => string.Equals(o.Label, canonicalLabel, StringComparison.Ordinal)).ToList();
-        if (matching.Count == 0 && _preResolvedWire is not null && _preResolvedWire.TryGetValue(canonicalLabel, out var wireValue))
-        {
-            matching.Add(new BuildSettingOverride(canonicalLabel, wireValue, false, $"--{canonicalLabel}={wireValue}"));
-        }
-
         var (effective, nonDefault) = EvaluateEffective(canonicalLabel, kind, defaultValue, allowed, min, max, place, matching);
         var entry = new DeclaredBuildSetting(canonicalLabel, kind, defaultValue, effective, nonDefault, place, allowed, min, max);
         if (!_declared.TryAdd(canonicalLabel, entry))
@@ -264,17 +258,40 @@ internal sealed partial class BuildSettingsRegistry
         return entry;
     }
 
-    /// <summary>Merges a setting declared inside a worker process into this registry.</summary>
-    public void MergeFromWorker(DeclaredBuildSetting setting)
+    /// <summary>
+    /// Takes a setting declared outside this registry, with its effective value: <c>tazel-plugin-host</c> runs each
+    /// project file with those Tazel knows by then.
+    /// </summary>
+    public void Know(string label, BuildSettingKind kind, object value, string place) =>
+        _declared[label] = new DeclaredBuildSetting(label, kind, value, value, false, place);
+
+    /// <summary>
+    /// A value as Tazel and <c>tazel-plugin-host</c> send it: one text for a scalar, one for each item of a list.
+    /// </summary>
+    public static IReadOnlyList<string> ToTexts(BuildSettingKind kind, object value) => kind switch
     {
-        if (!_declared.TryAdd(setting.Label, setting))
+        BuildSettingKind.StringList => [.. (List<string>)value],
+        BuildSettingKind.IntList => [.. ((List<int>)value).Select(n => n.ToString(CultureInfo.InvariantCulture))],
+        _ => [FormatValue(kind, value)],
+    };
+
+    /// <summary>The value of <paramref name="kind"/> that <see cref="ToTexts"/> sent, or null when the texts are none.</summary>
+    public static object? FromTexts(BuildSettingKind kind, IReadOnlyList<string> texts)
+    {
+        static int? Number(string text) =>
+            int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) ? n : null;
+
+        return kind switch
         {
-            var first = _declared[setting.Label];
-            if (first.Place != setting.Place)
-            {
-                throw new DslException($"{setting.Place}: build setting '{setting.Label}' is declared twice (first at {first.Place})");
-            }
-        }
+            BuildSettingKind.Bool when texts is ["true"] => true,
+            BuildSettingKind.Bool when texts is ["false"] => false,
+            BuildSettingKind.String when texts is [var text] => text,
+            BuildSettingKind.Int when texts is [var text] => Number(text),
+            BuildSettingKind.StringList => new List<string>(texts),
+            BuildSettingKind.IntList when texts.All(text => Number(text) is not null) =>
+                texts.Select(text => Number(text)!.Value).ToList(),
+            _ => null,
+        };
     }
 
     /// <summary>Reads a typed build setting by relative or absolute label.</summary>
@@ -283,17 +300,9 @@ internal sealed partial class BuildSettingsRegistry
         ArgumentNullException.ThrowIfNull(label);
         var scope = Declarations.Current;
         var canonical = ResolveLabel(label, scope.PackagePath, scope.Repository, scope.File);
-        if (!_declared.TryGetValue(canonical, out var setting))
+        if (!_declared.TryGetValue(canonical, out var setting) && _ensurePackageLoaded is not null && _ensurePackageLoaded(canonical))
         {
-            if (_preResolvedWire is not null && _preResolvedWire.TryGetValue(canonical, out var wireValue))
-            {
-                return DecodeWire<T>(canonical, wireValue);
-            }
-
-            if (_ensurePackageLoaded is not null && _ensurePackageLoaded(canonical))
-            {
-                _declared.TryGetValue(canonical, out setting);
-            }
+            _declared.TryGetValue(canonical, out setting);
         }
 
         if (setting is null)
@@ -330,45 +339,6 @@ internal sealed partial class BuildSettingsRegistry
             .OrderBy(s => s.Label, StringComparer.Ordinal)
             .Select(s => $"{s.Label}={FormatValue(s.Kind, s.EffectiveValue)}")
             .ToList();
-
-    /// <summary>All effective values sorted by canonical label as <c>label=value</c>, for <c>tazel-plugin-host</c>.</summary>
-    public IReadOnlyList<string> AllWireEntries()
-    {
-        var map = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var item in _overrides)
-        {
-            var val = item.IsNegated ? "false" : item.RawValue ?? "true";
-            map[item.Label] = val;
-        }
-
-        foreach (var setting in _declared.Values)
-        {
-            map[setting.Label] = FormatValue(setting.Kind, setting.EffectiveValue);
-        }
-
-        return map.Select(pair => $"{pair.Key}={pair.Value}").ToList();
-    }
-
-    /// <summary>Parses <c>label=value</c> wire entries into a lookup dictionary for <c>tazel-plugin-host</c>.</summary>
-    public static IReadOnlyDictionary<string, string> ParseWireEntries(IReadOnlyList<string>? entries)
-    {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (entries is null)
-        {
-            return map;
-        }
-
-        foreach (var entry in entries)
-        {
-            var eq = entry.IndexOf('=');
-            if (eq > 0)
-            {
-                map[entry[..eq]] = entry[(eq + 1)..];
-            }
-        }
-
-        return map;
-    }
 
     /// <summary>Canonicalizes a relative or absolute setting label against the current package and repository.</summary>
     public static string ResolveLabel(string label, string currentPackage, string? currentRepository, string shownFile)
@@ -574,50 +544,6 @@ internal sealed partial class BuildSettingsRegistry
         }
 
         return (T)CloneValue(setting.Kind, setting.EffectiveValue);
-    }
-
-    private static T DecodeWire<T>(string label, string wire)
-    {
-        if (typeof(T) == typeof(bool) && wire is "true" or "false")
-        {
-            return (T)(object)(wire == "true");
-        }
-
-        if (typeof(T) == typeof(string))
-        {
-            return (T)(object)wire;
-        }
-
-        if (typeof(T) == typeof(int) && int.TryParse(wire, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed))
-        {
-            return (T)(object)parsed;
-        }
-
-        if (typeof(T) == typeof(List<string>))
-        {
-            return (T)(object)(wire.Length == 0 ? new List<string>() : SplitEscapedList(wire).ToList());
-        }
-
-        if (typeof(T) == typeof(List<int>))
-        {
-            var list = new List<int>();
-            if (wire.Length > 0)
-            {
-                foreach (var item in SplitEscapedList(wire))
-                {
-                    if (!int.TryParse(item, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n))
-                    {
-                        throw new DslException($"build setting '{label}' wire value '{wire}' is not List<int>");
-                    }
-
-                    list.Add(n);
-                }
-            }
-
-            return (T)(object)list;
-        }
-
-        throw new DslException($"build setting '{label}' cannot be read as {typeof(T).Name}");
     }
 
     private static object CloneValue(BuildSettingKind kind, object value) => kind switch

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -30,8 +31,13 @@ public sealed class BuildSettingsBranchCoverageTests
         Assert.Throws<DslException>(() => BuildSettingsRegistry.ValidateDefault("//:i", BuildSettingKind.Int, 9, null, null, 5, "p"));
         BuildSettingsRegistry.ValidateDefault("//:i", BuildSettingKind.Int, 5, null, null, null, "p");
 
-        // ParseWireEntries null
-        Assert.Empty(BuildSettingsRegistry.ParseWireEntries(null));
+        // Texts that are no value of their kind
+        Assert.Null(BuildSettingsRegistry.FromTexts(BuildSettingKind.Bool, ["maybe"]));
+        Assert.Null(BuildSettingsRegistry.FromTexts(BuildSettingKind.Bool, []));
+        Assert.Null(BuildSettingsRegistry.FromTexts(BuildSettingKind.String, ["a", "b"]));
+        Assert.Null(BuildSettingsRegistry.FromTexts(BuildSettingKind.Int, ["nan"]));
+        Assert.Null(BuildSettingsRegistry.FromTexts(BuildSettingKind.IntList, ["1", "oops"]));
+        Assert.Null(BuildSettingsRegistry.FromTexts((BuildSettingKind)99, ["x"]));
 
         // ResolveLabel all forms
         Assert.Equal("//:a", BuildSettingsRegistry.ResolveLabel(":a", "", null, "f"));
@@ -63,43 +69,22 @@ public sealed class BuildSettingsBranchCoverageTests
     }
 
     [Fact]
-    public void BuildSettingsRegistryCoversWireOverridesMergeAndNearestBranches()
+    public void BuildSettingsRegistryCoversKnownSettingsOverridesAndNearestBranches()
     {
-        var wire = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["//:b_true"] = "true",
-            ["//:b_false"] = "false",
-            ["//:b_bad"] = "maybe",
-            ["//:str"] = "hello",
-            ["//:num"] = "42",
-            ["//:num_bad"] = "nan",
-            ["//:sl_empty"] = "",
-            ["//:sl_vals"] = "a,b",
-            ["//:il_empty"] = "",
-            ["//:il_vals"] = "1,2",
-            ["//:il_bad"] = "1,oops",
-            ["//:pre_decl"] = "from_wire",
-        };
         var overrides = new List<BuildSettingOverride>
         {
-            new("//:o_neg", null, true, "--no//:o_neg"),
-            new("//:o_bare", null, false, "--//:o_bare"),
-            new("//:o_val", "v", false, "--//:o_val=v"),
             new("//:free_str", "abc", false, "--//:free_str=abc"),
             new("//:free_int", "7", false, "--//:free_int=7"),
             new("//:unknown_far_xyz", "1", false, "--//:unknown_far_xyz=1"),
         };
 
         var loaderCalls = 0;
-        var reg = new BuildSettingsRegistry(overrides, _ => { loaderCalls++; return loaderCalls == 1; }, wire);
+        var reg = new BuildSettingsRegistry(overrides, _ => { loaderCalls++; return loaderCalls == 1; });
         using (Declarations.Enter(new DeclarationScope("", "BUILD.csx")))
         using (reg.Enter())
         {
-            // Declare with preResolvedWire fallback
-            var pre = reg.Declare("//:pre_decl", BuildSettingKind.String, "def", null, null, null, "p:1");
-            Assert.Equal("from_wire", pre.EffectiveValue);
-
             // Duplicate Declare throws
+            reg.Declare("//:pre_decl", BuildSettingKind.String, "def", null, null, null, "p:1");
             Assert.Throws<DslException>(() => reg.Declare("//:pre_decl", BuildSettingKind.String, "def", null, null, null, "p:2"));
 
             // String with allowed == null, Int with min == null and max == null
@@ -108,11 +93,10 @@ public sealed class BuildSettingsBranchCoverageTests
             var fi = reg.Declare("//:free_int", BuildSettingKind.Int, 0, null, null, null, "p:4");
             Assert.Equal(7, fi.EffectiveValue);
 
-            // MergeFromWorker: add, same-place idempotent, different-place throws
-            var w = new DeclaredBuildSetting("//:worker", (BuildSettingKind)99, "x", "x", false, "w:1", null, null, null);
-            reg.MergeFromWorker(w);
-            reg.MergeFromWorker(w);
-            Assert.Throws<DslException>(() => reg.MergeFromWorker(w with { Place = "w:2" }));
+            // A known setting keeps the value it came with, and is read as a declared one.
+            reg.Know("//:worker", (BuildSettingKind)99, "x", "w:1");
+            reg.Know("//:known", BuildSettingKind.IntList, new List<int> { 1, 2 }, "w:2");
+            Assert.Equal([1, 2], reg.Get<List<int>>("//:known"));
 
             // CastValue & KindName for every BuildSettingKind including unknown enum kind
             reg.Declare("//:k_bool", BuildSettingKind.Bool, true, null, null, null, "p:5");
@@ -125,29 +109,9 @@ public sealed class BuildSettingsBranchCoverageTests
             Assert.Throws<DslException>(() => reg.Get<double>("//:k_ilist"));
             Assert.Throws<DslException>(() => reg.Get<string>("//:worker"));
 
-            // DecodeWire<T> all branches
-            Assert.True(reg.Get<bool>("//:b_true"));
-            Assert.False(reg.Get<bool>("//:b_false"));
-            Assert.Throws<DslException>(() => reg.Get<bool>("//:b_bad"));
-            Assert.Equal("hello", reg.Get<string>("//:str"));
-            Assert.Equal(42, reg.Get<int>("//:num"));
-            Assert.Throws<DslException>(() => reg.Get<int>("//:num_bad"));
-            Assert.Empty(reg.Get<List<string>>("//:sl_empty"));
-            Assert.Equal(["a", "b"], reg.Get<List<string>>("//:sl_vals"));
-            Assert.Empty(reg.Get<List<int>>("//:il_empty"));
-            Assert.Equal([1, 2], reg.Get<List<int>>("//:il_vals"));
-            Assert.Throws<DslException>(() => reg.Get<List<int>>("//:il_bad"));
-            Assert.Throws<DslException>(() => reg.Get<double>("//:str"));
-
             // ensurePackageLoaded returns true (1st call) and false (2nd call), plus Nearest with/without match
             Assert.Throws<DslException>(() => reg.Get<string>("//:free_str1"));
             Assert.Throws<DslException>(() => reg.Get<string>("//:completely_unrelated_setting_name_zzzzz"));
-
-            // AllWireEntries with overrides + declared
-            var allWire = reg.AllWireEntries();
-            Assert.Contains("//:o_neg=false", allWire);
-            Assert.Contains("//:o_bare=true", allWire);
-            Assert.Contains("//:o_val=v", allWire);
 
             // ValidateAllOverrides without near match & with near match
             Assert.Throws<BuildSettingCliException>(() => reg.ValidateAllOverrides());
