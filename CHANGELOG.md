@@ -6,6 +6,9 @@
 
 ## Unreleased
 
+- `tazel dist --allow-partial` goes on with the other targets after one failed, as it says.
+- A list of trusted plugins that cannot be written is an error that names the file, instead of an unhandled exception.
+
 ## 0.8.1 - 2026-12-23
 
 - Resolving dependencies without the Z3 library on the system is an error that says which package to install, instead of an

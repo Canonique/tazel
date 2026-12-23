@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -7,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Canonique.Tazel.Archive;
+using Canonique.Tazel.Driver;
 using Canonique.Tazel.Project;
 using Xunit;
 
@@ -33,6 +35,8 @@ public sealed class StepTests
         });
         Step.Declare("lies", new() { Outputs = ["never.txt"], Tags = ["manual"], Run = (step, cancel) => System.Threading.Tasks.Task.CompletedTask });
         Step.Declare("fails", new() { Tags = ["manual"], Run = (step, cancel) => throw new PluginException("the step cannot go on") });
+        Step.Declare("throws", new() { Tags = ["manual"], Run = (step, cancel) => throw new System.InvalidOperationException("no such state") });
+        Step.Declare("calls", new() { Tags = ["manual"], Run = async (step, cancel) => await step.RunAsync("tazel-no-such-program", []) });
         """;
 
     [Fact]
@@ -59,6 +63,8 @@ public sealed class StepTests
     [Theory]
     [InlineData("//:lies", "the step said it writes")]
     [InlineData("//:fails", "the step cannot go on")]
+    [InlineData("//:throws", "the step threw InvalidOperationException: no such state")]
+    [InlineData("//:calls", "//:calls: the program 'tazel-no-such-program' is not found")]
     public async Task AFailedStepSaysWhy(string label, string message)
     {
         using var module = new TemporaryModule()
@@ -67,6 +73,40 @@ public sealed class StepTests
         Assert.Equal(1, status);
         Assert.Contains($"FAILED Running {label}", output, StringComparison.Ordinal);
         Assert.Contains(message, output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AStepIsGivenWhatTheTargetsItDependsOnMade()
+    {
+        Assert.SkipWhen(Host.Which("clang") is null && Host.Which("gcc") is null, "no C compiler on PATH");
+        Assert.SkipWhen(OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("INCLUDE") is null, "no MSVC environment");
+        using var module = new TemporaryModule()
+            .Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write("BUILD.csx", """
+                using System.IO;
+                using Canonique.Tazel.Dsl.Build.Prelude;
+                using Canonique.Tazel.PluginApi.Steps;
+                CC.StaticLibrary("core", new() { Sources = ["core.c"] });
+                Step.Declare("measure", new()
+                {
+                    Outputs = ["size.txt"],
+                    Depends = ["//:core"],
+                    Run = (step, cancel) =>
+                    {
+                        var library = step.Dependencies["//:core"];
+                        File.WriteAllText(Path.Combine(step.OutputDirectory, "size.txt"), Path.GetFileName(library) + " " + (new FileInfo(library).Length > 0));
+                        return System.Threading.Tasks.Task.CompletedTask;
+                    },
+                });
+                """)
+            .Write("core.c", "int core(void) { return 1; }\n");
+
+        var (status, output) = await module.TazelAsync(".", "build", "//:measure");
+
+        Assert.True(status == 0, output);
+        var made = FileTree.Files(Path.Combine(module.Root, ".tazel"), "size.txt").Single();
+        var expected = OperatingSystem.IsWindows() ? "core.lib True" : "libcore.a True";
+        Assert.Equal(expected, await File.ReadAllTextAsync(made, TestContext.Current.CancellationToken));
     }
 
     [Fact]

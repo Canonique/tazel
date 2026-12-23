@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -123,6 +124,53 @@ public sealed class TrashTests : IDisposable
         Assert.Contains("E0511", output, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(State, "out", "lib", "a.o")));
         Assert.Single(Trash.List());
+    }
+
+    [Fact]
+    public async Task APrefixMustNameExactlyOneEntry()
+    {
+        FillState("first");
+        await RunAsync(_module.Root, "clean", "--expunge");
+        var entry = Assert.Single(Trash.List());
+        // A second entry whose fingerprint starts the same: a copy of the first under a name that differs at the end.
+        var last = entry.Location[^1] == '0' ? '1' : '0';
+        Directory.CreateDirectory(entry.Location[..^1] + last);
+
+        var ambiguous = Assert.Throws<TrashException>(() => Trash.Find(entry.Fingerprint[..10]));
+        Assert.StartsWith($"2 Trash entries start with {entry.Fingerprint[..10]}; give more digits: ", ambiguous.Message, StringComparison.Ordinal);
+        Assert.Equal(entry.Fingerprint, Trash.Find(entry.Fingerprint.ToUpperInvariant()).Fingerprint);
+        Assert.Equal($"'{entry.Fingerprint[..7]}' is not a fingerprint: give at least 8 hexadecimal digits, as tazel trash list shows them",
+            Assert.Throws<TrashException>(() => Trash.Find(entry.Fingerprint[..7])).Message);
+        var other = new string(entry.Fingerprint[0] == 'f' ? 'e' : 'f', 64);
+        Assert.Equal($"no Trash entry starts with {other}; tazel trash list shows them",
+            Assert.Throws<TrashException>(() => Trash.Find(other)).Message);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{ broken")]
+    public async Task AnEntryWithoutItsRecordIsStillListedAndMeasured(string? record)
+    {
+        FillState();
+        await RunAsync(_module.Root, "clean", "--expunge");
+        var info = Directory.GetFiles(Path.GetDirectoryName(Assert.Single(Trash.List()).Location)!, "*", SearchOption.TopDirectoryOnly);
+        var path = Assert.Single(info);
+        if (record is null)
+        {
+            File.Delete(path);
+        }
+        else
+        {
+            File.WriteAllText(path, record);
+        }
+
+        var entry = Assert.Single(Trash.List());
+
+        Assert.Equal("(unknown)", entry.ModuleRoot);
+        Assert.Equal("object code".Length + "kept".Length, entry.Bytes);
+        var (status, output) = await RunAsync(_module.Root, "trash", "restore", entry.Fingerprint);
+        Assert.Equal(1, status);
+        Assert.Contains("(unknown), where this entry came from, no longer exists; nothing was restored", output, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1320,7 +1320,8 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
 
         using var load = LoadMonitorOf(flags);
-        var executor = new Executor(first.Options.Jobs, first.Options.KeepGoing,
+        // The slices are planned before --allow-partial turns --keep-going on, so the flags say it too.
+        var executor = new Executor(first.Options.Jobs, first.Options.KeepGoing || flags.KeepGoing,
             actionCache, reporter, remoteActions, first.Options.CachePolicy,
             first.Planner.Layout.Full($"{ModuleFiles.StateDirectory}/forced"), reasons, timeline, graph, execution,
             flags.RemoteJobs ?? 64, LoadGateOf(flags, first.Options, load));

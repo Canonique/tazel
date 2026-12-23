@@ -174,6 +174,36 @@ public sealed class LoginAndPluginPublishTests
         }
     }
 
+    [Theory]
+    [InlineData("--sbom", "no.cdx.json", "no.cdx.json is not a file")]
+    [InlineData("--manifest", "no.json", "no.json is not a file")]
+    [InlineData("--manifest", "null.json", "null.json is not a valid plugin manifest")]
+    public async Task APushWithAFileThatCannotBeUsedSendsNothing(string option, string file, string said)
+    {
+        var directory = Directory.CreateTempSubdirectory("tazel-push-").FullName;
+        try
+        {
+            var archive = CreateSamplePluginArchive(directory);
+            await File.WriteAllTextAsync(Path.Combine(directory, "null.json"), "null", TestContext.Current.CancellationToken);
+            using var handler = new StubHandler(request => throw new InvalidOperationException("sent " + request.RequestUri));
+            using var writer = new StringWriter();
+            var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, writer, When.Never, quiet: false, When.Never);
+            var commands = new PluginsCommands(reporter, directory, "0.8.0", handler);
+            using var credentials = PortalCredentials.OverrideForTests(Path.Combine(directory, "credentials"), _ => MakeToken(7));
+            var push = new PluginsCommand(DefaultOutput, PluginsAction.Push, archive, false, ApiAddress: LoopbackApi,
+                SbomPath: option == "--sbom" ? file : null, ManifestPath: option == "--manifest" ? file : null);
+
+            var status = await commands.RunAsync(push, TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, status);
+            Assert.Contains(said, writer.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task PluginsCommands_Push_Yank_Unyank_EndToEnd_And_Validation()
     {

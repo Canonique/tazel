@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -135,6 +136,58 @@ public sealed class CacheSigningTests
         Assert.Equal(1, status);
         Assert.Contains("error[E0505]", output, StringComparison.Ordinal);
         Assert.Contains($"does not start with {CacheKey.Names}", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("another version")]
+    [InlineData("an algorithm Tazel does not know")]
+    [InlineData("a signature that is not base64")]
+    [InlineData("a record over 64 KiB")]
+    [InlineData("the signature before the outputs")]
+    public async Task AResultWhoseSignatureRecordIsDamagedIsBuiltHereInstead(string damage)
+    {
+        SkipWithoutCompiler();
+        using var server = new FakeRemoteCache();
+        var (publicKey, signingKey) = CacheKey.Generate(SigningAlgorithm.Ed25519);
+        using (var writer = Module(server.Address, write: true, publicKey, signingKey))
+        {
+            var (status, output) = await writer.TazelAsync(".", "build", "//:app");
+            Assert.True(status == 0, output);
+        }
+
+        foreach (var (key, stored) in server.Actions.ToArray())
+        {
+            var files = ActionResultMessage.Decode(stored)!.ToList();
+            var signature = files[^1];
+            if (damage == "the signature before the outputs")
+            {
+                files.RemoveAt(files.Count - 1);
+                files.Insert(0, signature);
+            }
+            else
+            {
+                var record = Encoding.UTF8.GetString(server.Content[signature.Hash]).Split('\n');
+                var bytes = Encoding.UTF8.GetBytes(damage switch
+                {
+                    "another version" => string.Join('\n', ["tazel signature 2", .. record[1..]]),
+                    "an algorithm Tazel does not know" => string.Join('\n', [record[0], "algorithm rot13", .. record[2..]]),
+                    "a signature that is not base64" => string.Join('\n', [record[0], record[1], "signature !!!!"]),
+                    _ => string.Join('\n', record) + new string('\n', 64 * 1024),
+                });
+                var hash = Digests.Sha256(bytes);
+                server.Content[hash] = bytes;
+                files[^1] = signature with { Hash = hash, Size = bytes.Length };
+            }
+
+            server.Actions[key] = ActionResultMessage.Encode(files);
+        }
+
+        using var reader = Module(server.Address, write: false, publicKey, signingKey: null);
+        var (read, said) = await reader.TazelAsync(".", "build", "//:app");
+
+        Assert.True(read == 0, said);
+        Assert.DoesNotContain("(remote cache)", said, StringComparison.Ordinal);
+        Assert.Single(said.Split('\n'), line => line.Contains("not signed with the PublicKey", StringComparison.Ordinal));
     }
 
     [Fact]

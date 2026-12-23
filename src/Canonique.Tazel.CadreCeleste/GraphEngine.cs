@@ -745,9 +745,14 @@ public sealed class GraphEngine
         var targets = new HashSet<int>(stack);
         var visited = new HashSet<int> { startId };
         var path = new List<int> { startId };
-        return SearchWaitCycle(startId, targets, visited, path)
-            ? path.Select(nodeId => _interner.GetKey(nodeId)).ToList()
-            : null;
+        if (!SearchWaitCycle(startId, targets, visited, path))
+        {
+            return null;
+        }
+
+        // The path ends at a node of the asking chain; what that chain asked for from there leads back to startId.
+        path.InsertRange(0, stack.Skip(stack.IndexOf(path[^1])));
+        return path.Select(nodeId => _interner.GetKey(nodeId)).ToList();
     }
 
     private bool SearchWaitCycle(int current, HashSet<int> targets, HashSet<int> visited, List<int> path)

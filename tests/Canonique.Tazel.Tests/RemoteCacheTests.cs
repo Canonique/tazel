@@ -164,6 +164,23 @@ public sealed class RemoteCacheTests
     }
 
     [Fact]
+    public async Task ACacheThatRefusesWritesIsSaidOnceAndTheBuildGoesOn()
+    {
+        SkipWithoutCompiler();
+        using var server = new FakeRemoteCache { RefuseWrites = true };
+        using var module = Module(server.Address, write: true);
+
+        var (status, output) = await module.TazelAsync(".", "build", "//:app");
+
+        Assert.True(status == 0, output);
+        Assert.Contains("cannot be used (", output, StringComparison.Ordinal);
+        Assert.Contains("500", output, StringComparison.Ordinal);
+        Assert.Equal(output.IndexOf("building without it", StringComparison.Ordinal),
+            output.LastIndexOf("building without it", StringComparison.Ordinal));
+        Assert.Empty(server.Actions);
+    }
+
+    [Fact]
     public async Task AResultWhosePathsLeaveTheActionIsRefused()
     {
         using var server = new FakeRemoteCache();
@@ -308,6 +325,9 @@ internal sealed class FakeRemoteCache : IDisposable
 
     public ConcurrentBag<string> Authorizations { get; } = [];
 
+    /// <summary>Whether every PUT is answered with 500.</summary>
+    public bool RefuseWrites { get; set; }
+
     public void Dispose()
     {
         _stop.Cancel();
@@ -392,8 +412,8 @@ internal sealed class FakeRemoteCache : IDisposable
         await context.Request.InputStream.CopyToAsync(body);
         var bytes = body.ToArray();
         var valid = store == Actions ? ActionResultMessage.Decode(bytes) is not null : Digests.Sha256(bytes) == key;
-        context.Response.StatusCode = valid ? 200 : 400;
-        if (valid)
+        context.Response.StatusCode = RefuseWrites ? 500 : valid ? 200 : 400;
+        if (valid && !RefuseWrites)
         {
             store[key] = bytes;
         }
