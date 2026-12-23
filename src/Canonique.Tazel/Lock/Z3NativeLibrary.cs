@@ -1,16 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Reflection;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
-using System.Threading;
 
 namespace Canonique.Tazel.Lock;
 
 /// <summary>
-/// Registers a <see cref="NativeLibrary"/> fallback resolver for <c>libz3</c> and exposes the minimal architecture-independent
-/// Z3 C API bindings required by <see cref="Z3ModuleResolver"/> (works on x64 and arm64 across Linux, macOS, Windows, and BSDs).
+/// Finds <c>libz3</c>, beside tazel or in the system, and exposes the minimal architecture-independent Z3 C API bindings
+/// required by <see cref="Z3ModuleResolver"/> (works on x64 and arm64 across Linux, macOS, Windows, and BSDs).
 /// </summary>
 internal static class Z3Native
 {
@@ -18,57 +20,49 @@ internal static class Z3Native
     internal const int LUndef = 0;
     internal const int LTrue = 1;
 
-    private static int _initialized;
+    private static readonly string[] Names = ["libz3", "/opt/homebrew/lib/libz3.dylib", "/usr/local/lib/libz3.dylib", "libz3.so.4"];
 
-    private static readonly string[] LinuxAndBsdCandidates =
-    [
-        "libz3.so.4",
-        "libz3.so",
-        "/usr/lib/x86_64-linux-gnu/libz3.so.4",
-        "/usr/lib/aarch64-linux-gnu/libz3.so.4",
-        "/usr/lib/libz3.so.4",
-        "/usr/lib/libz3.so",
-        "/usr/local/lib/libz3.so",
-    ];
+    private static readonly string[] Directories =
+        ["/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/lib"];
 
-    private static readonly string[] MacOsCandidates =
-    [
-        "/opt/homebrew/lib/libz3.dylib",
-        "/usr/local/lib/libz3.dylib",
-        "libz3.dylib",
-    ];
-
-    internal static void EnsureInitialized()
+    private static readonly Lazy<IntPtr> Library = new(() =>
     {
-        if (Interlocked.Exchange(ref _initialized, 1) != 0)
-        {
-            return;
-        }
+        var library = Load(Candidates(OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("LD_LIBRARY_PATH")));
+        NativeLibrary.SetDllImportResolver(typeof(Z3Native).Assembly, (name, _, _) => name == "libz3" ? library : IntPtr.Zero);
+        return library;
+    });
 
-        NativeLibrary.SetDllImportResolver(typeof(Z3Native).Assembly, Resolve);
+    /// <summary>Loads libz3, once.</summary>
+    /// <exception cref="ResolutionException">There is none for this system.</exception>
+    internal static void EnsureInitialized() => Require(Library.Value);
+
+    /// <summary>Refuses a library that was not found, saying where to get one.</summary>
+    internal static void Require(IntPtr library)
+    {
+        if (library == IntPtr.Zero)
+        {
+            throw new ResolutionException("Z3, which chooses the versions of dependencies, is not on this system; install " +
+                "libz3-4 (Debian, Ubuntu), z3-libs (Fedora) or z3 (Arch Linux, Alpine, FreeBSD, Homebrew), or on Windows put the " +
+                "libz3.dll of a Z3 release for this processor (https://github.com/Z3Prover/z3/releases) beside tazel.exe");
+        }
     }
 
-    private static IntPtr Resolve(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
+    /// <summary>
+    /// The names to try, in order. The plain one is what the archive carries, beside tazel; Windows has no other place.
+    /// Elsewhere the system's follow. Most distributions put the whole version in the name (libz3.so.4.16, libz3.so.5.5)
+    /// and the plain name in a development package, so the directories are searched as well, those of
+    /// <paramref name="loaderPath"/> (LD_LIBRARY_PATH) first, as the loader does.
+    /// </summary>
+    internal static IEnumerable<string> Candidates(bool windows, string? loaderPath) => windows
+        ? ["libz3"]
+        : Names.Concat(Installed([.. (loaderPath ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries), .. Directories]));
+
+    /// <summary>The first of <paramref name="candidates"/> that loads; zero when none does.</summary>
+    internal static IntPtr Load(IEnumerable<string> candidates)
     {
-        if (!libraryName.Contains("z3", StringComparison.OrdinalIgnoreCase))
-        {
-            return IntPtr.Zero;
-        }
-
-        if (NativeLibrary.TryLoad(libraryName, assembly, searchPath, out var handle))
-        {
-            return handle;
-        }
-
-        var candidates = OperatingSystem.IsMacOS()
-            ? MacOsCandidates
-            : OperatingSystem.IsWindows()
-                ? Array.Empty<string>()
-                : LinuxAndBsdCandidates;
-
         foreach (var candidate in candidates)
         {
-            if (NativeLibrary.TryLoad(candidate, out handle))
+            if (NativeLibrary.TryLoad(candidate, typeof(Z3Native).Assembly, null, out var handle))
             {
                 return handle;
             }
@@ -76,6 +70,19 @@ internal static class Z3Native
 
         return IntPtr.Zero;
     }
+
+    /// <summary>The files libz3.so.VERSION in <paramref name="directories"/>, in their order, the newest of each first.</summary>
+    internal static IEnumerable<string> Installed(IEnumerable<string> directories) => directories
+        .Where(Directory.Exists)
+        .SelectMany(directory => Directory.EnumerateFiles(directory, "libz3.so.*", new EnumerationOptions { IgnoreInaccessible = true })
+            .Select(path => (Path: path, Version: ParseVersion(Path.GetFileName(path)["libz3.so.".Length..])))
+            .Where(file => file.Version is not null)
+            .OrderByDescending(file => file.Version)
+            .Select(file => file.Path));
+
+    // Version wants two parts at least.
+    private static Version? ParseVersion(string text) =>
+        Version.TryParse(text.Contains('.', StringComparison.Ordinal) ? text : text + ".0", out var version) ? version : null;
 
     [DllImport("libz3", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     internal static extern IntPtr Z3_mk_config();
