@@ -299,6 +299,140 @@ public sealed class ToolchainArchiveTests : IDisposable
         Assert.Equal("content", File.ReadAllText(Path.Combine(link.FullName, "x")));
     }
 
+    // a/p/q/r/d leads to a/p, so each ".." after it starts one directory higher than the text of a target says.
+    [Theory]
+    [InlineData("after a link")]
+    [InlineData("before the link it goes through")]
+    [InlineData("after a chain of links")]
+    [InlineData("behind a link that comes first")]
+    [InlineData("to beside the top directory")]
+    public void ALinkThatLeavesTheArchiveThroughAnotherLinkIsRefused(string how)
+    {
+        (string, string?, string?) down = ("a/p/q/r/d", null, "../..");
+        (string, string?, string?) out_ = ("a/l", null, "p/q/r/d/../../../../secret");
+        (string, string?, string?)[] links = how switch
+        {
+            "after a link" => [down, out_],
+            "before the link it goes through" => [out_, down],
+            "after a chain of links" =>
+                [down, ("a/p/q/r/c", null, "d"), ("a/p/q/r/b", null, "c"), ("a/l", null, "p/q/r/b/../../../../secret")],
+            "behind a link that comes first" => [("a/l", null, "m"), ("a/m", null, "p/q/r/d/../../../../secret"), down],
+            // To what is beside a/ while the archive is unpacked.
+            _ => [("a/p/q/up", null, ".."), ("a/l", null, "p/q/up/../../secret")],
+        };
+        var bytes = TarXz([("a/", null, null), ("a/p/q/r/", null, null), .. links]);
+        var url = Serve("leaves.tar.xz", bytes);
+        // Where the links above lead, outside the archive.
+        var secret = Path.Combine(_home, "secret");
+        File.WriteAllText(secret, "not of the archive");
+
+        var read = "";
+        var error = Record.Exception(() =>
+        {
+            var top = ToolchainArchives.Ensure(Sha(bytes), url, "cc");
+            read = File.ReadAllText(Path.Combine(top, "l"));
+        });
+
+        Assert.Equal("", read);
+        var refused = Assert.IsType<ProjectException>(error);
+        Assert.StartsWith($"cc: {url}: a symbolic link resolves to '", refused.Message, StringComparison.Ordinal);
+        Assert.EndsWith("', outside the archive", refused.Message, StringComparison.Ordinal);
+        AssertNothingIsLeft();
+        Assert.Equal("not of the archive", File.ReadAllText(secret));
+    }
+
+    // As the archives of LLVM, GCC and Zig have them: to files, directories and other links, with ".." in them.
+    [Fact]
+    public void TheLinksOfAToolchainLeadWhereTheySay()
+    {
+        var bytes = TarXz(
+            ("a/", null, null),
+            ("a/lib64", null, "lib"),
+            ("a/bin/cc", null, "clang"),
+            ("a/bin/here", null, "./clang"),
+            ("a/bin/clang", null, "clang-22"),
+            ("a/bin/clang-22", "compiler", null),
+            ("a/bin/libfoo.so", null, "../lib/libfoo.so.1"),
+            ("a/bin/through", null, "../lib64/libfoo.so.1"),
+            ("a/bin/back", null, "../lib64/../bin/clang"),
+            ("a/bin/again", null, "../../a/lib/libfoo.so.1"),
+            ("a/include", null, "share/include"),
+            ("a/share/include", null, "../headers"),
+            ("a/headers/x.h", "header", null),
+            ("a/later", null, "missing/thing"),
+            ("a/lib/libfoo.so.1", "library", null));
+
+        var top = ToolchainArchives.Ensure(Sha(bytes), Serve("toolchain.tar.xz", bytes), "cc");
+
+        string Read(params string[] parts) => File.ReadAllText(Path.Combine([top, .. parts]));
+        Assert.Equal("compiler", Read("bin", "cc"));
+        Assert.Equal("compiler", Read("bin", "here"));
+        Assert.Equal("compiler", Read("bin", "back"));
+        Assert.All(new[] { "libfoo.so", "through", "again" }, name => Assert.Equal("library", Read("bin", name)));
+        Assert.Equal("library", Read("lib64", "libfoo.so.1"));
+        // Links to directories that are links themselves, one of them made before the other.
+        Assert.Equal("header", Read("include", "x.h"));
+        Assert.Equal("header", Read("share", "include", "x.h"));
+        Assert.NotNull(new FileInfo(Path.Combine(top, "later")).LinkTarget);
+    }
+
+    [Theory]
+    [InlineData("a/l", "l", null, null)]
+    [InlineData("a/l", "m", "a/m", "l")]
+    [InlineData("a/l", "l/x", null, null)]
+    [InlineData("a/l", "m/x", "a/m", "l")]
+    public void ALoopOfLinksIsRefused(string name, string target, string? other, string? otherTarget)
+    {
+        (string, string?, string?)[] links = other is null ? [(name, null, target)] : [(name, null, target), (other, null, otherTarget)];
+        var bytes = TarXz([("a/", null, null), .. links]);
+        var url = Serve("loop.tar.xz", bytes);
+
+        var error = Assert.Throws<ProjectException>(() => ToolchainArchives.Ensure(Sha(bytes), url, "cc"));
+
+        Assert.StartsWith($"cc: {url}: '", error.Message, StringComparison.Ordinal);
+        Assert.EndsWith("' leads into a loop of symbolic links", error.Message, StringComparison.Ordinal);
+        AssertNothingIsLeft();
+    }
+
+    // TarWriter writes no empty link name, so one is blanked in a header it wrote and the checksum done again.
+    [Fact]
+    public void ALinkToNothingAtAllIsRefused()
+    {
+        using var buffer = new MemoryStream();
+        using (var tar = new TarWriter(buffer, TarEntryFormat.Ustar, leaveOpen: true))
+        {
+            tar.WriteEntry(new UstarTarEntry(TarEntryType.SymbolicLink, "a/sub/l") { LinkName = "x" });
+        }
+
+        var raw = buffer.ToArray();
+        var header = raw.AsSpan(0, 512);
+        header[157..257].Clear();
+        header[148..156].Fill((byte)' ');
+        var sum = 0;
+        foreach (var value in header)
+        {
+            sum += value;
+        }
+
+        Encoding.ASCII.GetBytes(Convert.ToString(sum, 8).PadLeft(6, '0') + "\0 ").CopyTo(header[148..156]);
+        using var packed = new MemoryStream();
+        using (var gzip = new GZipStream(packed, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            gzip.Write(raw);
+        }
+
+        var bytes = packed.ToArray();
+        var url = Serve("nothing.tar.gz", bytes);
+
+        var error = Assert.Throws<ProjectException>(() => ToolchainArchives.Ensure(Sha(bytes), url, "cc"));
+
+        Assert.Equal($"cc: {url}: a symbolic link points to '', outside the archive", error.Message);
+        AssertNothingIsLeft();
+    }
+
+    private void AssertNothingIsLeft() =>
+        Assert.Empty(Directory.GetDirectories(Path.Combine(_home, "Toolchains")));
+
     [Theory]
     [InlineData("empty.tar.xz", "is empty")]
     [InlineData("empty.zip", "is empty")]
