@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -283,7 +284,7 @@ internal sealed class PluginHostServer(Stream input, Stream output, TextWriter d
         var (platform, mode) = BuildOf(request.Platform, request.Mode);
         var scope = new DeclarationScope(request.PackagePath, request.ShownPath, request.Repository);
         var module = new ModuleGlobals();
-        var settingsRegistry = new BuildSettingsRegistry(preResolvedWire: BuildSettingsRegistry.ParseWireEntries(request.Settings));
+        var settingsRegistry = SettingsOf(request);
         try
         {
             var entry = Entry(request.Image, plugins);
@@ -294,6 +295,11 @@ internal sealed class PluginHostServer(Stream input, Stream output, TextWriter d
                 object globals = request.Kind == ScriptKind.Module ? module : new BuildGlobals(new BuildContext(mode, platform, settingsRegistry));
                 await entry([globals, null]).ConfigureAwait(false);
             }
+        }
+        catch (BuildSettingCliException error)
+        {
+            await FailAsync(id, FailureKind.CommandLine, error.Message).ConfigureAwait(false);
+            return;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -319,7 +325,10 @@ internal sealed class PluginHostServer(Stream input, Stream output, TextWriter d
                         DslValueCodec.Encode(toolchain.Settings, typeof(object)))).ToList(),
                     [],
                     scope.Definitions.Select(definition => new DeclaredDefinition(definition.Name, definition.Line,
-                        DslValueCodec.Encode(definition.Value, typeof(object)))).ToList());
+                        DslValueCodec.Encode(definition.Value, typeof(object)))).ToList(),
+                    scope.Settings.Select(setting => new DeclaredSetting(setting.Name, setting.Line, setting.Kind,
+                        BuildSettingsRegistry.ToTexts(setting.Kind, setting.Default),
+                        setting.Allowed?.Select(value => value ?? "").ToList(), setting.Min, setting.Max)).ToList());
         }
         catch (NotSupportedException error)
         {
@@ -328,6 +337,19 @@ internal sealed class PluginHostServer(Stream input, Stream output, TextWriter d
         }
 
         await SendAsync(PluginHostMessageKind.Evaluated, id, PluginHostProtocol.Encode(reply)).ConfigureAwait(false);
+    }
+
+    // The command line and the settings declared so far, as Tazel has them when it runs a project file itself.
+    private static BuildSettingsRegistry SettingsOf(EvaluateRequest request)
+    {
+        var registry = new BuildSettingsRegistry(request.Overrides);
+        foreach (var known in request.Known ?? [])
+        {
+            registry.Know(known.Label, known.Kind, BuildSettingsRegistry.FromTexts(known.Kind, known.Value)
+                ?? throw new PluginHostProtocolException($"the build setting {known.Label} has a value that does not fit it"), known.Place);
+        }
+
+        return registry;
     }
 
     private async Task RunStepAsync(uint id, RunStepRequest request)

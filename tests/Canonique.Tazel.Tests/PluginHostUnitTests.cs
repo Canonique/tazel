@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
+extern alias pluginhost;
+
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -450,6 +452,34 @@ public sealed class PluginHostUnitTests
 
         var program = PluginHostProtocol.DecodeProgramReply(PluginHostProtocol.Encode(new ProgramReply(3, "out", null)));
         Assert.Equal(new ProgramReply(3, "out", null), program);
+    }
+
+    // Both programs compare the schema in the handshake, so a worker that lays a message out otherwise is refused there.
+    [Fact]
+    public void TheSchemaTheHandshakeComparesHoldsTheLayoutOfTheMessages()
+    {
+        var layout = PluginHostProtocol.Layout();
+        Assert.Contains("EvaluateRequest(", layout, StringComparison.Ordinal);
+        Assert.Contains("KnownSetting(System.String Label, ", layout, StringComparison.Ordinal);
+        Assert.Contains("DeclaredSetting(System.String Name, System.Int32 Line, ", layout, StringComparison.Ordinal);
+        Assert.Contains("RunStepRequest(System.UInt32 StepHandle, ", layout, StringComparison.Ordinal);
+        Assert.Contains("BuildSettingOverride(System.String Label, ", layout, StringComparison.Ordinal);
+        Assert.Contains("FailureKind(Reported=0, Threw=1, Refused=2, Canceled=3, CommandLine=4)", layout, StringComparison.Ordinal);
+        Assert.Equal(pluginhost::Canonique.Tazel.PluginHost.DslValueCodec.Schema, DslValueCodec.Schema);
+        Assert.Equal(pluginhost::Canonique.Tazel.PluginHost.PluginHostProtocol.Layout(), layout);
+    }
+
+    // The last three bytes mark whether the setting has allowed values, a minimum and a maximum.
+    [Theory]
+    [InlineData(3, "a message marks an optional list with 2")]
+    [InlineData(2, "a message marks an optional number with 2")]
+    public void ABuildSettingWithABrokenMarkIsAProtocolError(int fromEnd, string said)
+    {
+        var reply = PluginHostProtocol.Encode(new EvaluatedReply([], [], [],
+            Settings: [new DeclaredSetting("x", 1, Canonique.Tazel.Dsl.Build.Prelude.BuildSettingKind.Bool, ["true"], null, null, null)]));
+        reply[^fromEnd] = 2;
+
+        Assert.Equal(said, Assert.Throws<PluginHostProtocolException>(() => PluginHostProtocol.DecodeEvaluated(reply)).Message);
     }
 
     [Fact]

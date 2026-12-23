@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Cli;
@@ -348,23 +350,41 @@ public sealed class BuildSettingsTests : IDisposable
     }
 
     [Fact]
-    public void PluginHostProtocolRoundTripsBuildSettingsWireEntries()
+    public void PluginHostProtocolRoundTripsBuildSettings()
     {
+        BuildSettingOverride[] overrides =
+        [
+            new("//:self", null, true, "--no//:self"), new("//:variant", "full", false, "--//:variant:full"),
+        ];
+        KnownSetting[] known = [new("//:ports", BuildSettingKind.IntList, ["80", "443"], "BUILD.csx:2")];
         var evalReq = new EvaluateRequest(
             ScriptKind.Build, "BUILD.csx", "", [1, 2, 3], PlatformWire.Encode(Platform.LinuxAmd64), (int)BuildMode.Debug,
-            ["Example.Plugin"], ["//:self=false", "//:variant=full"]);
+            ["Example.Plugin"], overrides, known, "dep");
         var decodedEval = PluginHostProtocol.DecodeEvaluate(PluginHostProtocol.Encode(evalReq));
-        Assert.Equal(["//:self=false", "//:variant=full"], decodedEval.Settings);
+        Assert.Equal(overrides, decodedEval.Overrides);
+        var one = Assert.Single(decodedEval.Known!);
+        Assert.Equal(("//:ports", BuildSettingKind.IntList, "BUILD.csx:2"), (one.Label, one.Kind, one.Place));
+        Assert.Equal(["80", "443"], one.Value);
+        Assert.Equal("dep", decodedEval.Repository);
+
+        DeclaredSetting[] declared =
+        [
+            new("variant", 3, BuildSettingKind.String, ["lite"], ["lite", "full"], null, null),
+            new("level", 4, BuildSettingKind.Int, ["2"], null, 0, 3),
+        ];
+        var reply = PluginHostProtocol.DecodeEvaluated(PluginHostProtocol.Encode(new EvaluatedReply([], [], [], Settings: declared)));
+        Assert.Equal(
+            declared.Select(setting => (setting.Name, setting.Line, setting.Kind, setting.Min, setting.Max)),
+            reply.Settings!.Select(setting => (setting.Name, setting.Line, setting.Kind, setting.Min, setting.Max)));
+        Assert.Equal(["lite"], reply.Settings![0].Default);
+        Assert.Equal(["lite", "full"], reply.Settings![0].Allowed!);
+        Assert.Null(reply.Settings![1].Allowed);
 
         var stepReq = new RunStepRequest(
             7, "//:step", "/root", "/root", "/root/out", ["a.txt"], new Dictionary<string, string>(),
             PlatformWire.Encode(Platform.LinuxAmd64), (int)BuildMode.Release, ["//:self=false"]);
         var decodedStep = PluginHostProtocol.DecodeRunStep(PluginHostProtocol.Encode(stepReq));
         Assert.Equal(["//:self=false"], decodedStep.Settings);
-
-        var parsed = BuildSettingsRegistry.ParseWireEntries(decodedEval.Settings);
-        Assert.Equal("false", parsed["//:self"]);
-        Assert.Equal("full", parsed["//:variant"]);
     }
 
     [Fact]

@@ -84,11 +84,11 @@ public sealed class PluginHostSessionTests
         return (session, workers);
     }
 
-    private static async Task<Func<CancellationToken, Task>> DeclareStepAsync(PluginHostSession session)
+    private static async Task<Func<CancellationToken, Task>> DeclareStepAsync(PluginHostSession session, BuildContext? build = null)
     {
         await session.StartAsync(_ => { }, Cancel);
         var scope = new DeclarationScope("", "BUILD.csx");
-        await session.RunBuildAsync("BUILD.csx", scope, [4, 2], Debug, null, Cancel);
+        await session.RunBuildAsync("BUILD.csx", scope, [4, 2], build ?? Debug, null, Cancel);
         var run = ((StepSettings)Assert.Single(scope.Targets).Settings).Run!;
         return cancel => run(new Step(), cancel);
     }
@@ -105,6 +105,63 @@ public sealed class PluginHostSessionTests
             worker.Exit(status);
         }
     };
+
+    [Fact]
+    public async Task ANewWorkerGetsTheProjectFileWithTheSameBuildSettings()
+    {
+        var sent = new List<EvaluateRequest>();
+        var reply = new EvaluatedReply([StepTarget("gen", 1)], [], [],
+            Settings: [new DeclaredSetting("own", 1, BuildSettingKind.Bool, ["false"], null, null, null)]);
+        Task Evaluate(ScriptedWorker worker, PluginHostMessage message)
+        {
+            sent.Add(PluginHostProtocol.DecodeEvaluate(message.Body));
+            return worker.SendAsync(PluginHostMessageKind.Evaluated, message.Id, PluginHostProtocol.Encode(reply));
+        }
+
+        var (session, _) = Session([],
+            async (worker, message) =>
+            {
+                if (message.Kind == PluginHostMessageKind.Evaluate)
+                {
+                    await Evaluate(worker, message);
+                }
+                else
+                {
+                    worker.Exit(1);
+                }
+            },
+            async (worker, message) =>
+            {
+                if (message.Kind == PluginHostMessageKind.Evaluate)
+                {
+                    await Evaluate(worker, message);
+                }
+                else
+                {
+                    await DoneAsync(worker, message.Id, StepOutcome.Succeeded);
+                }
+            });
+        await using var owned = session;
+        var build = new BuildContext(BuildMode.Debug, Platform.LinuxAmd64,
+            new BuildSettingsRegistry([new("//:own", null, false, "--//:own")]));
+        build.SettingsRegistry.Know("//lib:names", BuildSettingKind.StringList, new List<string> { "" }, "lib/BUILD.csx:2");
+        var run = await DeclareStepAsync(session, build);
+        await Assert.ThrowsAsync<PluginException>(() => run(Cancel));
+
+        await run(Cancel);
+
+        Assert.Equal(2, sent.Count);
+        foreach (var request in sent)
+        {
+            Assert.Equal("--//:own", Assert.Single(request.Overrides!).Written);
+            var known = Assert.Single(request.Known!);
+            Assert.Equal(("//lib:names", "lib/BUILD.csx:2"), (known.Label, known.Place));
+            Assert.Equal([""], known.Value);
+        }
+
+        Assert.Equal(["//:own", "//lib:names"], build.SettingsRegistry.Declared.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(true, build.SettingsRegistry.Declared["//:own"].EffectiveValue);
+    }
 
     [Fact]
     public async Task AWorkerThatDiesFailsTheRunningStepAndTheNextOneGetsTheProjectFileAgain()
@@ -243,6 +300,92 @@ public sealed class PluginHostSessionTests
         var error = await Assert.ThrowsAsync<PluginHostException>(
             () => session.RunBuildAsync("BUILD.csx", new DeclarationScope("", "BUILD.csx"), [], Debug, null, Cancel));
         Assert.StartsWith(message, error.Message, StringComparison.Ordinal);
+    }
+
+    public static TheoryData<string, int, string[], string[]?, int?, int?, string> BadSettings => new()
+    {
+        { "other:x", (int)BuildSettingKind.Bool, ["true"], null, null, null, "'other:x', which Tazel does not take" },
+        { "//other:x", (int)BuildSettingKind.Bool, ["true"], null, null, null, "'//other:x', which Tazel does not take" },
+        { "@dep//:x", (int)BuildSettingKind.Bool, ["true"], null, null, null, "'@dep//:x', which Tazel does not take" },
+        { "x", (int)BuildSettingKind.Bool, ["maybe"], null, null, null, "'x', which Tazel does not take" },
+        { "x", (int)BuildSettingKind.Int, ["many"], null, null, null, "'x', which Tazel does not take" },
+        { "x", (int)BuildSettingKind.IntList, ["1", "two"], null, null, null, "'x', which Tazel does not take" },
+        { "x", (int)BuildSettingKind.String, ["a", "b"], null, null, null, "'x', which Tazel does not take" },
+        { "x", (int)BuildSettingKind.Bool, ["true"], ["true"], null, null, "'x', which Tazel does not take" },
+        { "x", (int)BuildSettingKind.String, ["a"], null, 1, null, "'x', which Tazel does not take" },
+        { "x", (int)BuildSettingKind.String, ["a"], null, null, 1, "'x', which Tazel does not take" },
+        { "x", (int)BuildSettingKind.String, ["c"], ["a", "b"], null, null, "Tazel does not take: BUILD.csx:3: " },
+        { "x", (int)BuildSettingKind.String, ["a"], [], null, null, "Tazel does not take: BUILD.csx:3: " },
+        { "x", (int)BuildSettingKind.Int, ["9"], null, 0, 3, "Tazel does not take: BUILD.csx:3: " },
+    };
+
+    [Theory]
+    [MemberData(nameof(BadSettings))]
+    public async Task ABuildSettingTheWorkerMayNotDeclareIsRefused(
+        string name, int kind, string[] value, string[]? allowed, int? min, int? max, string why)
+    {
+        var declared = new DeclaredSetting(name, 3, (BuildSettingKind)kind, value, allowed, min, max);
+        var build = new BuildContext(BuildMode.Debug, Platform.LinuxAmd64, new BuildSettingsRegistry());
+
+        var error = await Assert.ThrowsAsync<PluginHostException>(() => RunBuildWithAsync(build, declared));
+
+        Assert.StartsWith("BUILD.csx: tazel-plugin-host declared ", error.Message, StringComparison.Ordinal);
+        Assert.Contains(why, error.Message, StringComparison.Ordinal);
+        Assert.Empty(build.SettingsRegistry.Declared);
+    }
+
+    [Fact]
+    public async Task ABuildSettingOfNoKindOrDeclaredTwiceByTheWorkerIsRefused()
+    {
+        var build = new BuildContext(BuildMode.Debug, Platform.LinuxAmd64, new BuildSettingsRegistry());
+        var none = new DeclaredSetting("x", 1, (BuildSettingKind)99, ["true"], null, null, null);
+        var broken = await Assert.ThrowsAsync<PluginHostException>(() => RunBuildWithAsync(build, none));
+        Assert.Equal("BUILD.csx: tazel-plugin-host answered with a broken message: a build setting has the kind 99", broken.Message);
+
+        var flag = new DeclaredSetting("x", 1, BuildSettingKind.Bool, ["true"], null, null, null);
+        var twice = await Assert.ThrowsAsync<PluginHostException>(() => RunBuildWithAsync(build, flag, flag with { Line = 2 }));
+        Assert.Contains("BUILD.csx:2: ", twice.Message, StringComparison.Ordinal);
+        Assert.Contains("(first at BUILD.csx:1)", twice.Message, StringComparison.Ordinal);
+    }
+
+    // The value is worked out from Tazel's command line: the worker only says what the file declared.
+    [Fact]
+    public async Task ABuildSettingTheWorkerDeclaresTakesItsValueFromTazelsCommandLine()
+    {
+        var build = new BuildContext(BuildMode.Debug, Platform.LinuxAmd64,
+            new BuildSettingsRegistry([new("//:level", "3", false, "--//:level=3")]));
+
+        await RunBuildWithAsync(build, new DeclaredSetting("level", 1, BuildSettingKind.Int, ["1"], null, 0, 3));
+
+        Assert.Equal(3, build.SettingsRegistry.Declared["//:level"].EffectiveValue);
+
+        var outside = new BuildContext(BuildMode.Debug, Platform.LinuxAmd64,
+            new BuildSettingsRegistry([new("//:level", "9", false, "--//:level=9")]));
+        var refused = await Assert.ThrowsAsync<BuildSettingCliException>(
+            () => RunBuildWithAsync(outside, new DeclaredSetting("level", 1, BuildSettingKind.Int, ["1"], null, 0, 3)));
+        Assert.Contains("--//:level=9", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACommandLineTheWorkerRefusesIsACommandLineError()
+    {
+        var (session, _) = Session([], (worker, request) =>
+            FailAsync(worker, request.Id, FailureKind.CommandLine, "'--//:x=2' for setting //:x"));
+        await using var owned = session;
+        await session.StartAsync(_ => { }, Cancel);
+
+        var error = await Assert.ThrowsAsync<BuildSettingCliException>(
+            () => session.RunBuildAsync("BUILD.csx", new DeclarationScope("", "BUILD.csx"), [], Debug, null, Cancel));
+        Assert.Equal("'--//:x=2' for setting //:x", error.Message);
+    }
+
+    private static async Task RunBuildWithAsync(BuildContext build, params DeclaredSetting[] settings)
+    {
+        var (session, _) = Session([], (worker, request) => worker.SendAsync(PluginHostMessageKind.Evaluated, request.Id,
+            PluginHostProtocol.Encode(new EvaluatedReply([], [], [], Settings: settings))));
+        await using var owned = session;
+        await session.StartAsync(_ => { }, Cancel);
+        await session.RunBuildAsync("BUILD.csx", new DeclarationScope("", "BUILD.csx"), [], build, null, Cancel);
     }
 
     [Fact]

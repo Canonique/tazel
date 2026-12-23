@@ -8,6 +8,13 @@
 
 - `tazel ferme serve` offers zstd: blobs too large for a batch travel compressed (`compressed-blobs/zstd/`) between it and
   a client that asks for that, as Tazel does unless `--noremote-cache-compression` is given.
+- A module with plugins has its build settings. One declared in a `BUILD.csx` was lost on the way from
+  `tazel-plugin-host`: the command line could not set it, and another package could not read it.
+- A toolchain archive with a symbolic link that leads outside it through another of its links is refused: its target was
+  checked as text, where a `..` after a link starts somewhere else on disk. So are links that go round in a loop and a
+  link without a target, which stopped Tazel with an unhandled exception.
+- On Windows, a link of a toolchain archive to a directory through a link that comes later in the archive leads there,
+  and so does a link whose target is written with `/`.
 - A REAPI server that sends a blob zstd-compressed can no longer make Tazel set aside up to 128 MiB to decompress a
   small one: a compressed blob that asks for more than 8 MiB, and more than its size rounded up to a power of two, is
   refused.

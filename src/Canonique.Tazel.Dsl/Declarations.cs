@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Canonique.Tazel.Dsl.Build.Prelude;
 using Canonique.Tazel.Dsl.Common;
 
 namespace Canonique.Tazel.Dsl;
@@ -68,6 +70,10 @@ internal sealed record ToolchainDeclaration(
 /// </summary>
 internal sealed record DefinitionDeclaration(string Name, object Value, string File, int Line);
 
+/// <summary>A build setting as a project file declared it: what it wrote, not its value in this build.</summary>
+internal sealed record SettingDeclaration(
+    string Name, BuildSettingKind Kind, object Default, IReadOnlyList<string>? Allowed, int? Min, int? Max, int Line);
+
 /// <summary>What one project file declares while it runs.</summary>
 /// <param name="packagePath">The path of its package below the module root.</param>
 /// <param name="file">How messages name the file.</param>
@@ -89,6 +95,9 @@ internal sealed class DeclarationScope(string packagePath, string file, string? 
 
     /// <summary>The platforms, CPUs and constraints the file declares, in order.</summary>
     public List<DefinitionDeclaration> Definitions { get; } = [];
+
+    /// <summary>The build settings the file declares, in order.</summary>
+    public List<SettingDeclaration> Settings { get; } = [];
 
     public string LabelOf(string name) => PackagePath.Length == 0 ? $"//:{name}" : $"//{PackagePath}:{name}";
 

@@ -6,9 +6,11 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Canonique.Tazel.Dsl.Build.Prelude;
 
 namespace Canonique.Tazel.PluginHost;
 
@@ -106,6 +108,9 @@ internal enum FailureKind
 
     /// <summary>The request was canceled.</summary>
     Canceled = 3,
+
+    /// <summary>The command line gives a build setting a value it does not take (BuildSettingCliException).</summary>
+    CommandLine = 4,
 }
 
 /// <summary>How a step ended.</summary>
@@ -149,10 +154,20 @@ internal sealed record ApplyPluginRequest(string PluginId, string Platform, int 
 /// <summary>The imports a plugin asked for when it was applied.</summary>
 internal sealed record AppliedReply(IReadOnlyList<string> Imports);
 
-/// <summary>Runs a project file Tazel compiled, against the plugins named.</summary>
+/// <summary>
+/// A build setting Tazel knows when it sends a project file, with its value as
+/// <see cref="BuildSettingsRegistry.ToTexts"/> writes it.
+/// </summary>
+internal sealed record KnownSetting(string Label, BuildSettingKind Kind, IReadOnlyList<string> Value, string Place);
+
+/// <summary>
+/// Runs a project file Tazel compiled, against the plugins named, with the build settings of the command line and those
+/// declared so far.
+/// </summary>
 internal sealed record EvaluateRequest(
     ScriptKind Kind, string ShownPath, string PackagePath, byte[] Image, string Platform, int Mode,
-    IReadOnlyList<string> PluginIds, IReadOnlyList<string>? Settings = null, string? Repository = null);
+    IReadOnlyList<string> PluginIds, IReadOnlyList<BuildSettingOverride>? Overrides = null,
+    IReadOnlyList<KnownSetting>? Known = null, string? Repository = null);
 
 /// <summary>A target a project file declared; <see cref="StepHandle"/> is non-zero for a step whose work stays in the worker.</summary>
 internal sealed record DeclaredTarget(int Family, int Kind, string Name, int Line, uint StepHandle, byte[] Settings);
@@ -163,9 +178,16 @@ internal sealed record DeclaredToolchain(int Family, string Name, int Line, byte
 /// <summary>A platform, CPU, constraint setting or constraint value a project file declared.</summary>
 internal sealed record DeclaredDefinition(string Name, int Line, byte[] Value);
 
+/// <summary>
+/// A build setting a project file declared: what it wrote, never its value, which Tazel works out from its own command
+/// line.
+/// </summary>
+internal sealed record DeclaredSetting(
+    string Name, int Line, BuildSettingKind Kind, IReadOnlyList<string> Default, IReadOnlyList<string>? Allowed, int? Min, int? Max);
+
 /// <summary>What a project file declared, or the globals a MODULE.csx set.</summary>
 internal sealed record EvaluatedReply(IReadOnlyList<DeclaredTarget> Targets, IReadOnlyList<DeclaredToolchain> Toolchains, byte[] ModuleGlobals,
-    IReadOnlyList<DeclaredDefinition>? Definitions = null);
+    IReadOnlyList<DeclaredDefinition>? Definitions = null, IReadOnlyList<DeclaredSetting>? Settings = null);
 
 /// <summary>Runs a step whose work stays in the worker.</summary>
 internal sealed record RunStepRequest(
@@ -424,7 +446,26 @@ internal static class PluginHostProtocol
         writer.String(request.Platform);
         writer.Int(request.Mode);
         writer.Strings(request.PluginIds);
-        writer.Strings(request.Settings ?? []);
+        var overrides = request.Overrides ?? [];
+        writer.Int(overrides.Count);
+        foreach (var given in overrides)
+        {
+            writer.String(given.Label);
+            writer.OptionalString(given.RawValue);
+            writer.Byte(given.IsNegated ? (byte)1 : (byte)0);
+            writer.String(given.Written);
+        }
+
+        var known = request.Known ?? [];
+        writer.Int(known.Count);
+        foreach (var setting in known)
+        {
+            writer.String(setting.Label);
+            writer.Int((int)setting.Kind);
+            writer.Strings(setting.Value);
+            writer.String(setting.Place);
+        }
+
         writer.String(request.Repository ?? "");
         return writer.ToArray();
     }
@@ -439,9 +480,25 @@ internal static class PluginHostProtocol
             throw new PluginHostProtocolException($"an evaluate message has the kind {kind}");
         }
 
-        var request = new EvaluateRequest(
-            (ScriptKind)kind, reader.String(), reader.String(), reader.Bytes(), reader.String(), reader.Int(),
-            reader.Strings(), reader.Strings(), reader.String() is { Length: > 0 } repository ? repository : null);
+        var (shown, package, image, platform, mode, plugins) =
+            (reader.String(), reader.String(), reader.Bytes(), reader.String(), reader.Int(), reader.Strings());
+        var count = reader.Count(10);
+        var overrides = new List<BuildSettingOverride>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var (label, value, negated) = (reader.String(), reader.OptionalString(), reader.Byte() != 0);
+            overrides.Add(new BuildSettingOverride(label, value, negated, reader.String()));
+        }
+
+        count = reader.Count(16);
+        var known = new List<KnownSetting>(count);
+        for (var i = 0; i < count; i++)
+        {
+            known.Add(new KnownSetting(reader.String(), SettingKind(reader), reader.Strings(), reader.String()));
+        }
+
+        var request = new EvaluateRequest((ScriptKind)kind, shown, package, image, platform, mode, plugins, overrides, known,
+            reader.String() is { Length: > 0 } repository ? repository : null);
         reader.End();
         return request;
     }
@@ -481,6 +538,24 @@ internal static class PluginHostProtocol
             writer.Bytes(definition.Value);
         }
 
+        var settings = reply.Settings ?? [];
+        writer.Int(settings.Count);
+        foreach (var setting in settings)
+        {
+            writer.String(setting.Name);
+            writer.Int(setting.Line);
+            writer.Int((int)setting.Kind);
+            writer.Strings(setting.Default);
+            writer.Byte(setting.Allowed is null ? (byte)0 : (byte)1);
+            if (setting.Allowed is { } allowed)
+            {
+                writer.Strings(allowed);
+            }
+
+            writer.OptionalInt(setting.Min);
+            writer.OptionalInt(setting.Max);
+        }
+
         return writer.ToArray();
     }
 
@@ -510,8 +585,22 @@ internal static class PluginHostProtocol
             definitions.Add(new DeclaredDefinition(reader.String(), reader.Int(), reader.Bytes()));
         }
 
+        count = reader.Count(19);
+        var settings = new List<DeclaredSetting>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var (name, line, kind, byDefault) = (reader.String(), reader.Int(), SettingKind(reader), reader.Strings());
+            var allowed = reader.Byte() switch
+            {
+                0 => null,
+                1 => reader.Strings(),
+                var other => throw new PluginHostProtocolException($"a message marks an optional list with {other}"),
+            };
+            settings.Add(new DeclaredSetting(name, line, kind, byDefault, allowed, reader.OptionalInt(), reader.OptionalInt()));
+        }
+
         reader.End();
-        return new EvaluatedReply(targets, toolchains, globals, definitions);
+        return new EvaluatedReply(targets, toolchains, globals, definitions, settings);
     }
 
     /// <summary>The body of <see cref="PluginHostMessageKind.RunStep"/>.</summary>
@@ -715,7 +804,7 @@ internal static class PluginHostProtocol
     {
         var reader = new PayloadReader(body);
         var kind = reader.Int();
-        if (kind is < (int)FailureKind.Reported or > (int)FailureKind.Canceled)
+        if (kind is < (int)FailureKind.Reported or > (int)FailureKind.CommandLine)
         {
             throw new PluginHostProtocolException($"a failure has the kind {kind}");
         }
@@ -723,6 +812,45 @@ internal static class PluginHostProtocol
         var reply = new FailedReply((FailureKind)kind, reader.String());
         reader.End();
         return reply;
+    }
+
+    /// <summary>
+    /// The members of every message and of what they hold: part of <see cref="DslValueCodec.Schema"/>, so that a worker
+    /// that lays a message out otherwise is refused at the handshake.
+    /// </summary>
+    public static string Layout()
+    {
+        var layout = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var next = new Queue<Type>(typeof(PluginHostProtocol).GetMethods()
+            .Where(method => method.Name == nameof(Encode))
+            .Select(method => method.GetParameters()[0].ParameterType)
+            .Append(typeof(PluginHostMessageKind)));
+        while (next.TryDequeue(out var type))
+        {
+            if (type.Namespace?.StartsWith("Canonique.Tazel.", StringComparison.Ordinal) != true || layout.ContainsKey(type.Name))
+            {
+                continue;
+            }
+
+            if (type.IsEnum)
+            {
+                layout[type.Name] = string.Join(", ", Enum.GetNames(type).Zip(Enum.GetValuesAsUnderlyingType(type).Cast<object>(),
+                    (name, value) => $"{name}={value}"));
+                continue;
+            }
+
+            var members = type.GetConstructors().Single().GetParameters();
+            layout[type.Name] = string.Join(", ", members.Select(member => $"{member.ParameterType} {member.Name}"));
+            foreach (var member in members)
+            {
+                foreach (var held in member.ParameterType.GenericTypeArguments.Append(member.ParameterType))
+                {
+                    next.Enqueue(held);
+                }
+            }
+        }
+
+        return string.Concat(layout.Select(entry => $"{entry.Key}({entry.Value})\n"));
     }
 
     /// <summary>A body that must be empty, such as that of <see cref="PluginHostMessageKind.Loaded"/>.</summary>
@@ -733,6 +861,14 @@ internal static class PluginHostProtocol
         {
             throw new PluginHostProtocolException($"a message that holds nothing holds {body.Length} bytes");
         }
+    }
+
+    private static BuildSettingKind SettingKind(PayloadReader reader)
+    {
+        var kind = reader.Int();
+        return Enum.IsDefined((BuildSettingKind)kind)
+            ? (BuildSettingKind)kind
+            : throw new PluginHostProtocolException($"a build setting has the kind {kind}");
     }
 
     private static async Task<bool> ReadExactlyAsync(Stream stream, byte[] buffer, CancellationToken cancel)
@@ -780,6 +916,15 @@ internal static class PluginHostProtocol
         }
 
         public void Byte(byte value) => _buffer.WriteByte(value);
+
+        public void OptionalInt(int? value)
+        {
+            Byte(value is null ? (byte)0 : (byte)1);
+            if (value is { } number)
+            {
+                Int(number);
+            }
+        }
 
         public void String(string value)
         {
@@ -897,6 +1042,13 @@ internal static class PluginHostProtocol
                 throw new PluginHostProtocolException("a message holds a string that is not UTF-8", error);
             }
         }
+
+        public int? OptionalInt() => Byte() switch
+        {
+            0 => null,
+            1 => Int(),
+            var other => throw new PluginHostProtocolException($"a message marks an optional number with {other}"),
+        };
 
         public string? OptionalString() => Byte() switch
         {
