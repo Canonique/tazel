@@ -3,6 +3,7 @@
 
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using Canonique.Tazel.Dsl.Custom;
 using Canonique.Tazel.Dsl.Envs;
 using Xunit;
@@ -18,6 +19,9 @@ public sealed class TazelEnvsErrorTests
     [InlineData("v: ();", "E0403", "a program names at least itself")]
     [InlineData("v: yes;", "E0404", "expected the value of v")]
     [InlineData("v: ;", "E0404", "expected the value of v")]
+    [InlineData("v:", "E0405", "expected the value of v")]
+    [InlineData("v:\n", "E0405", "expected the value of v")]
+    [InlineData("v: # to be decided", "E0405", "expected the value of v")]
     [InlineData("v: 'a' w: 'b';", "E0406", "expected ';' after the value of v")]
     [InlineData("v 'a';", "E0407", "expected ':' after v")]
     [InlineData("v", "E0407", "expected ':' after v")]
@@ -33,6 +37,32 @@ public sealed class TazelEnvsErrorTests
         Assert.Equal(code, error.Diagnostic!.Code);
         Assert.Contains(message, error.Diagnostic.Message, StringComparison.Ordinal);
         Assert.StartsWith("tazel_envs.txt:1:", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ANameThatEndsAFileWithoutAValueIsRefusedTheSameByValidateAndByABuild()
+    {
+        using var module = new TemporaryModule()
+            .Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write("BUILD.csx", "")
+            .Write("tazel_envs.txt", "example-version:\n");
+
+        foreach (var command in new string[][] { ["envs", "validate"], ["build", "//..."] })
+        {
+            var (status, output) = await module.TazelAsync(".", command);
+
+            Assert.NotEqual(0, status);
+            Assert.Contains("error[E0405]: expected the value of example-version", output, StringComparison.Ordinal);
+            Assert.Contains("tazel_envs.txt:1:17", output, StringComparison.Ordinal);
+        }
+
+        // The file that is included ends there too, whatever the file that includes it goes on with.
+        module.Write("tazel_envs.txt", ".include \"versions.txt\"\nname: 'tool';\n").Write("versions.txt", "example-version:");
+        var (refused, said) = await module.TazelAsync(".", "envs", "validate");
+
+        Assert.NotEqual(0, refused);
+        Assert.Contains("error[E0405]", said, StringComparison.Ordinal);
+        Assert.Contains("versions.txt:1:17", said, StringComparison.Ordinal);
     }
 
     [Fact]
