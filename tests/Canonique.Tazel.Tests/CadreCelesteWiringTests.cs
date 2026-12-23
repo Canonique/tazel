@@ -294,6 +294,45 @@ public sealed class CadreCelesteWiringTests
         Assert.Equal("new!", await engine.GetAsync<string>(new NodeKey("above", "x"), token));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileRewrittenWhileANodeIsMadeFromItLeavesThatNodeAndTheOneAboveNotGreen(bool readElsewhere)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var disk = new Dictionary<string, string>(StringComparer.Ordinal) { ["a"] = "old" };
+        var engine = EngineOver(disk, []);
+        var file = new NodeKey("file", "a");
+        var above = new NodeKey("above", "x");
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        engine.Register("text", async (_, context, cancel) =>
+        {
+            var text = await context.GetAsync<string>(file, cancel);
+            read.TrySetResult();
+            await written.Task.WaitAsync(cancel);
+            return text;
+        });
+        engine.Register("above", async (_, context, cancel) => await context.GetAsync<string>(new NodeKey("text", "t"), cancel) + "!");
+        engine.Register("other", async (_, context, cancel) => await context.GetAsync<string>(file, cancel));
+
+        var making = engine.GetAsync<string>(above, token).AsTask();
+        await read.Task.WaitAsync(token);
+        if (readElsewhere)
+        {
+            await engine.GetAsync<string>(new NodeKey("other", "o"), token);
+        }
+
+        disk["a"] = "new";
+        await engine.RefreshInputAsync(file, token);
+        written.SetResult();
+
+        Assert.Equal("old!", await making);
+        Assert.False(await engine.IsGreenAsync(above, token));
+        Assert.Equal("new!", await engine.GetAsync<string>(above, token));
+        Assert.True(await engine.IsGreenAsync(above, token));
+    }
+
     // A resolver that reads the file only when its stamp is not "s1", counting the reads.
     private static GraphEngine.InputResolver CountingResolver(Action read) => (_, stamp, hash, _) =>
     {

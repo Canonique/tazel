@@ -541,15 +541,20 @@ public sealed class GraphEngine
         ArgumentNullException.ThrowIfNull(dependencies);
         using var operation = Enter();
         var revision = Revision;
-        var depIds = new List<int>(dependencies.Count);
+        var read = new List<(int Id, ContentHash? Hash)>(dependencies.Count);
         foreach (var dependency in dependencies)
         {
+            ContentHash? found = null;
             if (_inputResolvers.ContainsKey(dependency.Kind))
             {
-                await EvaluateInternalAsync(dependency, revision, ImmutableList<int>.Empty, cancel).ConfigureAwait(false);
+                var input = await EvaluateInternalAsync(dependency, revision, ImmutableList<int>.Empty, cancel).ConfigureAwait(false);
+                lock (_stateGate)
+                {
+                    found = input.Hash;
+                }
             }
 
-            depIds.Add(_interner.Intern(dependency));
+            read.Add((_interner.Intern(dependency), found));
         }
 
         var id = _interner.Intern(key);
@@ -561,7 +566,7 @@ public sealed class GraphEngine
 
         // Recomputed outside the engine: red, and pruned when its hash comes out the same.
         Interlocked.Increment(ref _redEvaluations);
-        StoreEvaluatedRecord(id, previous is { IsInput: false } ? previous : null, revision, hash, null, hash, depIds);
+        StoreEvaluatedRecord(id, previous is { IsInput: false } ? previous : null, revision, hash, null, hash, read);
     }
 
     /// <summary>Captures a point-in-time introspection snapshot for <c>tazel dump</c>.</summary>
@@ -1045,7 +1050,7 @@ public sealed class GraphEngine
         }
 
         Interlocked.Increment(ref _redEvaluations);
-        var recordedDeps = new List<int>();
+        var recordedDeps = new List<(int Id, ContentHash? Hash)>();
         var context = new RecordingContext(this, targetRevision, stack, recordedDeps);
 
         object? value = null;
@@ -1066,11 +1071,14 @@ public sealed class GraphEngine
     }
 
     private NodeRecord StoreEvaluatedRecord(
-        int id, NodeRecord? previous, long targetRevision, object? value, Exception? error, ContentHash hash, List<int> recordedDeps)
+        int id, NodeRecord? previous, long targetRevision, object? value, Exception? error, ContentHash hash,
+        List<(int Id, ContentHash? Hash)> recordedDeps)
     {
         lock (_stateGate)
         {
             CheckSealedLocked(_interner.GetKey(id), hash);
+            // Made from a file that was rewritten since: the caller gets the value, and the next one asks again.
+            var current = !TrackIncrementalState || recordedDeps.TrueForAll(read => IsAsReadLocked(read.Id, read.Hash, targetRevision));
             var pruned = previous is not null && previous.Hash == hash && (previous.Error is null) == (error is null);
             if (pruned)
             {
@@ -1088,8 +1096,8 @@ public sealed class GraphEngine
                 Error = error,
                 Hash = hash,
                 ChangedAt = pruned ? previous!.ChangedAt : targetRevision,
-                VerifiedAt = targetRevision,
-                Dependencies = TrackIncrementalState ? recordedDeps.ToArray() : [],
+                VerifiedAt = current ? targetRevision : targetRevision - 1,
+                Dependencies = TrackIncrementalState ? recordedDeps.ConvertAll(read => read.Id).ToArray() : [],
                 Evaluated = true,
             };
             _nodes[id] = updated;
@@ -1098,8 +1106,14 @@ public sealed class GraphEngine
         }
     }
 
+    // Whether a dependency still is what a node was made from in this revision; null for one that nobody looked at, which
+    // the next walk judges. Under _stateGate.
+    private bool IsAsReadLocked(int id, ContentHash? read, long revision) =>
+        read is null || (_nodes.TryGetValue(id, out var dependency) && dependency.Hash == read &&
+            (dependency.IsInput || dependency.VerifiedAt >= revision));
+
     private sealed class RecordingContext(
-        GraphEngine engine, long targetRevision, ImmutableList<int> stack, List<int> recordedDeps) : IEvaluationContext
+        GraphEngine engine, long targetRevision, ImmutableList<int> stack, List<(int Id, ContentHash? Hash)> recordedDeps) : IEvaluationContext
     {
         public ValueTask<TValue> GetAsync<TValue>(NodeKey key) => GetAsync<TValue>(key, CancellationToken.None);
 
@@ -1114,10 +1128,18 @@ public sealed class GraphEngine
         public async ValueTask<object?> GetAsync(NodeKey key, CancellationToken cancel)
         {
             var record = await engine.EvaluateInternalAsync(key, targetRevision, stack, cancel).ConfigureAwait(false);
+            object? value;
+            ContentHash hash;
+            lock (engine._stateGate)
+            {
+                // Of one moment: the record of an input is changed in place when its file is rewritten.
+                (value, hash) = (record.Value, record.Hash);
+            }
+
             // An evaluator may await several dependencies at once; they are recorded in the order they complete.
             lock (recordedDeps)
             {
-                recordedDeps.Add(record.Id);
+                recordedDeps.Add((record.Id, hash));
             }
 
             if (record.Error is not null)
@@ -1125,7 +1147,7 @@ public sealed class GraphEngine
                 throw record.Error;
             }
 
-            return record.Value;
+            return value;
         }
     }
 

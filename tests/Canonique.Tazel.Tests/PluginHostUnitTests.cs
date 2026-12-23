@@ -162,6 +162,8 @@ public sealed class PluginHostUnitTests
             case var simple when simple.GetType().IsPrimitive:
                 text.Append(System.Globalization.CultureInfo.InvariantCulture, $"'{value}'");
                 return;
+            default:
+                break; // Everything else has parts, which follow.
         }
 
         // A constraint setting's default is a value of that setting.
