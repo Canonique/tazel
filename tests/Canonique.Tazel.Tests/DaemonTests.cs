@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
 using System.IO;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Cli;
@@ -212,6 +214,82 @@ public sealed class DaemonTests
             {
                 Directory.Delete(dir, recursive: true);
             }
+        }
+    }
+
+    [Fact]
+    public async Task ADaemonStartedByATazelThatRunsUnderDotnetIsTheSameAssembly()
+    {
+        var dotnet = DotnetHost.Find();
+        Assert.SkipWhen(dotnet is null, "no dotnet host");
+        var dir = Directory.CreateTempSubdirectory("tz-").FullName;
+        try
+        {
+            using var envDir = new EnvironmentVariable("TAZEL_DAEMON_DIR", dir);
+            var config = DaemonConfig.FromEnvironment(dotnet);
+            var cancel = TestContext.Current.CancellationToken;
+
+            var started = await DaemonClient.StartAsync(config, cancel);
+            try
+            {
+                Assert.True(started.Ok, started.Message);
+                var status = await DaemonClient.TryStatusAsync(config, cancel);
+                Assert.NotNull(status);
+                Assert.Equal(started.Pid, status.Pid);
+            }
+            finally
+            {
+                var stopped = await DaemonClient.TerminateAsync(config, cancel);
+                Assert.True(stopped.Ok, stopped.Message);
+            }
+
+            Assert.Null(await DaemonClient.TryStatusAsync(config, cancel));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ADaemonOutlivesAClientThatTalksNonsenseAndEndsWhenItsTazelIsGone()
+    {
+        var dir = Directory.CreateTempSubdirectory("tz-").FullName;
+        try
+        {
+            using var envDir = new EnvironmentVariable("TAZEL_DAEMON_DIR", dir);
+            var program = Path.Combine(dir, "tazel");
+            await File.WriteAllTextAsync(program, "", TestContext.Current.CancellationToken);
+            var config = DaemonConfig.FromEnvironment(program);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            limit.CancelAfter(TimeSpan.FromSeconds(30));
+            var run = Task.Run(() => new DaemonServer(config, new Version(0, 3, 0)).RunAsync(limit.Token), limit.Token);
+            while (await DaemonClient.TryStatusAsync(config, limit.Token) is null)
+            {
+                await Task.Delay(25, limit.Token);
+            }
+
+            using (var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
+            {
+                await client.ConnectAsync(new UnixDomainSocketEndPoint(config.SocketPath), limit.Token);
+                await client.SendAsync("not a request\n"u8.ToArray(), limit.Token);
+                client.Shutdown(SocketShutdown.Send);
+                // The daemon answers nothing and hangs up.
+                Assert.Equal(0, await client.ReceiveAsync(new byte[16], limit.Token));
+            }
+
+            Assert.NotNull(await DaemonClient.TryStatusAsync(config, limit.Token));
+
+            // An update replaces the program; the daemon of the old one must not keep serving.
+            File.Delete(program);
+            Assert.Equal(0, await run);
+            Assert.False(limit.IsCancellationRequested);
+            Assert.False(File.Exists(config.SocketPath));
+            Assert.False(File.Exists(config.MetadataPath));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
         }
     }
 }

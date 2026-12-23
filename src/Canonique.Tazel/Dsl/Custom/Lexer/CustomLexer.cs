@@ -57,7 +57,11 @@ public sealed record Source(string File, string Text);
 /// <param name="Column">Its column, from 1.</param>
 /// <param name="Argument">For a directive, the rest of its line, trimmed; null otherwise.</param>
 /// <param name="Origin">The file the token comes from when it is not the one being read, else null.</param>
-public sealed record Token(TokenKind Kind, string Text, int Line, int Column, string? Argument = null, Source? Origin = null);
+public sealed record Token(TokenKind Kind, string Text, int Line, int Column, string? Argument = null, Source? Origin = null)
+{
+    /// <summary>Whether no file has this token: the <c>;</c> supplied after a last entry that left it out.</summary>
+    internal bool Supplied { get; init; }
+}
 
 /// <summary>
 /// Splits the text of <c>tazel_options.txt</c>, <c>tazel_custom.txt</c> or <c>tazel_envs.txt</c>: comments go, and

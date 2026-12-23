@@ -10,6 +10,26 @@
   small one: a compressed blob that asks for more than 8 MiB, and more than its size rounded up to a power of two, is
   refused.
 
+## 0.8.2 - 2026-12-23
+
+- An action that read a file before another action of the same build wrote it, such as a program that includes a step's
+  header without depending on the step, is run again by the next build. The build graph took it for current from then on.
+  The first build of a module with this version starts a new graph, and says so, so that a program that is stale already is
+  made again.
+- `tazel dist --allow-partial` goes on with the other targets after one failed, as it says.
+- A build no longer waits forever for an `s3://` cache that does not answer: a call ends after 5 minutes, or after
+  `--remote-timeout`, which stopped Tazel with an unhandled exception. The build then goes on without the cache.
+- A toolchain archive with a link to a directory unpacks on Windows, where Tazel stopped with an unhandled exception.
+- A list of trusted plugins that cannot be written is an error that names the file, instead of an unhandled exception.
+- A module with plugins can declare toolchains, platforms in `TargetConstraints`, and platforms, CPUs and constraints of
+  its own. Its build stopped at a value that `tazel-plugin-host` could not send, or said that the platform is not declared.
+- A name of `tazel_envs.txt` that ends its file without a value is error E0405, a name without its value, instead of E0404,
+  something that is not a value.
+- A target can depend through `OnPlatform` or `Exec` on one whose `TargetConstraints` leave out the platform of the
+  command, such as firmware for a board. Its build was refused because the dependency did not build for that platform.
+- `tazel cquery` and `tazel aquery` give such a dependency the platform and mode it is built for, instead of those of the
+  command.
+
 ## 0.8.1 - 2026-12-23
 
 - Resolving dependencies without the Z3 library on the system is an error that says which package to install, instead of an

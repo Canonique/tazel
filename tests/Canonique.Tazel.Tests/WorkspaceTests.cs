@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -47,6 +48,9 @@ public sealed class WorkspaceTests
     [InlineData("CC.StaticLibrary(\"a\", new() { Sources = [\"missing.c\"] });", "")]
     [InlineData("CC.StaticLibrary(\"a\", new() { Nope = 1 });", "BUILD.csx:2:")]
     [InlineData("throw new System.InvalidOperationException(\"no\");", "InvalidOperationException: no")]
+    [InlineData("CC.StaticLibrary(\"core\", new()); CC.Executable(\"a\", new() { Depends = [\":cor\"] });", "depends on //:cor, which is not declared; did you mean :core?")]
+    [InlineData("CC.Executable(\"a\", new() { Depends = [\"//:x y\"] });", "BUILD.csx:2: ")]
+    [InlineData("CC.StaticLibrary(\"a\", new() { TargetConstraints = [\"//:x y\"] });", "BUILD.csx:2: ")]
     public async Task ReportsWhatIsWrongWithItsPlace(string body, string message)
     {
         using var module = new TemporaryModule();
@@ -123,5 +127,17 @@ public sealed class WorkspaceTests
             .Write("toolchains/BUILD.csx", "using Canonique.Tazel.Dsl.Build.Toolchain.Prelude;\n");
         var error = await Assert.ThrowsAsync<ProjectException>(() => module.LoadAsync());
         Assert.Contains("no toolchain //toolchains:clang is declared", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARegisteredToolchainMustBeALabel()
+    {
+        using var module = new TemporaryModule();
+        module.Write("MODULE.csx", TemporaryModule.ModuleFile + "\ntoolchains = Toolchains.Define(\"//tool chains:clang\");");
+
+        var error = await Assert.ThrowsAsync<ProjectException>(() => module.LoadAsync());
+
+        Assert.StartsWith("MODULE.csx: ", error.Message, StringComparison.Ordinal);
+        Assert.Contains("tool chains", error.Message, StringComparison.Ordinal);
     }
 }

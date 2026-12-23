@@ -32,6 +32,7 @@ public sealed class LocalResourcesTests
     [InlineData("GPU=2", 2)]
     [InlineData("License.IntelCompiler=4", 4)]
     [InlineData("Device_Android=1*3", 3)]
+    [InlineData("GPU=4-1", 3)]
     public void AValueComesToAnAmount(string entry, long amount) => Assert.Equal(amount, Of(entry));
 
     [Theory]
@@ -46,6 +47,7 @@ public sealed class LocalResourcesTests
     [InlineData("CPU=host-cpus-x", "a number after -")]
     [InlineData("CPU=four", "not 'four'")]
     [InlineData("Memory=48GB", "not '48GB'")]
+    [InlineData("CPU=host-cpus-", "a number after -")]
     public void BadEntriesAreRefused(string entry, string message) =>
         Assert.Contains(message, Assert.Throws<FormatException>(() => LocalResources.Parse(entry, "test")).Message, StringComparison.Ordinal);
 
@@ -76,6 +78,12 @@ public sealed class LocalResourcesTests
         Assert.Equal([15L, 8L << 30, 4L], limits.Select(limit => limit.Amount));
         Assert.Equal("host-cpus-1, tazel_options.txt:1; host-cpus = 16", limits[0].Origin);
         Assert.Equal("4, --local-resources", limits[2].Origin);
+
+        var shares = LocalResources.Resolve(
+            [LocalResources.Parse("CPU=host-cores", "a"), LocalResources.Parse("Memory=host-ram*0.5", "b")], [], Host);
+        Assert.Equal(["host-cores, a; host-cores = 8", $"host-ram*0.5, b; host-ram = {32L << 30} bytes"], shares.Select(limit => limit.Origin));
+        var huge = LocalResources.Parse("GPU=1", "c") with { Value = "99999999999999999999" };
+        Assert.Contains("a resource needs at least 1", Assert.Throws<FormatException>(() => LocalResources.Evaluate(huge, Host)).Message, StringComparison.Ordinal);
 
         var defaults = LocalResources.Resolve([], [], Host);
         Assert.Equal([16L, (long)Math.Floor((32L << 30) * 0.67)], defaults.Select(limit => limit.Amount));

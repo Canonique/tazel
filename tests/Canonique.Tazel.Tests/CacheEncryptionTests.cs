@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -190,5 +191,83 @@ public sealed class CacheEncryptionTests
         Assert.True(status == 0, output);
         Assert.DoesNotContain("(remote cache)", output, StringComparison.Ordinal);
         Assert.Contains("not sealed for the DecryptionKey", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("a record of another version")]
+    [InlineData("a record with another line")]
+    [InlineData("an encapsulation that is not base64")]
+    [InlineData("an encapsulation cut short")]
+    [InlineData("a sealed output changed")]
+    [InlineData("a sealed input list changed")]
+    [InlineData("an input list that is gone")]
+    [InlineData("an output of another size")]
+    public async Task ASealedResultThatIsDamagedIsBuiltHereInstead(string damage)
+    {
+        SkipWithoutCompiler();
+        using var server = new FakeRemoteCache();
+        var (encryptionKey, decryptionKey) = CacheEncryptionKey.Generate();
+        using (var writer = Module(server.Address, write: true, encryptionKey, decryptionKey: null))
+        {
+            var (status, output) = await writer.TazelAsync(".", "build", "//:app");
+            Assert.True(status == 0, output);
+        }
+
+        foreach (var (key, stored) in server.Actions.ToArray())
+        {
+            var files = ActionResultMessage.Decode(stored)!.ToList();
+            var at = files.FindIndex(file => damage switch
+            {
+                "a sealed output changed" or "an output of another size" =>
+                    file.Path is not (RemoteActions.Encryption or RemoteActions.DiscoveredInputs or RemoteActions.Signature),
+                "a sealed input list changed" or "an input list that is gone" => file.Path == RemoteActions.DiscoveredInputs,
+                _ => file.Path == RemoteActions.Encryption,
+            });
+            if (at < 0)
+            {
+                continue;
+            }
+
+            if (damage == "an input list that is gone")
+            {
+                server.Content.TryRemove(files[at].Hash, out _);
+            }
+            else if (damage == "an output of another size")
+            {
+                files[at] = files[at] with { Size = files[at].Size + 1 };
+            }
+            else
+            {
+                var bytes = server.Content[files[at].Hash].ToArray();
+                if (damage.StartsWith("a sealed", StringComparison.Ordinal))
+                {
+                    bytes[^1] ^= 1;
+                }
+                else
+                {
+                    var record = Encoding.UTF8.GetString(bytes).Split('\n');
+                    bytes = Encoding.UTF8.GetBytes(damage switch
+                    {
+                        "a record of another version" => string.Join('\n', ["tazel encryption 2", .. record[1..]]),
+                        "a record with another line" => string.Join('\n', [record[0], record[1], "salt " + record[2]]),
+                        "an encapsulation that is not base64" => string.Join('\n', [record[0], record[1], "encapsulation !!!!"]),
+                        _ => string.Join('\n', [record[0], record[1], "encapsulation AAAA"]),
+                    });
+                }
+
+                var hash = Digests.Sha256(bytes);
+                server.Content[hash] = bytes;
+                files[at] = files[at] with { Hash = hash, Size = bytes.Length };
+            }
+
+            server.Actions[key] = ActionResultMessage.Encode(files);
+        }
+
+        using var reader = Module(server.Address, write: false, encryptionKey: null, decryptionKey);
+        var (read, said) = await reader.TazelAsync(".", "build", "//:app");
+
+        Assert.True(read == 0, said);
+        // The reader compiles for itself; a damaged result never becomes its object file.
+        Assert.DoesNotContain("main.c (remote cache)", said, StringComparison.Ordinal);
     }
 }

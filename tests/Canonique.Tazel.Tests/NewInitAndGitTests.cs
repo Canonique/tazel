@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -88,6 +89,32 @@ public sealed class NewInitAndGitTests
         finally
         {
             DeleteDirectory(dir);
+        }
+    }
+
+    [Fact]
+    public void InitForcedAddsToTheIgnoreFileAndSaysWhenGitRefuses()
+    {
+        var dir = Directory.CreateTempSubdirectory("tazel-init-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, ".gitignore"), "obj");
+            // A .git that is a file and no gitfile: git init refuses it.
+            File.WriteAllText(Path.Combine(dir, ".git"), "nonsense");
+            using var writer = new StringWriter();
+            using var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, writer, When.Never, quiet: false, When.Never);
+            var commands = new NewInitCommands(reporter, dir, (_, fallback) => fallback ?? "", interactiveOverride: true);
+
+            var status = commands.Init(force: true);
+
+            Assert.Equal(1, status);
+            Assert.Contains("git init failed (exit ", writer.ToString(), StringComparison.Ordinal);
+            Assert.Equal("obj\n/.tazel\n", File.ReadAllText(Path.Combine(dir, ".gitignore")));
+            Assert.True(File.Exists(Path.Combine(dir, "MODULE.csx")));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
         }
     }
 

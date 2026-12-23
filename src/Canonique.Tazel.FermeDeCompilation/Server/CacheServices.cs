@@ -14,7 +14,7 @@ using Re = Build.Bazel.Remote.Execution.V2;
 
 namespace Canonique.Tazel.FermeDeCompilation.Server;
 
-/// <summary>Says what this server offers: a cache with SHA-256 digests, and no execution yet.</summary>
+/// <summary>Says what this server offers: a cache with SHA-256 digests, and execution when it was set to.</summary>
 internal sealed class CapabilitiesService(FermeSettings settings) : Re.Capabilities.CapabilitiesBase
 {
     /// <inheritdoc/>
@@ -33,12 +33,30 @@ internal sealed class CapabilitiesService(FermeSettings settings) : Re.Capabilit
             SymlinkAbsolutePathStrategy = Re.SymlinkAbsolutePathStrategy.Types.Value.Disallowed,
         };
         cache.DigestFunctions.Add(Re.DigestFunction.Types.Value.Sha256);
-        return Task.FromResult(new Re.ServerCapabilities
+        var capabilities = new Re.ServerCapabilities
         {
             CacheCapabilities = cache,
             LowApiVersion = new SemVer { Major = 2, Minor = 0 },
             HighApiVersion = new SemVer { Major = 2, Minor = 3 },
-        });
+        };
+        if (settings.Execution is not null)
+        {
+            var execution = new Re.ExecutionCapabilities
+            {
+                DigestFunction = Re.DigestFunction.Types.Value.Sha256,
+                ExecEnabled = AccessInterceptor.ScopesOf(context).HasFlag(Scopes.Execute),
+                ExecutionPriorityCapabilities = new Re.PriorityCapabilities(),
+            };
+            execution.DigestFunctions.Add(Re.DigestFunction.Types.Value.Sha256);
+            execution.ExecutionPriorityCapabilities.Priorities.Add(new Re.PriorityCapabilities.Types.PriorityRange
+            {
+                MinPriority = ExecutionService.MinPriority,
+                MaxPriority = ExecutionService.MaxPriority,
+            });
+            capabilities.ExecutionCapabilities = execution;
+        }
+
+        return Task.FromResult(capabilities);
     }
 }
 
@@ -131,9 +149,6 @@ internal sealed class StorageService(FermeSettings settings, FermeStore store) :
 /// <summary>The results of actions.</summary>
 internal sealed class ActionCacheService(FermeSettings settings, FermeStore store) : Re.ActionCache.ActionCacheBase
 {
-    // A Tree is read whole, to see what it names; one of a hundred thousand files has some 10 MiB.
-    private const long MaxTreeBytes = 64L << 20;
-
     /// <inheritdoc/>
     public override Task<Re.ActionResult> GetActionResult(Re.GetActionResultRequest request, ServerCallContext context)
     {
@@ -152,7 +167,7 @@ internal sealed class ActionCacheService(FermeSettings settings, FermeStore stor
         var result = request.ActionResult ?? throw Requests.Invalid("there is no result to store");
         try
         {
-            store.PutResult(action, result.ToByteArray(), await NeededAsync(result, context.CancellationToken).ConfigureAwait(false));
+            store.PutResult(action, result.ToByteArray(), await ResultBlobs.OfAsync(store, result, context.CancellationToken).ConfigureAwait(false));
         }
         catch (StoreException error)
         {
@@ -160,48 +175,6 @@ internal sealed class ActionCacheService(FermeSettings settings, FermeStore stor
         }
 
         return result;
-    }
-
-    // Every blob a client reads to use the result, those its trees name included.
-    private async Task<List<BlobDigest>> NeededAsync(Re.ActionResult result, CancellationToken cancel)
-    {
-        var needed = result.OutputFiles.Select(file => Requests.DigestOf(file.Digest, $"the output {file.Path}")).ToList();
-        needed.AddRange(new[] { result.StdoutDigest, result.StderrDigest }.Where(digest => digest is not null)
-            .Select(digest => Requests.DigestOf(digest, "what the action printed")));
-        foreach (var directory in result.OutputDirectories)
-        {
-            if (directory.TreeDigest is null)
-            {
-                throw Requests.Invalid($"the output {directory.Path} has no Tree");
-            }
-
-            var digest = Requests.DigestOf(directory.TreeDigest, $"the output {directory.Path}");
-            needed.Add(digest);
-            var tree = await TreeAsync(digest, cancel).ConfigureAwait(false);
-            needed.AddRange(tree.Children.Append(tree.Root ?? new Re.Directory()).SelectMany(one => one.Files)
-                .Select(file => Requests.DigestOf(file.Digest, $"{file.Name} in {directory.Path}")));
-        }
-
-        return needed;
-    }
-
-    private async Task<Re.Tree> TreeAsync(BlobDigest digest, CancellationToken cancel)
-    {
-        if (digest.Size > MaxTreeBytes)
-        {
-            throw Requests.Invalid($"the Tree {digest} is larger than {MaxTreeBytes} bytes");
-        }
-
-        var bytes = await BlobReading.ReadAllAsync(store, digest, cancel).ConfigureAwait(false)
-            ?? throw new StoreException(StoreRefusal.MissingBlobs, $"the Tree {digest} is not here") { Missing = [digest] };
-        try
-        {
-            return Re.Tree.Parser.ParseFrom(bytes);
-        }
-        catch (InvalidProtocolBufferException error)
-        {
-            throw new RpcException(new Status(StatusCode.InvalidArgument, $"{digest} is not a Tree", error));
-        }
     }
 }
 

@@ -49,7 +49,8 @@ internal sealed record ServeSettings(FermeSettings Ferme, Uri Listen, string? Ce
         var anonymous = values.GetValueOrDefault("anonymous", "none") switch
         {
             "none" => Scopes.None,
-            var text => TokenFile.ParseScopes(text) ?? throw new SettingException($"anonymous: '{text}' is not none, cache-read, or cache-read,cache-write"),
+            // Never execute: whoever may have actions run is somebody the owner of the Ferme knows.
+            var text => TokenFile.ParseCacheScopes(text) ?? throw new SettingException($"anonymous: '{text}' is not none, cache-read, or cache-read,cache-write"),
         };
         var (certificate, key) = (values.GetValueOrDefault("certificate"), values.GetValueOrDefault("certificate-key"));
         if (listen.Scheme == "grpcs" ? certificate is null || key is null : certificate is not null || key is not null)

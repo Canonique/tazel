@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -151,7 +152,7 @@ internal sealed record AppliedReply(IReadOnlyList<string> Imports);
 /// <summary>Runs a project file Tazel compiled, against the plugins named.</summary>
 internal sealed record EvaluateRequest(
     ScriptKind Kind, string ShownPath, string PackagePath, byte[] Image, string Platform, int Mode,
-    IReadOnlyList<string> PluginIds, IReadOnlyList<string>? Settings = null);
+    IReadOnlyList<string> PluginIds, IReadOnlyList<string>? Settings = null, string? Repository = null);
 
 /// <summary>A target a project file declared; <see cref="StepHandle"/> is non-zero for a step whose work stays in the worker.</summary>
 internal sealed record DeclaredTarget(int Family, int Kind, string Name, int Line, uint StepHandle, byte[] Settings);
@@ -159,8 +160,12 @@ internal sealed record DeclaredTarget(int Family, int Kind, string Name, int Lin
 /// <summary>A toolchain a project file declared.</summary>
 internal sealed record DeclaredToolchain(int Family, string Name, int Line, byte[] Settings);
 
+/// <summary>A platform, CPU, constraint setting or constraint value a project file declared.</summary>
+internal sealed record DeclaredDefinition(string Name, int Line, byte[] Value);
+
 /// <summary>What a project file declared, or the globals a MODULE.csx set.</summary>
-internal sealed record EvaluatedReply(IReadOnlyList<DeclaredTarget> Targets, IReadOnlyList<DeclaredToolchain> Toolchains, byte[] ModuleGlobals);
+internal sealed record EvaluatedReply(IReadOnlyList<DeclaredTarget> Targets, IReadOnlyList<DeclaredToolchain> Toolchains, byte[] ModuleGlobals,
+    IReadOnlyList<DeclaredDefinition>? Definitions = null);
 
 /// <summary>Runs a step whose work stays in the worker.</summary>
 internal sealed record RunStepRequest(
@@ -420,6 +425,7 @@ internal static class PluginHostProtocol
         writer.Int(request.Mode);
         writer.Strings(request.PluginIds);
         writer.Strings(request.Settings ?? []);
+        writer.String(request.Repository ?? "");
         return writer.ToArray();
     }
 
@@ -435,7 +441,7 @@ internal static class PluginHostProtocol
 
         var request = new EvaluateRequest(
             (ScriptKind)kind, reader.String(), reader.String(), reader.Bytes(), reader.String(), reader.Int(),
-            reader.Strings(), reader.Strings());
+            reader.Strings(), reader.Strings(), reader.String() is { Length: > 0 } repository ? repository : null);
         reader.End();
         return request;
     }
@@ -466,6 +472,15 @@ internal static class PluginHostProtocol
         }
 
         writer.Bytes(reply.ModuleGlobals);
+        var definitions = reply.Definitions ?? [];
+        writer.Int(definitions.Count);
+        foreach (var definition in definitions)
+        {
+            writer.String(definition.Name);
+            writer.Int(definition.Line);
+            writer.Bytes(definition.Value);
+        }
+
         return writer.ToArray();
     }
 
@@ -487,9 +502,16 @@ internal static class PluginHostProtocol
             toolchains.Add(new DeclaredToolchain(reader.Int(), reader.String(), reader.Int(), reader.Bytes()));
         }
 
-        var reply = new EvaluatedReply(targets, toolchains, reader.Bytes());
+        var globals = reader.Bytes();
+        count = reader.Count(12);
+        var definitions = new List<DeclaredDefinition>(count);
+        for (var i = 0; i < count; i++)
+        {
+            definitions.Add(new DeclaredDefinition(reader.String(), reader.Int(), reader.Bytes()));
+        }
+
         reader.End();
-        return reply;
+        return new EvaluatedReply(targets, toolchains, globals, definitions);
     }
 
     /// <summary>The body of <see cref="PluginHostMessageKind.RunStep"/>.</summary>

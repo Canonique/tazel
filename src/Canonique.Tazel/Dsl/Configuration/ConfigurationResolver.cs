@@ -146,7 +146,7 @@ public static class ConfigurationResolver
             if (_output.Count > first && _output[^1].Kind != TokenKind.Semicolon)
             {
                 var last = _output[^1];
-                _output.Add(new Token(TokenKind.Semicolon, ";", last.Line, last.Column + last.Text.Length, Origin: last.Origin));
+                _output.Add(new Token(TokenKind.Semicolon, ";", last.Line, last.Column + last.Text.Length, Origin: last.Origin) { Supplied = true });
             }
         }
 

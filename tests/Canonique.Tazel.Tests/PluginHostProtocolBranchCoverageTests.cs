@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Canonique.Tazel.Dsl.Build.Prelude;
 using Canonique.Tazel.Dsl.Common;
 using Canonique.Tazel.Dsl.Module.Prelude;
 using Canonique.Tazel.PluginApi.Steps;
@@ -247,8 +248,8 @@ public sealed class PluginHostProtocolBranchCoverageTests
         wDupMem.String("2");
         Assert.Throws<PhProtoEx>(() => PhCodec.Decode(wDupMem.ToArray(), typeof(ToolchainFetch)));
 
-        // Unsupported shape for a carried assembly type (Platform has no matching constructor/parameterless shape)
-        Assert.Throws<NotSupportedException>(() => PhCodec.Encode(Platform.LinuxAmd64, typeof(object)));
+        // Unsupported shape for a carried assembly type (BuildContext has no matching constructor/parameterless shape)
+        Assert.Throws<NotSupportedException>(() => PhCodec.Encode(new BuildContext(BuildMode.Debug, Platform.LinuxAmd64), typeof(object)));
 
         // MaxDepth exceeded on Encode & Decode using a 35-deep List<List<...<int>...>>
         var deepType = typeof(int);

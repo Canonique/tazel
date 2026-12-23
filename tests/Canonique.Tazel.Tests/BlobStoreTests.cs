@@ -134,6 +134,14 @@ public sealed class BlobStoreTests
         Refused("rediss://cache.local", new RemoteSettings { TimeToLive = TimeSpan.Zero }, "at least one second");
         Refused("rediss://cache.local", new RemoteSettings { MaxBlobSize = 1L.Gibibytes() }, "from 1 byte to 512 MiB");
         Refused("https://cache.example.com", new RemoteSettings { Region = "eu-west-1" }, "are for an s3:// cache");
+        Refused("redis://cache.local/0", new RemoteSettings(), "is redis://host:port or rediss://host:port; a password goes in Token");
+        Refused("rediss://me@cache.local", new RemoteSettings(), "a password goes in Token");
+        Refused("rediss://cache.local", new RemoteSettings { ClientCertificate = "c", ClientKey = "k" }, "takes no client certificate");
+        Refused("rediss://cache.local", new RemoteSettings { MaxBlobSize = 0L.Bytes() }, "from 1 byte to 512 MiB");
+        Refused("s3://bucket", new RemoteSettings { Endpoint = "minio" }, "is an https:// URL");
+        Refused("grpcs://reapi.example.com/instance", new RemoteSettings(), "the REAPI instance name goes in Instance");
+        Refused("grpcs://reapi.example.com", new RemoteSettings { ClientCertificate = "c" }, "needs both ClientCertificate and ClientKey, or neither");
+        Refused("grpc://reapi.example.com", new RemoteSettings { Token = "t" }, "has no TLS, so a Token or a client certificate would travel in the clear");
 
         Assert.NotNull(Remote.From("s3://bucket", new RemoteSettings { Region = "eu-central-1", Endpoint = "http://127.0.0.1:9000" }));
         Assert.NotNull(Remote.From("rediss://cache.local", new RemoteSettings { Token = "secret", TimeToLive = TimeSpan.FromDays(7) }));

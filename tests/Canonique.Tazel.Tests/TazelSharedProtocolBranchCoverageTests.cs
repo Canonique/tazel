@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Canonique.Tazel.Dsl.Build.Prelude;
 using Canonique.Tazel.Dsl.Common;
 using Canonique.Tazel.Dsl.Module.Prelude;
 using Canonique.Tazel.PluginApi.Steps;
@@ -138,7 +139,7 @@ public sealed class TazelSharedProtocolBranchCoverageTests
         Assert.Throws<NotSupportedException>(() => DslValueCodec.Encode(new int[1, 1], typeof(int[,])));
         Assert.Throws<NotSupportedException>(() => DslValueCodec.Encode(DateTime.UtcNow, typeof(DateTime)));
         Assert.Throws<NotSupportedException>(() => DslValueCodec.Encode(new Dictionary<string, string?> { ["k"] = null }, typeof(Dictionary<string, string?>)));
-        Assert.Throws<NotSupportedException>(() => DslValueCodec.Encode(Platform.LinuxAmd64, typeof(object)));
+        Assert.Throws<NotSupportedException>(() => DslValueCodec.Encode(new BuildContext(BuildMode.Debug, Platform.LinuxAmd64), typeof(object)));
 
         var tf = new ToolchainFetch(ToolchainKind.Zig, "0.15.2");
         Assert.Equal(tf, DslValueCodec.Decode(DslValueCodec.Encode(tf, typeof(ToolchainFetch)), typeof(ToolchainFetch)));

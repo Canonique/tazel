@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -7,7 +8,10 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Canonique.Tazel.Archive;
+using Canonique.Tazel.Driver;
 using Canonique.Tazel.Project;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
 
 namespace Canonique.Tazel.Tests;
@@ -33,6 +37,8 @@ public sealed class StepTests
         });
         Step.Declare("lies", new() { Outputs = ["never.txt"], Tags = ["manual"], Run = (step, cancel) => System.Threading.Tasks.Task.CompletedTask });
         Step.Declare("fails", new() { Tags = ["manual"], Run = (step, cancel) => throw new PluginException("the step cannot go on") });
+        Step.Declare("throws", new() { Tags = ["manual"], Run = (step, cancel) => throw new System.InvalidOperationException("no such state") });
+        Step.Declare("calls", new() { Tags = ["manual"], Run = async (step, cancel) => await step.RunAsync("tazel-no-such-program", []) });
         """;
 
     [Fact]
@@ -59,6 +65,8 @@ public sealed class StepTests
     [Theory]
     [InlineData("//:lies", "the step said it writes")]
     [InlineData("//:fails", "the step cannot go on")]
+    [InlineData("//:throws", "the step threw InvalidOperationException: no such state")]
+    [InlineData("//:calls", "//:calls: the program 'tazel-no-such-program' is not found")]
     public async Task AFailedStepSaysWhy(string label, string message)
     {
         using var module = new TemporaryModule()
@@ -67,6 +75,40 @@ public sealed class StepTests
         Assert.Equal(1, status);
         Assert.Contains($"FAILED Running {label}", output, StringComparison.Ordinal);
         Assert.Contains(message, output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AStepIsGivenWhatTheTargetsItDependsOnMade()
+    {
+        Assert.SkipWhen(Host.Which("clang") is null && Host.Which("gcc") is null, "no C compiler on PATH");
+        Assert.SkipWhen(OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("INCLUDE") is null, "no MSVC environment");
+        using var module = new TemporaryModule()
+            .Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write("BUILD.csx", """
+                using System.IO;
+                using Canonique.Tazel.Dsl.Build.Prelude;
+                using Canonique.Tazel.PluginApi.Steps;
+                CC.StaticLibrary("core", new() { Sources = ["core.c"] });
+                Step.Declare("measure", new()
+                {
+                    Outputs = ["size.txt"],
+                    Depends = ["//:core"],
+                    Run = (step, cancel) =>
+                    {
+                        var library = step.Dependencies["//:core"];
+                        File.WriteAllText(Path.Combine(step.OutputDirectory, "size.txt"), Path.GetFileName(library) + " " + (new FileInfo(library).Length > 0));
+                        return System.Threading.Tasks.Task.CompletedTask;
+                    },
+                });
+                """)
+            .Write("core.c", "int core(void) { return 1; }\n");
+
+        var (status, output) = await module.TazelAsync(".", "build", "//:measure");
+
+        Assert.True(status == 0, output);
+        var made = FileTree.Files(Path.Combine(module.Root, ".tazel"), "size.txt").Single();
+        var expected = OperatingSystem.IsWindows() ? "core.lib True" : "libcore.a True";
+        Assert.Equal(expected, await File.ReadAllTextAsync(made, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -83,6 +125,155 @@ public sealed class StepTests
 
 public sealed class PluginLoadingTests
 {
+    // What tazel-plugin-host declares for a module with plugins is what Tazel declares itself for one without: the
+    // plugin here adds nothing, so whatever differs was lost or changed on the way.
+    [Fact]
+    public async Task AModuleWithPluginsDeclaresToolchainsAndPlatformsAsOneWithoutDoes()
+    {
+        using var module = new TemporaryModule();
+        using var store = PluginHost.PluginTrust.UseStore(Path.Combine(module.Root, "trusted-plugins.txt"));
+        var plugin = PackPlugin(module);
+
+        const string Declarations = """
+            using Canonique.Tazel.Dsl.Build.Toolchain.Prelude;
+            var warnings = CC.Feature("warnings", new()
+            {
+                Enabled = true,
+                FlagSets = [new() { Actions = [CCAction.CCompile, CCAction.CppCompile], Flags = ["-Wall"] }],
+            });
+            var riscv64 = Cpu.Define("riscv64", new() { PointerBits = 64, Endian = Endian.Little, ClangTriple = "riscv64", ZigTarget = "riscv64" });
+            var gpu = Constraint.Setting("gpu", defaultValue: "none");
+            var cuda = Constraint.Value(gpu, "cuda");
+            var board = Platform.Define("board", new() { Os = Os.Linux, Cpu = riscv64, Abi = Abi.Musl, Constraints = [cuda] });
+            var archive = Toolchain.Archive("https://example.invalid/zig.tar.xz", "0000000000000000000000000000000000000000000000000000000000000000");
+            CC.Toolchain("cc", new()
+            {
+                ExecutionPlatform = Platform.HOST, TargetPlatform = board, Features = [warnings],
+                Tools = new() { CCompiler = "clang", CppCompiler = "clang++", Linker = "clang++", Archiver = "llvm-ar" },
+            });
+            ObjectiveC.Toolchain("objc", new() { ExecutionPlatform = Platform.HOST, TargetPlatform = board, Tools = new() { CCompiler = "clang" } });
+            Zig.Toolchain("zig-archive", new()
+            {
+                ExecutionPlatform = Platform.HOST, TargetPlatform = Platform.LinuxMuslAarch64,
+                Tools = new() { Zig = archive.File("zig") }, Sysroot = archive.Directory("lib"),
+            });
+            Zig.Toolchain("zig", new() { ExecutionPlatform = Platform.HOST, TargetPlatform = board, Tools = new() { Zig = "zig" } });
+            """;
+        module.Write("toolchains/BUILD.csx", Declarations.Replace("HOST", TemporaryModule.HostPlatformMember, StringComparison.Ordinal))
+            .Write("BUILD.csx", """
+                using Canonique.Tazel.Dsl.Build.Prelude;
+                CC.Executable("app", new() { Sources = ["main.c"], TargetConstraints = [Platform.LinuxAmd64, "//toolchains:board"] });
+                CC.Executable("values", new()
+                {
+                    Sources = ["main.c"],
+                    TargetConstraints = [Os.Linux, Abi.Gnu, Abi.Musl, Cpu.Amd64, "//toolchains:riscv64", "//toolchains:cuda"],
+                });
+                CC.Executable("mac", new() { Sources = ["main.c"], TargetConstraints = [Platform.MacOSArm64] });
+                """)
+            .Write("main.c", "int main(void) { return 0; }\n");
+        const string MainModule = TemporaryModule.ModuleFile + """
+
+            toolchains = Toolchains.Define("//toolchains:cc", "//toolchains:objc", "//toolchains:zig-archive", "//toolchains:zig");
+            platforms = Platforms.Define(("board", "//toolchains:board"));
+            """;
+
+        async Task<string[]> DeclaredAsync()
+        {
+            var said = new System.Collections.Generic.List<string>();
+            foreach (var command in new string[][] { ["toolchain", "which", "--platform=board"], ["cquery", "//...", "--platform=board"] })
+            {
+                var (status, output) = await module.TazelAsync(".", command);
+                Assert.True(status == 0, output);
+                said.Add(output);
+            }
+
+            return [.. said];
+        }
+
+        module.Write("MODULE.csx", MainModule);
+        var own = await DeclaredAsync();
+        module.Write("MODULE.csx", MainModule + $"\nplugins = Plugins.Define(LocalPlugin.From(\"{plugin}\"));");
+        var (trusted, trust) = await module.TazelAsync(".", "plugins", "trust", plugin);
+        Assert.True(trusted == 0, trust);
+        var hosted = await DeclaredAsync();
+
+        Assert.Equal(own, hosted);
+        // Named as the choice, or as the one whose tool this machine lacks.
+        Assert.Contains("//toolchains:cc", hosted[0], StringComparison.Ordinal);
+        Assert.Contains("//toolchains:objc", hosted[0], StringComparison.Ordinal);
+        Assert.Contains("//toolchains:zig", hosted[0], StringComparison.Ordinal);
+        Assert.Contains("//:app (linux-riscv64-musl-", hosted[1], StringComparison.Ordinal);
+        Assert.Contains("//:values (linux-riscv64-musl-", hosted[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("//:mac", hosted[1], StringComparison.Ordinal);
+    }
+
+    // The label of a constraint is part of what it is, and has the repository of its module: a dependency whose
+    // BUILD.csx runs in tazel-plugin-host names it as one whose BUILD.csx runs in Tazel.
+    [Fact]
+    public async Task AConstraintOfADependencyWithPluginsHasTheLabelItHasWithout()
+    {
+        using var module = new TemporaryModule();
+        using var store = PluginHost.PluginTrust.UseStore(Path.Combine(module.Root, "trusted-plugins.txt"));
+        var plugin = PackPlugin(module);
+        var (trusted, trust) = await module.TazelAsync(".", "plugins", "trust", plugin);
+        Assert.True(trusted == 0, trust);
+        module.Write("dep/BUILD.csx", """
+                var gpu = Constraint.Setting("gpu", defaultValue: "none");
+                Constraint.Value(gpu, "cuda");
+                """)
+            .Write("BUILD.csx", """
+                using Canonique.Tazel.Dsl.Build.Prelude;
+                CC.Executable("app", new() { Sources = ["main.c"], TargetConstraints = ["@dep//:cuda"] });
+                """)
+            .Write("main.c", "int main(void) { return 0; }\n");
+        Directory.CreateDirectory(Path.Combine(module.Root, "dep", "plugins"));
+        File.Copy(Path.Combine(module.Root, plugin), Path.Combine(module.Root, "dep", plugin));
+
+        async Task<string> RefusalAsync(string plugins)
+        {
+            module.Write("dep/MODULE.csx", TemporaryModule.ModuleFile.Replace("\"sample\"", "\"dep\"", StringComparison.Ordinal) + plugins);
+            var archive = Path.Combine(module.Root, "deps", "dep.tazel.tar.xz");
+            ModuleArchive.Write(Path.Combine(module.Root, "dep"), "com.example.dep-0.1.0", archive, ["MODULE.csx", "BUILD.csx", plugin]);
+            module.Write("MODULE.csx", TemporaryModule.ModuleFile +
+                $"\ndependencies = Dependencies.Define(LocalModule.From(new() {{ Name = \"dep\", Include = \"deps/dep.tazel.tar.xz\", " +
+                $"Sha256 = \"{Packaging.Sha256Sums.Sha256(archive)}\" }}));");
+            var (status, output) = await module.TazelAsync(".", "build", "//:app");
+            Assert.NotEqual(0, status);
+            return output;
+        }
+
+        var own = await RefusalAsync("");
+        var hosted = await RefusalAsync($"\nplugins = Plugins.Define(LocalPlugin.From(\"{plugin}\"));");
+
+        Assert.Equal(own, hosted);
+        Assert.Contains("its TargetConstraints are @dep//:cuda", hosted, StringComparison.Ordinal);
+    }
+
+    // An archive of a plugin that adds nothing, below the module; its path there.
+    private static string PackPlugin(TemporaryModule module)
+    {
+        var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        var compilation = CSharpCompilation.Create(
+            "Nothing",
+            [CSharpSyntaxTree.ParseText("""
+                public sealed class NothingPlugin : Canonique.Tazel.PluginApi.ITazelPlugin
+                {
+                    public void Apply(Canonique.Tazel.PluginApi.IPluginContext context) { }
+                }
+                """, cancellationToken: TestContext.Current.CancellationToken)],
+            new[] { typeof(object).Assembly.Location, Path.Combine(runtime, "System.Runtime.dll"), typeof(PluginApi.ITazelPlugin).Assembly.Location }
+                .Select(path => MetadataReference.CreateFromFile(path)),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        module.Write("plugin/tazel-plugin.json", $$"""
+            {"group":"com.example","name":"nothing","version":"1.0.0","pluginApi":"{{PluginPackages.ApiVersion.ToString(3)}}","entryAssembly":"Nothing.dll"}
+            """);
+        var emitted = compilation.Emit(Path.Combine(module.Root, "plugin", "Nothing.dll"), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
+        ModuleArchive.Write(Path.Combine(module.Root, "plugin"), "com.example.nothing-1.0.0",
+            Path.Combine(module.Root, "plugins", "nothing.tazel.tar.xz"), ["tazel-plugin.json", "Nothing.dll"]);
+        return "plugins/nothing.tazel.tar.xz";
+    }
+
     [Fact]
     public async Task APluginOfTazelPortalIsRefused()
     {

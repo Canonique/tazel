@@ -235,7 +235,12 @@ internal static class PluginTrust
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            File.Delete(partial);
+            // File.Delete throws when the directory could not be made, which would hide what follows.
+            if (File.Exists(partial))
+            {
+                File.Delete(partial);
+            }
+
             throw new PluginTrustException($"{file} cannot be written: {error.Message}", error);
         }
     }
