@@ -10,9 +10,9 @@ using System.IO.Pipelines;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Canonique.LibZstd;
 using Google.Protobuf;
 using Grpc.Core;
-using Progmasoft.LibZstd;
 using Bs = Google.Bytestream;
 using Re = Build.Bazel.Remote.Execution.V2;
 
