@@ -184,7 +184,7 @@ internal static class ToolchainArchives
             Directory.Move(work, destination);
             return Path.Combine(destination, top);
         }
-        catch (Exception error) when (error is IOException or InvalidDataException or FormatException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or FormatException)
         {
             throw new ProjectException($"{place}: the toolchain archive {url} could not be unpacked: {error.Message}", error);
         }
@@ -360,13 +360,16 @@ internal static class ToolchainArchives
         }
 
         Directory.CreateDirectory(parent);
-        File.CreateSymbolicLink(target, linkName);
-        if (new FileInfo(target).ResolveLinkTarget(returnFinalTarget: true) is { } finalTarget)
+        // Windows has two kinds of links, and one to a directory leads nowhere when it is made as one to a file.
+        var link = Directory.Exists(resolved)
+            ? Directory.CreateSymbolicLink(target, linkName)
+            : File.CreateSymbolicLink(target, linkName);
+        if (link.ResolveLinkTarget(returnFinalTarget: true) is { } finalTarget)
         {
             var finalFull = Path.GetFullPath(finalTarget.FullName);
             if (!finalFull.Equals(topFull, StringComparison.Ordinal) && !finalFull.StartsWith(root, StringComparison.Ordinal))
             {
-                File.Delete(target);
+                link.Delete();
                 throw new ProjectException($"{place}: {url}: a symbolic link resolves to '{linkName}', outside the archive");
             }
         }

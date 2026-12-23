@@ -286,6 +286,19 @@ public sealed class ToolchainArchiveTests : IDisposable
         return buffer.ToArray();
     }
 
+    [Fact]
+    public void ALinkToADirectoryLeadsThere()
+    {
+        var bytes = TarXz(("a/", null, null), ("a/d", null, "sub"), ("a/sub/", null, null), ("a/sub/x", "content", null));
+        var url = Serve("directory-link.tar.xz", bytes);
+
+        var x = ToolchainArchives.Resolve(Toolchain.Archive(url, Sha(bytes)).File("sub/x"), "cc");
+
+        var link = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(x)!)!, "d"));
+        Assert.Equal("sub", link.LinkTarget);
+        Assert.Equal("content", File.ReadAllText(Path.Combine(link.FullName, "x")));
+    }
+
     [Theory]
     [InlineData("empty.tar.xz", "is empty")]
     [InlineData("empty.zip", "is empty")]
