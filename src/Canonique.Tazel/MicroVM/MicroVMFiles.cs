@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -39,7 +40,12 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
     /// release of this Tazel, the monitor from <c>TAZEL_CLOUD_HYPERVISOR</c> or its release, and virtiofsd from the
     /// host. Each file is checked against its SHA-256 before it is used.
     /// </summary>
-    public static async Task<MicroVMFiles> FindAsync(Version tazel, Action<string> status, CancellationToken cancel)
+    public static Task<MicroVMFiles> FindAsync(Version tazel, Action<string> status, CancellationToken cancel)
+        => FindAsync(tazel, status, Environment.GetEnvironmentVariable, null, cancel);
+
+    /// <summary>The same with the environment and the network given: <paramref name="network"/> is null for the real one.</summary>
+    internal static async Task<MicroVMFiles> FindAsync(
+        Version tazel, Action<string> status, Func<string, string?> environment, HttpMessageHandler? network, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(tazel);
         ArgumentNullException.ThrowIfNull(status);
@@ -54,17 +60,17 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
             throw new MicroVMException("/dev/kvm is not there; the MicroVM needs KVM, so turn on virtualization in the firmware");
         }
 
-        var cache = Path.Combine(Environment.GetEnvironmentVariable("XDG_CACHE_HOME") is { Length: > 0 } xdg
+        var cache = Path.Combine(environment("XDG_CACHE_HOME") is { Length: > 0 } xdg
             ? xdg
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache"), "tazel");
-        var image = Environment.GetEnvironmentVariable("TAZEL_MICROVM_IMAGE") is { Length: > 0 } given
+        var image = environment("TAZEL_MICROVM_IMAGE") is { Length: > 0 } given
             ? given
-            : await FetchImageAsync(tazel, Path.Combine(cache, "microvm", tazel.ToString(3)), status, cancel).ConfigureAwait(false);
+            : await FetchImageAsync(tazel, Path.Combine(cache, "microvm", tazel.ToString(3)), status, network, cancel).ConfigureAwait(false);
         CheckImage(image);
-        var monitor = Environment.GetEnvironmentVariable("TAZEL_CLOUD_HYPERVISOR") is { Length: > 0 } chosen
+        var monitor = environment("TAZEL_CLOUD_HYPERVISOR") is { Length: > 0 } chosen
             ? chosen
-            : await FetchMonitorAsync(Path.Combine(cache, "cloud-hypervisor", MonitorVersion), status, cancel).ConfigureAwait(false);
-        var virtiofsd = Environment.GetEnvironmentVariable("TAZEL_VIRTIOFSD") is { Length: > 0 } daemon
+            : await FetchMonitorAsync(Path.Combine(cache, "cloud-hypervisor", MonitorVersion), status, network, cancel).ConfigureAwait(false);
+        var virtiofsd = environment("TAZEL_VIRTIOFSD") is { Length: > 0 } daemon
             ? daemon
             : VirtiofsdLocations.FirstOrDefault(File.Exists)
               ?? Host.Which("virtiofsd")
@@ -105,7 +111,8 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
         }
     }
 
-    private static async Task<string> FetchImageAsync(Version tazel, string directory, Action<string> status, CancellationToken cancel)
+    private static async Task<string> FetchImageAsync(
+        Version tazel, string directory, Action<string> status, HttpMessageHandler? network, CancellationToken cancel)
     {
         if (File.Exists(Path.Combine(directory, "SHA256SUMS")))
         {
@@ -119,8 +126,8 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
         var downloads = directory + ".download";
         Directory.CreateDirectory(downloads);
         var archive = Path.Combine(downloads, name);
-        var sums = await DownloadAsync(url + ".sha256sums", archive + ".sha256sums", cancel).ConfigureAwait(false);
-        await DownloadAsync(url, archive, cancel).ConfigureAwait(false);
+        var sums = await DownloadAsync(url + ".sha256sums", archive + ".sha256sums", network, cancel).ConfigureAwait(false);
+        await DownloadAsync(url, archive, network, cancel).ConfigureAwait(false);
         var expected = Sha256Sums.SumFor(await File.ReadAllTextAsync(sums, cancel).ConfigureAwait(false), name, url + ".sha256sums");
         if (expected is null || !string.Equals(Sha256Sums.Sha256(archive), expected, StringComparison.Ordinal))
         {
@@ -139,7 +146,8 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-    private static async Task<string> FetchMonitorAsync(string directory, Action<string> status, CancellationToken cancel)
+    private static async Task<string> FetchMonitorAsync(
+        string directory, Action<string> status, HttpMessageHandler? network, CancellationToken cancel)
     {
         var path = Path.Combine(directory, "cloud-hypervisor");
         if (File.Exists(path) && Sha256Sums.Sha256(path) == MonitorSha256)
@@ -150,7 +158,7 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
         status($"fetching Cloud Hypervisor {MonitorVersion}");
         Directory.CreateDirectory(directory);
         var url = $"https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/{MonitorVersion}/cloud-hypervisor-static";
-        await DownloadAsync(url, path + ".partial", cancel).ConfigureAwait(false);
+        await DownloadAsync(url, path + ".partial", network, cancel).ConfigureAwait(false);
         var actual = Sha256Sums.Sha256(path + ".partial");
         if (actual != MonitorSha256)
         {
@@ -163,9 +171,10 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
         return path;
     }
 
-    private static async Task<string> DownloadAsync(string url, string path, CancellationToken cancel)
+    private static async Task<string> DownloadAsync(string url, string path, HttpMessageHandler? network, CancellationToken cancel)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        using var http = network is null ? new HttpClient() : new HttpClient(network, disposeHandler: false);
+        http.Timeout = TimeSpan.FromMinutes(10);
         using var response = await http.GetAsync(new Uri(url), HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {

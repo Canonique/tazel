@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -284,6 +285,58 @@ public sealed class ModulesCommandsTests
             var script = ShellCompletion.Generate(shell);
             Assert.Contains("modules", script, StringComparison.Ordinal);
             Assert.Contains("update", script, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void TheLockCommandsSayWhatIsMissingOrNoLongerHolds()
+    {
+        var dir = CreateTempDir();
+        try
+        {
+            const string Module = """
+                using Canonique.Tazel.Dsl.Module.Prelude;
+                module = Module.Define(new() { Group = "com.example", Name = "app", Version = "1.0.0" });
+                """;
+            File.WriteAllText(Path.Combine(dir, "MODULE.csx"), Module);
+
+            var (code, output) = Run(dir, "modules", "verify");
+            Assert.Equal(1, code);
+            Assert.Contains("LOCK.sqlite3 not found", output, StringComparison.Ordinal);
+            Assert.Contains("run 'tazel modules resolve' to generate it", output, StringComparison.Ordinal);
+
+            (code, output) = Run(dir, "modules", "graph", "--locked");
+            Assert.Equal(1, code);
+            Assert.Contains("run 'tazel modules resolve' first", output, StringComparison.Ordinal);
+            Assert.False(File.Exists(Path.Combine(dir, Lockfile.FileName)));
+
+            // Without --locked, a command that inspects the lock resolves it first.
+            (code, output) = Run(dir, "modules", "graph");
+            Assert.True(code == 0, output);
+            Assert.True(File.Exists(Path.Combine(dir, Lockfile.FileName)));
+
+            (code, output) = Run(dir, "modules", "diff", "other.sqlite3");
+            Assert.Equal(1, code);
+            Assert.Contains($"lockfile not found: '{Path.Combine(dir, "other.sqlite3")}'", output, StringComparison.Ordinal);
+
+            (code, output) = Run(dir, "modules", "diff", Lockfile.FileName, "other.sqlite3");
+            Assert.Equal(1, code);
+            Assert.Contains($"lockfile not found: '{Path.Combine(dir, "other.sqlite3")}'", output, StringComparison.Ordinal);
+
+            File.WriteAllText(Path.Combine(dir, "MODULE.csx"), Module +
+                "\ndependencies = Dependencies.Define(Module.From(new() { Group = \"com.example\", Name = \"absent-from-every-cache\", Version = \"1.0.0\" }));\n");
+            (code, output) = Run(dir, "modules", "verify");
+            Assert.Equal(1, code);
+            Assert.Contains("com.example:absent-from-every-cache", output, StringComparison.Ordinal);
+
+            (code, output) = Run(dir, "modules", "resolve", "--offline");
+            Assert.Equal(1, code);
+            Assert.Contains("absent-from-every-cache", output, StringComparison.Ordinal);
+            Assert.Contains("offline", output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
         }
     }
 }

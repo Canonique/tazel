@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -315,6 +316,78 @@ public sealed class ModulesPortalProtocolTests
                     new ModuleManifestReference("versions/0.9.0/manifest.json", manifestHash)),
             ]);
         return JsonSerializer.Serialize(index, ModuleProtocolJson.Options);
+    }
+
+    [Fact]
+    public async Task ModulesPortalClient_PushesOnlyTheArchiveItsManifestNames_AndNamesAnswersItCannotRead()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("tazel-modulepush-").FullName;
+        try
+        {
+            var archive = Path.Combine(directory, "archive.tazel.tar.xz");
+            await File.WriteAllTextAsync(archive, "real bytes", token);
+            var sent = new List<string>();
+            using var handler = new RouteStubHandler((request, _) =>
+            {
+                sent.Add(request.Method + " " + request.RequestUri!.AbsolutePath);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>") });
+            });
+            using var client = new ModulesPortalClient(LoopbackRepo, LoopbackApi, handler, "tazel_pat_testtoken", null);
+            var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("fake bytes")));
+
+            var shorter = await Assert.ThrowsAsync<ModuleProtocolException>(() =>
+                client.PushAsync(CreateValidModuleManifest(hash, 9, hash, 1), archive, "{}", token));
+            Assert.Equal("Local archive size (10) does not match manifest size (9).", shorter.Message);
+            var other = await Assert.ThrowsAsync<ModuleProtocolException>(() =>
+                client.PushAsync(CreateValidModuleManifest(hash, 10, hash, 1), archive, "{}", token));
+            Assert.StartsWith("Local archive SHA-256 (", other.Message, StringComparison.Ordinal);
+            Assert.EndsWith($") does not match manifest SHA-256 ({hash}).", other.Message, StringComparison.Ordinal);
+            Assert.Empty(sent);
+
+            var status = await Assert.ThrowsAsync<ModuleProtocolException>(() => client.CheckNamespaceAsync("com.example", token));
+            Assert.Contains("returned invalid namespace JSON", status.Message, StringComparison.Ordinal);
+            var manifest = await Assert.ThrowsAsync<ModuleProtocolException>(() => client.GetManifestAsync("com.example", "dep", "0.9.0",
+                new ModuleManifestReference("versions/0.9.0/manifest.json", Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("<html>")))), token));
+            Assert.Contains("is not a valid module manifest", manifest.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("group", "identity 'com.other:")]
+    [InlineData("authors", "'authors' must contain at least one non-empty author")]
+    [InlineData("blank author", "'authors' must contain at least one non-empty author")]
+    [InlineData("license", "'license' is not a valid SPDX expression")]
+    [InlineData("unknown license", "'license' problem (")]
+    [InlineData("homepage", "manifest.homepage: 'http://example.com' must be an https:// URL without embedded credentials")]
+    [InlineData("repository", "manifest.gitRepository: 'https://me@example.com/x.git' must be an https:// URL")]
+    [InlineData("files", "'files' must contain an archive entry")]
+    [InlineData("dependency", "has invalid NuGet version range 'newest'")]
+    public void ModuleProtocolValidation_SaysWhatIsWrongWithAManifest(string broken, string said)
+    {
+        var good = CreateValidModuleManifest(new string('a', 64), 1, new string('b', 64), 1);
+        ModuleProtocolValidation.ValidateManifest(good with { Dependencies = null!, Homepage = null, GitRepository = null }, good.Group, good.Name, good.Version);
+        var manifest = broken switch
+        {
+            "group" => good with { Group = "com.other" },
+            "authors" => good with { Authors = [] },
+            "blank author" => good with { Authors = [" "] },
+            "license" => good with { License = "MIT OR" },
+            "unknown license" => good with { License = "Public-ish" },
+            "homepage" => good with { Homepage = "http://example.com" },
+            "repository" => good with { GitRepository = "https://me@example.com/x.git" },
+            "files" => good with { Files = [] },
+            _ => good with { Dependencies = [new ModuleDependency("com.example", "other", "newest")] },
+        };
+
+        var error = Assert.Throws<ModuleProtocolException>(() =>
+            ModuleProtocolValidation.ValidateManifest(manifest, good.Group, good.Name, good.Version));
+
+        Assert.Contains(said, error.Message, StringComparison.Ordinal);
     }
 
     private static RouteStubHandler BuildModuleStubHandler(

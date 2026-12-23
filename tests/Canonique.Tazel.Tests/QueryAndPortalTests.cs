@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -44,6 +45,8 @@ public sealed class QueryTests
     [InlineData("deps(//:app) ^ deps(//:util_test)", "//:core //:util")]
     [InlineData("(//:app union //:core) except //:app", "//:core")]
     [InlineData(":app", "//:app")]
+    [InlineData("//:core + //:app", "//:app //:core")]
+    [InlineData("deps(//:app) intersect (//:util + //:util_test)", "//:util")]
     public async Task QueriesTheTargetGraph(string expression, string expected)
     {
         using var module = Module();
@@ -57,6 +60,10 @@ public sealed class QueryTests
     [InlineData("//:nope", "//:nope is not a target")]
     [InlineData("//:app //:core", "has '//:core' where it should end")]
     [InlineData("deps(//:app, x)", "'x' is not a depth")]
+    [InlineData("  ", "the query is empty")]
+    [InlineData("(//:app //:core)", "has '//:core' where it needs ')'")]
+    [InlineData("//:app +", "ends where it needs more")]
+    [InlineData("//:a:b", "//:a:b")]
     public async Task SaysWhatIsWrongWithAQuery(string expression, string message)
     {
         using var module = Module();
@@ -84,6 +91,44 @@ public sealed class QueryTests
         Assert.Contains("action 'Compiling //:util util.c'", output, StringComparison.Ordinal);
         Assert.Contains("action 'Archiving //:util'", output, StringComparison.Ordinal);
         Assert.DoesNotContain("//:core core.c", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EveryObjectiveCKindAndEveryPlatformTransitionReachTheGraph()
+    {
+        using var module = new TemporaryModule().Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write("BUILD.csx", """
+                using Canonique.Tazel.Dsl.Build.Prelude;
+                CC.StaticLibrary("table", new() { Sources = ["table.c"] });
+                CC.StaticLibrary("image", new() { Sources = ["image.c"] });
+                CC.StaticLibrary("probe", new() { Sources = ["probe.c"] });
+                CC.StaticLibrary("trace", new() { Sources = ["trace.c"] });
+                var board = Platform.LinuxAarch64;
+                CC.StaticLibrary("app", new()
+                {
+                    Sources = [Build.Arch == Arch.Arm64 && Build.OS == OS.Linux && Build.Abi == Abi.Gnu ? "arm.c" : "other.c"],
+                    Depends =
+                    [
+                        OnPlatform("//:table", "linux-aarch64", BuildMode.Release), OnPlatform("//:image", board),
+                        OnPlatform("//:probe", board, BuildMode.Release), Exec("//:trace", BuildMode.Release),
+                    ],
+                });
+                ObjectiveC.SharedLibrary("shared", new());
+                ObjectiveC.Executable("tool", new());
+                ObjectiveC.Test("tool_test", new());
+                """)
+            .Write("table.c", "").Write("image.c", "").Write("probe.c", "").Write("trace.c", "").Write("arm.c", "");
+
+        var (status, output) = await module.TazelAsync(".", "query", "//...", "--output", "labelkind", "--quiet");
+        Assert.True(status == 0, output);
+        Assert.Contains("ObjectiveC.SharedLibrary //:shared", output, StringComparison.Ordinal);
+        Assert.Contains("ObjectiveC.Executable //:tool", output, StringComparison.Ordinal);
+        Assert.Contains("ObjectiveC.Test //:tool_test", output, StringComparison.Ordinal);
+
+        var app = (await module.LoadAsync()).Targets.Values.Single(target => target.Label.ToString() == "//:app");
+        Assert.Equal(
+            "//:table platform:linux-aarch64:release, //:image platform:linux-aarch64, //:probe platform:linux-aarch64:release, //:trace exec:release",
+            string.Join(", ", app.DependencyEdges.Select(edge => $"{edge.Target.Label} {edge.Transition}")));
     }
 }
 

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -34,9 +35,12 @@ internal interface IBlobs : IDisposable
 /// which hashes every content.
 /// </summary>
 internal sealed class BlobStore(IBlobs blobs, string host, char separator, string prefix = "", long? maxBlobSize = null,
-    Action<string>? said = null) : IRemoteStore
+    Action<string>? said = null, TimeSpan? timeout = null) : IRemoteStore
 {
     private int _saidTooLarge;
+
+    /// <summary>The time limit of one call, its retries included. The AWS SDK has none of its own.</summary>
+    internal TimeSpan Limit { get; } = timeout ?? TimeSpan.FromMinutes(5);
 
     public string Host => host;
 
@@ -44,12 +48,13 @@ internal sealed class BlobStore(IBlobs blobs, string host, char separator, strin
 
     private string Name(string kind, string hash) => $"{prefix}{kind}{separator}{hash}";
 
-    public Task<byte[]?> GetActionAsync(Digest key, CancellationToken cancel) => Guard(() => blobs.GetAsync(Name("ac", key.Hash), cancel));
+    public Task<byte[]?> GetActionAsync(Digest key, CancellationToken cancel) =>
+        Guard(limited => blobs.GetAsync(Name("ac", key.Hash), limited), cancel);
 
     public Task PutActionAsync(Digest key, byte[] message, CancellationToken cancel) => PutAsync(Name("ac", key.Hash), message, cancel);
 
     public Task<bool> HasContentAsync(Digest content, CancellationToken cancel) =>
-        Guard(() => blobs.ExistsAsync(Name("cas", content.Hash), cancel));
+        Guard(limited => blobs.ExistsAsync(Name("cas", content.Hash), limited), cancel);
 
     public async Task<bool> GetContentAsync(Digest content, Stream destination, CancellationToken cancel)
     {
@@ -63,7 +68,8 @@ internal sealed class BlobStore(IBlobs blobs, string host, char separator, strin
         return true;
     }
 
-    public Task<byte[]?> GetContentAsync(Digest content, CancellationToken cancel) => Guard(() => blobs.GetAsync(Name("cas", content.Hash), cancel));
+    public Task<byte[]?> GetContentAsync(Digest content, CancellationToken cancel) =>
+        Guard(limited => blobs.GetAsync(Name("cas", content.Hash), limited), cancel);
 
     public async Task PutContentAsync(Digest content, string path, CancellationToken cancel)
     {
@@ -90,11 +96,11 @@ internal sealed class BlobStore(IBlobs blobs, string host, char separator, strin
             return Task.CompletedTask;
         }
 
-        return Guard(async () =>
+        return Guard(async limited =>
         {
-            await blobs.PutAsync(name, bytes, cancel).ConfigureAwait(false);
+            await blobs.PutAsync(name, bytes, limited).ConfigureAwait(false);
             return true;
-        });
+        }, cancel);
     }
 
     private void TooLarge(string name, long length)
@@ -106,15 +112,21 @@ internal sealed class BlobStore(IBlobs blobs, string host, char separator, strin
     }
 
     // Trouble with the store is cache trouble, which the build says once and goes on without the cache.
-    private async Task<T> Guard<T>(Func<Task<T>> call)
+    private async Task<T> Guard<T>(Func<CancellationToken, Task<T>> call, CancellationToken cancel)
     {
+        using var limited = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limited.CancelAfter(Limit);
         try
         {
-            return await call().ConfigureAwait(false);
+            return await call(limited.Token).ConfigureAwait(false);
         }
-        catch (Exception error) when (error is AmazonServiceException or AmazonClientException or RedisException or HttpRequestException)
+        catch (Exception error) when (error is AmazonServiceException or AmazonClientException or RedisException or HttpRequestException or TimeoutException)
         {
             throw new RemoteCacheException($"{host}: {error.Message}");
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            throw new RemoteCacheException($"{host}: no answer in {Limit.TotalSeconds:0.#} seconds");
         }
     }
 }

@@ -12,6 +12,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Driver;
 using Canonique.Tazel.Dsl;
@@ -32,6 +33,7 @@ public sealed class ToolchainArchiveTests : IDisposable
     private readonly Dictionary<string, byte[]> _files = new(StringComparer.Ordinal);
     private readonly string _base;
     private int _requests;
+    private TaskCompletionSource? _hold;
 
     public ToolchainArchiveTests()
     {
@@ -73,6 +75,11 @@ public sealed class ToolchainArchiveTests : IDisposable
             }
 
             _requests++;
+            if (_hold is { } hold)
+            {
+                await hold.Task;
+            }
+
             var name = context.Request.Url!.AbsolutePath.TrimStart('/');
             if (_files.TryGetValue(name, out var bytes))
             {
@@ -251,6 +258,111 @@ public sealed class ToolchainArchiveTests : IDisposable
         var error = Assert.Throws<ProjectException>(() =>
             ToolchainArchives.Resolve(Toolchain.Archive(_base + "nothing.tar.xz", new string('1', 64)).File("x"), "test"));
         Assert.Contains("answered 404", error.Message, StringComparison.Ordinal);
+    }
+
+    // A tar holding nothing but its two closing blocks of zeros.
+    private static byte[] EndOfTarXz()
+    {
+        using var buffer = new MemoryStream();
+        using (var xz = new LzmaNet.XzCompressStream(buffer, new LzmaNet.XzCompressOptions { Threads = 1 }, leaveOpen: true))
+        {
+            xz.Write(new byte[1024]);
+        }
+
+        return buffer.ToArray();
+    }
+
+    private static byte[] Zip(params string[] entries)
+    {
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var name in entries)
+            {
+                using var stream = zip.CreateEntry(name).Open();
+            }
+        }
+
+        return buffer.ToArray();
+    }
+
+    [Fact]
+    public void ALinkToADirectoryLeadsThere()
+    {
+        var bytes = TarXz(("a/", null, null), ("a/d", null, "sub"), ("a/sub/", null, null), ("a/sub/x", "content", null));
+        var url = Serve("directory-link.tar.xz", bytes);
+
+        var x = ToolchainArchives.Resolve(Toolchain.Archive(url, Sha(bytes)).File("sub/x"), "cc");
+
+        var link = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(x)!)!, "d"));
+        Assert.Equal("sub", link.LinkTarget);
+        Assert.Equal("content", File.ReadAllText(Path.Combine(link.FullName, "x")));
+    }
+
+    [Theory]
+    [InlineData("empty.tar.xz", "is empty")]
+    [InlineData("empty.zip", "is empty")]
+    [InlineData("two-tops.tar.xz", "'b/x' is not below a/")]
+    [InlineData("two-tops.zip", "'b/x' is not below a/")]
+    [InlineData("through-a-link.tar.xz", "'a/d/inner' traverses a symbolic link")]
+    public void AnArchiveThatIsNotOneDirectoryOfFilesIsRefused(string name, string said)
+    {
+        var bytes = name switch
+        {
+            "empty.tar.xz" => EndOfTarXz(),
+            "empty.zip" => Zip(),
+            "two-tops.tar.xz" => TarXz(("a/", null, null), ("b/x", "x", null)),
+            "two-tops.zip" => Zip("a/x", "b/x"),
+            _ => TarXz(("a/", null, null), ("a/sub/", null, null), ("a/d", null, "sub"), ("a/d/inner", null, "x")),
+        };
+        var url = Serve(name, bytes);
+
+        var error = Assert.Throws<ProjectException>(() => ToolchainArchives.Resolve(Toolchain.Archive(url, Sha(bytes)).File("x"), "cc"));
+
+        Assert.StartsWith("cc: ", error.Message, StringComparison.Ordinal);
+        Assert.Contains(said, error.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_home, "Toolchains", Sha(bytes), ".tazel-toolchain")));
+        Assert.Empty(Directory.GetDirectories(Path.Combine(_home, "Toolchains"), "*.unpack"));
+    }
+
+    [Fact]
+    public void AServerThatIsNotThereIsSaidWithTheAddress()
+    {
+        var url = $"http://127.0.0.1:{FreePort()}/tool.tar.xz";
+
+        var error = Assert.Throws<ProjectException>(() =>
+            ToolchainArchives.Resolve(Toolchain.Archive(url, new string('2', 64)).File("x"), "cc"));
+
+        Assert.StartsWith($"cc: the toolchain archive {url} could not be fetched: ", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TwoThatNeedOneArchiveDownloadItOnce()
+    {
+        var bytes = TarXz(("t/", null, null), ("t/tool", "x", null));
+        var reference = Toolchain.Archive(Serve("once.tar.xz", bytes), Sha(bytes)).File("tool");
+        _hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = Task.Run(() => ToolchainArchives.Resolve(reference, "cc"), TestContext.Current.CancellationToken);
+        while (Volatile.Read(ref _requests) == 0)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        // The second finds the archive locked by the first and sleeps between its tries.
+        string? found = null;
+        var second = new Thread(() => found = ToolchainArchives.Resolve(reference, "cc"));
+        second.Start();
+        while (!second.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin))
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        _hold.SetResult();
+        var path = await first;
+        second.Join();
+
+        Assert.Equal(path, found);
+        Assert.Equal(1, _requests);
     }
 
     [Theory]

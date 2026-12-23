@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -161,6 +162,30 @@ public sealed class DiagnosticTests
         Assert.Contains("wrong", output, StringComparison.Ordinal);
         Assert.Contains("right", output, StringComparison.Ordinal);
         Assert.Contains("The other errors of tazel_envs.txt", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnATerminalEveryCodeIsExplainedWithItsExamplesAndNeighbours()
+    {
+        using var module = new TemporaryModule();
+        foreach (var code in ErrorCodes.Codes)
+        {
+            var (status, medium) = await module.TazelAsync(".", "explain", code.Code, "--color=always");
+            Assert.True(status == 0, medium);
+            var (longStatus, longer) = await module.TazelAsync(".", "explain", code.Code, "--long", "--color=always");
+            Assert.True(longStatus == 0, longer);
+
+            medium = Plain(medium);
+            longer = Plain(longer);
+            Assert.Contains($"More: tazel explain {code.Code} --long", medium, StringComparison.Ordinal);
+            Assert.True(code.Right is not null == medium.Contains("for example:", StringComparison.Ordinal), medium);
+            Assert.True(code.Wrong is not null == System.Text.RegularExpressions.Regex.IsMatch(longer, "(✖ | )wrong ?[─-]"), longer);
+            Assert.True(
+                ErrorCodes.Codes.Any(other => other.Where == code.Where && other.Code != code.Code) ==
+                longer.Contains("The other errors of", StringComparison.Ordinal), longer);
+        }
+
+        static string Plain(string text) => System.Text.RegularExpressions.Regex.Replace(text, "\u001b\\[[0-9;]*m", "");
     }
 
     [Theory]

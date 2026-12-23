@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -21,6 +22,7 @@ using Microsoft.Extensions.Hosting;
 using Canonique.Tazel.Cache;
 using Canonique.Tazel.Driver;
 using Canonique.Tazel.Dsl.Common;
+using Canonique.Tazel.Output;
 using Canonique.Tazel.Reapi;
 using Xunit;
 using Bs = Google.Bytestream;
@@ -237,6 +239,25 @@ public sealed class ReapiClientTests : IAsyncLifetime
         Assert.Equal(1, _server.WaitCalls);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOperationThatNeverFinishesIsGivenUpAndNotRunTwice(bool named)
+    {
+        _server.ExecuteSaysNothing = !named;
+        _server.EndExecuteEarly = named;
+        _server.EndWaitEarly = true;
+        using var client = Client();
+
+        var error = await Assert.ThrowsAsync<GrpcException>(() => client.ExecuteAsync(Digest.Of("run"u8), skipCacheLookup: false, Cancel));
+
+        Assert.Equal(GrpcStatusCode.Unavailable, error.Code);
+        Assert.Contains("the execution's stream ended before the action finished", error.Message, StringComparison.Ordinal);
+        Assert.Equal(1, _server.ExecuteCalls);
+        // Only an operation the server has named can be waited for.
+        Assert.Equal(named, _server.WaitCalls > 0);
+    }
+
     [Fact]
     public async Task AFailedOperationIsAnError()
     {
@@ -312,6 +333,105 @@ public sealed class ReapiClientTests : IAsyncLifetime
         _server.Sha256Cache = false;
         using var other = new ReapiStore(Client());
         await Assert.ThrowsAsync<RemoteCacheException>(() => other.HasContentAsync(Digest.Of("k"u8), Cancel));
+    }
+
+    private static async Task<(bool Succeeded, Executor Executor, string Output)> ExecuteAsync(
+        Workspace workspace, BuildAction action, RemoteExecution? execution, bool logsBlocked = false)
+    {
+        using var store = ActionStore.Open(Path.Combine(workspace.Root, ".tazel"));
+        using var output = new StringWriter();
+        using var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, output, When.Never, true, When.Never);
+        if (logsBlocked)
+        {
+            Directory.CreateDirectory(action.Full(action.LogFile!));
+        }
+
+        var executor = new Executor(1, false, new ActionCache(new Digests(), store), reporter, execution: execution);
+        var succeeded = await executor.RunAsync([action], Cancel);
+        return (succeeded, executor, output.ToString());
+    }
+
+    [Fact]
+    public async Task ABuildRunsAHermeticActionOnTheExecutorAndCountsIt()
+    {
+        using var workspace = new Workspace();
+        _server.ExecuteResult = () => ResultWith(Encoding.UTF8.GetBytes("ELF object"));
+
+        var (succeeded, executor, output) = await ExecuteAsync(workspace, workspace.Action(), Executor([]));
+
+        Assert.True(succeeded, output);
+        Assert.Equal(1, executor.RanRemotely);
+        Assert.Contains("compile a.c (remote, sandbox: server's own)", output, StringComparison.Ordinal);
+        Assert.Equal("ELF object", await File.ReadAllTextAsync(Path.Combine(workspace.Root, "out", "a.o"), Cancel));
+    }
+
+    [Theory]
+    [InlineData(true, "it must run remotely under --remote-required, and cannot: it runs ")]
+    [InlineData(false, "\"compile a.c\" must run remotely under --remote-required, and cannot: the REAPI server at cache.example.com does not run actions")]
+    public async Task UnderRemoteRequiredAnActionThatCannotRunThereFailsTheBuild(bool hostTool, string said)
+    {
+        using var workspace = new Workspace();
+        _server.ExecEnabled = hostTool;
+        var action = workspace.Action();
+        if (hostTool)
+        {
+            action = new BuildAction
+            {
+                Description = action.Description, Command = [HostTool], Directory = action.Directory,
+                Inputs = action.Inputs, Outputs = action.Outputs,
+            };
+        }
+
+        var (succeeded, executor, output) = await ExecuteAsync(workspace, action, Executor([], required: true));
+
+        Assert.False(succeeded);
+        Assert.Contains(said, output, StringComparison.Ordinal);
+        Assert.Equal(0, executor.RanRemotely);
+        Assert.Equal(0, _server.ExecuteCalls);
+        Assert.False(File.Exists(Path.Combine(workspace.Root, "out", "a.o")));
+    }
+
+    [Fact]
+    public async Task AnOutputTheCommandDidNotWriteFailsTheActionWithWhatIsKnownAboutIt()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the command is sh");
+        using var workspace = new Workspace();
+        var action = new BuildAction
+        {
+            Description = "generate a.h",
+            Command = ["/bin/sh", "-c", "echo ran"],
+            Directory = workspace.Root,
+            Inputs = [],
+            Outputs = ["out/a.h"],
+            MissingOutputHints = new Dictionary<string, string> { ["out/a.h"] = "the file exports nothing" },
+        };
+
+        var (succeeded, _, output) = await ExecuteAsync(workspace, action, null);
+
+        Assert.False(succeeded);
+        Assert.Contains("ran", output, StringComparison.Ordinal);
+        Assert.Contains("out/a.h was not written; the file exports nothing", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnActionWhoseLogCannotBeWrittenStillSucceeds()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the command is sh");
+        using var workspace = new Workspace();
+        var action = new BuildAction
+        {
+            Description = "write a.txt",
+            Command = ["/bin/sh", "-c", "echo a > out/a.txt"],
+            Directory = workspace.Root,
+            Inputs = [],
+            Outputs = ["out/a.txt"],
+            LogFile = "logs/a.log",
+        };
+
+        var (succeeded, _, output) = await ExecuteAsync(workspace, action, null, logsBlocked: true);
+
+        Assert.True(succeeded, output);
+        Assert.Contains("the log of \"write a.txt\" was not written: ", output, StringComparison.Ordinal);
     }
 
     private static string HostTool => OperatingSystem.IsWindows() ? @"C:\tools\cc.exe" : "/usr/bin/cc";
@@ -544,10 +664,242 @@ public sealed class ReapiClientTests : IAsyncLifetime
         Assert.Throws<GrpcException>(() => ExecuteOperation.From(operation));
     }
 
+    private static Lro.Operation Ends(Re.ActionResult? result, StatusCode status = StatusCode.OK) => new()
+    {
+        Name = "operations/1",
+        Done = true,
+        Response = Any.Pack(new Re.ExecuteResponse
+        {
+            Result = result,
+            Status = new Google.Rpc.Status { Code = (int)status, Message = status == StatusCode.OK ? "" : "the worker was lost" },
+        }),
+    };
+
+    [Theory]
+    [InlineData(StatusCode.Aborted, "the execution failed: Aborted: the worker was lost")]
+    [InlineData(StatusCode.OK, "the execution returned no result")]
+    public async Task ARunThatDidNotEndWithAResultIsTriedAgainThenRunHere(StatusCode status, string why)
+    {
+        using var workspace = new Workspace();
+        _server.Finished = () => Ends(null, status);
+        var warnings = new List<string>();
+
+        var run = await Executor(warnings).RunAsync(workspace.Action(), false, Cancel);
+
+        Assert.Null(run.Result);
+        Assert.Contains($"its remote run failed 3 times ({why}", run.WhyLocal, StringComparison.Ordinal);
+        Assert.Equal(3, _server.ExecuteCalls);
+        Assert.StartsWith("\"compile a.c\" its remote run failed", Assert.Single(warnings), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnOperationThatEndsWithoutAResponseIsAFailedRun()
+    {
+        using var workspace = new Workspace();
+        _server.Finished = () => new Lro.Operation { Name = "operations/1", Done = true };
+
+        var run = await Executor([]).RunAsync(workspace.Action(), false, Cancel);
+
+        Assert.Contains("the execution finished without a response", run.WhyLocal, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("a directory", "the result has out/dir, a directory or symbolic link no action declares")]
+    [InlineData("twice", "the result names an output twice")]
+    [InlineData("lost", "the CAS lost out/a.o")]
+    public async Task AResultThatWouldNotPutTheDeclaredOutputsInPlaceIsNotTaken(string what, string why)
+    {
+        using var workspace = new Workspace();
+        _server.ExecuteResult = () =>
+        {
+            var result = ResultWith(Encoding.UTF8.GetBytes("object"));
+            if (what == "a directory")
+            {
+                result.OutputDirectories.Add(new Re.OutputDirectory { Path = "out/dir", TreeDigest = Digest.Empty.ToMessage() });
+            }
+            else if (what == "twice")
+            {
+                result.OutputFiles.Add(result.OutputFiles[0].Clone());
+            }
+            else
+            {
+                _server.Blobs.TryRemove(Digest.Of(Encoding.UTF8.GetBytes("object")), out _);
+            }
+
+            return result;
+        };
+
+        var run = await Executor([]).RunAsync(workspace.Action(), false, Cancel);
+
+        Assert.Null(run.Result);
+        Assert.Contains(why, run.WhyLocal, StringComparison.Ordinal);
+        Assert.False(System.IO.File.Exists(System.IO.Path.Combine(workspace.Root, "out/a.o")));
+        Assert.Empty(System.IO.Directory.GetFiles(workspace.Root, "*.remote", System.IO.SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task WhatARemoteRunPrintedIsReadFromTheCasUnlessItIsTooMuch()
+    {
+        using var workspace = new Workspace();
+        var printed = Encoding.UTF8.GetBytes("a.c:1: warning\n");
+        _server.Blobs[Digest.Of(printed)] = printed;
+        var huge = new Digest(new string('e', 64), 17L * 1024 * 1024);
+        _server.ExecuteResult = () =>
+        {
+            var result = ResultWith(Encoding.UTF8.GetBytes("object"));
+            result.StdoutRaw = ByteString.Empty;
+            result.StdoutDigest = Digest.Of(printed).ToMessage();
+            result.StderrDigest = huge.ToMessage();
+            result.ExitCode = 1;
+            return result;
+        };
+
+        var run = await Executor([]).RunAsync(workspace.Action(), false, Cancel);
+
+        Assert.Equal(1, run.Result!.ExitCode);
+        Assert.Equal($"a.c:1: warning\n(the output of {huge.Size} bytes is left on the server: {huge})\n", run.Result.Output);
+    }
+
+    [Theory]
+    [InlineData(StatusCode.PermissionDenied, "the executor at cache.example.com refused: ")]
+    [InlineData(StatusCode.Unimplemented, "the executor at cache.example.com refused: ")]
+    public async Task AnExecutorThatRefusesIsNotAskedAgain(StatusCode refusal, string why)
+    {
+        using var workspace = new Workspace();
+        _server.ExecuteRefusal = refusal;
+        var warnings = new List<string>();
+        var executor = Executor(warnings);
+
+        var first = await executor.RunAsync(workspace.Action(), false, Cancel);
+        var second = await executor.RunAsync(workspace.Action("again"), false, Cancel);
+
+        Assert.StartsWith(why, first.WhyLocal, StringComparison.Ordinal);
+        Assert.Equal(first.WhyLocal, second.WhyLocal);
+        Assert.Equal(1, _server.ExecuteCalls);
+        Assert.EndsWith("; actions run on this machine", Assert.Single(warnings), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnExecutorThatCannotBeAskedWhatItOffersIsNotUsed()
+    {
+        using var workspace = new Workspace();
+        _server.RequiredToken = "Bearer secret";
+
+        var run = await Executor([]).RunAsync(workspace.Action(), false, Cancel);
+
+        Assert.StartsWith("the executor at cache.example.com cannot be used (", run.WhyLocal, StringComparison.Ordinal);
+        Assert.Equal(0, _server.ExecuteCalls);
+    }
+
+    [Fact]
+    public async Task AnActionWhoseInputCannotBeReadRunsHere()
+    {
+        using var workspace = new Workspace();
+        System.IO.File.Delete(System.IO.Path.Combine(workspace.Root, "src/a.c"));
+
+        var run = await Executor([]).RunAsync(workspace.Action(), false, Cancel);
+
+        Assert.Equal("one of its inputs cannot be read, or a path leaves the directory it runs in", run.WhyLocal);
+        Assert.Equal(0, _server.ExecuteCalls);
+    }
+
+    [Fact]
+    public async Task AnExecutionThatNeverStartsIsNotWaitedFor()
+    {
+        _server.ExecuteRefusal = StatusCode.Unavailable;
+        using var client = Client();
+
+        var error = await Assert.ThrowsAsync<GrpcException>(() => client.ExecuteAsync(Digest.Of("run"u8), false, Cancel));
+
+        Assert.Equal(GrpcStatusCode.Unavailable, error.Code);
+        Assert.Equal(0, _server.WaitCalls);
+    }
+
+    [Fact]
+    public async Task BlobsThatDoNotFitOneBatchGoInSeveral()
+    {
+        using var client = Client();
+        var blobs = Enumerable.Range(0, 5).Select(n => Blob.Of(Enumerable.Repeat((byte)n, 20 * 1024).ToArray())).ToList();
+
+        await client.UploadAsync(blobs, Cancel);
+
+        Assert.Equal(2, _server.BatchUpdates);
+        Assert.All(blobs, blob => Assert.Equal(blob.Bytes, _server.Blobs[blob.Digest]));
+    }
+
+    [Fact]
+    public async Task AFileThatChangedSinceItsDigestIsNotStored()
+    {
+        using var workspace = new Workspace();
+        var path = System.IO.Path.Combine(workspace.Root, "src/a.c");
+        var blob = new Blob(Digest.Of("another length of text"u8), null, path);
+        using var client = Client();
+
+        var error = await Assert.ThrowsAsync<System.IO.IOException>(() => client.UploadAsync([blob], Cancel));
+
+        Assert.Equal($"{path} changed while it was stored", error.Message);
+        Assert.Empty(_server.Blobs);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABatchReadThatDoesNotGiveTheBlobIsAnError(bool answers)
+    {
+        var digest = Digest.Of("wanted"u8);
+        _server.BatchRead = _ =>
+        {
+            var reply = new Re.BatchReadBlobsResponse();
+            var status = new Google.Rpc.Status { Code = (int)StatusCode.PermissionDenied, Message = "not yours" };
+            reply.Responses.Add(new Re.BatchReadBlobsResponse.Types.Response
+            {
+                Digest = (answers ? digest : Digest.Of("another"u8)).ToMessage(),
+                Status = status,
+            });
+            return reply;
+        };
+        using var client = Client();
+
+        var error = await Assert.ThrowsAsync<GrpcException>(() => client.ReadAsync(digest, Cancel));
+
+        Assert.Equal(answers ? GrpcStatusCode.PermissionDenied : GrpcStatusCode.Internal, error.Code);
+        Assert.Equal(answers ? $"{digest} was not read: PermissionDenied: not yours" : $"BatchReadBlobs did not answer for {digest}", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUploadTheServerDidNotCommitWholeIsDataLoss(bool compressed)
+    {
+        _server.Zstd = compressed;
+        _server.Committed = 3;
+        using var client = Client();
+        var large = Blob.Of(Enumerable.Range(0, (int)_server.BatchLimit + 100).Select(i => (byte)i).ToArray());
+
+        var error = await Assert.ThrowsAsync<GrpcException>(() => client.UploadAsync([large], Cancel));
+
+        Assert.Equal(GrpcStatusCode.DataLoss, error.Code);
+        Assert.Contains("the server committed 3", error.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>The state the fake services share.</summary>
     internal sealed class FakeServer
     {
-        public long BatchLimit { get; } = 64 * 1024;
+        public long BatchLimit { get; set; } = 64 * 1024;
+
+        public int BatchUpdates { get; set; }
+
+        /// <summary>The status every call to Execute and WaitExecution fails with, when set.</summary>
+        public StatusCode? ExecuteRefusal { get; set; }
+
+        /// <summary>The operation an execution ends with, in place of the usual one.</summary>
+        public Func<Lro.Operation>? Finished { get; set; }
+
+        /// <summary>The reply of BatchReadBlobs, in place of the stored blobs.</summary>
+        public Func<Re.BatchReadBlobsRequest, Re.BatchReadBlobsResponse>? BatchRead { get; set; }
+
+        /// <summary>The size ByteStream.Write says it committed, in place of what it took.</summary>
+        public long? Committed { get; set; }
 
         public ConcurrentDictionary<Digest, byte[]> Blobs { get; } = new();
 
@@ -574,6 +926,12 @@ public sealed class ReapiClientTests : IAsyncLifetime
         public bool LastSkipCacheLookup { get; set; }
 
         public bool EndExecuteEarly { get; set; }
+
+        /// <summary>WaitExecution ends its stream without saying that the operation is done.</summary>
+        public bool EndWaitEarly { get; set; }
+
+        /// <summary>Execute ends its stream without naming an operation.</summary>
+        public bool ExecuteSaysNothing { get; set; }
 
         public bool FailExecution { get; set; }
 
@@ -653,6 +1011,7 @@ public sealed class ReapiClientTests : IAsyncLifetime
 
         public override Task<Re.BatchUpdateBlobsResponse> BatchUpdateBlobs(Re.BatchUpdateBlobsRequest request, ServerCallContext context)
         {
+            server.BatchUpdates++;
             var reply = new Re.BatchUpdateBlobsResponse();
             foreach (var blob in request.Requests)
             {
@@ -665,6 +1024,11 @@ public sealed class ReapiClientTests : IAsyncLifetime
 
         public override Task<Re.BatchReadBlobsResponse> BatchReadBlobs(Re.BatchReadBlobsRequest request, ServerCallContext context)
         {
+            if (server.BatchRead is { } answer)
+            {
+                return Task.FromResult(answer(request));
+            }
+
             var reply = new Re.BatchReadBlobsResponse();
             foreach (var digest in request.Digests)
             {
@@ -698,6 +1062,16 @@ public sealed class ReapiClientTests : IAsyncLifetime
         {
             server.LastSkipCacheLookup = request.SkipCacheLookup;
             server.ExecuteCalls++;
+            if (server.ExecuteRefusal is { } refusal)
+            {
+                throw new RpcException(new Status(refusal, "not today"));
+            }
+
+            if (server.ExecuteSaysNothing)
+            {
+                return;
+            }
+
             await responseStream.WriteAsync(new Lro.Operation { Name = "operations/1" });
             if (server.EndExecuteEarly)
             {
@@ -712,11 +1086,19 @@ public sealed class ReapiClientTests : IAsyncLifetime
         {
             server.WaitCalls++;
             Assert.Equal("operations/1", request.Name);
-            await responseStream.WriteAsync(Done());
+            if (!server.EndWaitEarly)
+            {
+                await responseStream.WriteAsync(Done());
+            }
         }
 
         private Lro.Operation Done()
         {
+            if (server.Finished is { } finished)
+            {
+                return finished();
+            }
+
             if (server.FailExecution)
             {
                 return new Lro.Operation
@@ -788,6 +1170,11 @@ public sealed class ReapiClientTests : IAsyncLifetime
 
             server.ByteStreamWrites++;
             server.LastWriteResource = resource;
+            if (server.Committed is { } committed)
+            {
+                return new Bs.WriteResponse { CommittedSize = committed };
+            }
+
             var digest = FakeServer.DigestOf(resource);
             if (resource.Contains("/compressed-blobs/zstd/", StringComparison.Ordinal))
             {
