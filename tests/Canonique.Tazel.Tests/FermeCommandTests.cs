@@ -254,6 +254,16 @@ public sealed class FermeCommandTests : IDisposable
         Assert.Equal(1, refused.Code);
         Assert.Contains("no socket", refused.Errors, StringComparison.Ordinal);
         Assert.True(File.Exists(socket));
+
+        // Nor is a file another program has locked, which cannot be opened either.
+        await using (new FileStream(socket, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var locked = await RunAsync(["serve", $"listen=grpc+unix://{socket}", store]);
+            Assert.Equal(1, locked.Code);
+            Assert.Contains("no socket", locked.Errors, StringComparison.Ordinal);
+            Assert.True(File.Exists(socket));
+        }
+
         File.Delete(socket);
 
         using (var dead = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))

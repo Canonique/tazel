@@ -167,7 +167,7 @@ internal static class Program
         {
             await probe.ConnectAsync(new UnixDomainSocketEndPoint(path), stop).ConfigureAwait(false);
         }
-        catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionRefused)
+        catch (SocketException error) when (error.SocketErrorCode is SocketError.ConnectionRefused or SocketError.NotSocket)
         {
             if (!IsSocket(path))
             {
@@ -181,7 +181,12 @@ internal static class Program
         throw new IOException($"something listens at {path} already");
     }
 
-    // Connecting to a file that is no socket is refused as well, and that file is somebody's. A socket cannot be opened.
+    // What opening a socket gives: ENXIO on Linux, EOPNOTSUPP on macOS and on the BSDs. Opening gives none of the others'
+    // numbers on any of them.
+    private static readonly int[] SocketOpened = [6, 102, 45];
+
+    // Connecting to a file that is no socket is refused as well (macOS: NotSocket), and that file is somebody's. A socket
+    // cannot be opened, and only the system's own error for that counts: a file another process has locked fails as well.
     private static bool IsSocket(string path)
     {
         if (OperatingSystem.IsWindows())
@@ -194,9 +199,9 @@ internal static class Program
             File.OpenHandle(path).Dispose();
             return false;
         }
-        catch (IOException)
+        catch (IOException error)
         {
-            return true;
+            return SocketOpened.Contains(error.HResult);
         }
     }
 }
