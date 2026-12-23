@@ -6,6 +6,10 @@
 
 ## Unreleased
 
+- A REAPI server that sends a blob zstd-compressed can no longer make Tazel set aside up to 128 MiB to decompress a
+  small one: a compressed blob that asks for more than 8 MiB, and more than its size rounded up to a power of two, is
+  refused.
+
 ## 0.8.1 - 2026-12-23
 
 - Resolving dependencies without the Z3 library on the system is an error that says which package to install, instead of an
