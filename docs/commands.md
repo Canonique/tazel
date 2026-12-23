@@ -544,8 +544,10 @@ tazel aquery //core:core
 ```
 
 `tazel cquery` leaves out what does not build for the platform of the command and prints each target with its
-configuration, such as `//:app (linux-amd64-debug)`. `tazel aquery` prints each action of the targets: what it runs,
-reads and writes; nothing runs.
+configuration, such as `//:app (linux-amd64-debug)`. A dependency that `Exec` or `OnPlatform` moves to another
+configuration is printed with that one, so a target is listed once for each configuration it has in the graph of the
+targets the expression names. `tazel aquery` prints each action of the targets: what it runs, reads and writes; nothing
+runs.
 
 ## Coverage
 
