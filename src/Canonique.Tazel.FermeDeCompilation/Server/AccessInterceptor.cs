@@ -16,6 +16,10 @@ namespace Canonique.Tazel.FermeDeCompilation.Server;
 internal sealed class AccessInterceptor(FermeSettings settings, TokenFile tokens) : Interceptor
 {
     private const string Bearer = "Bearer ";
+
+    // Who has actions run and who runs them both store blobs and read them.
+    private const Scopes Running = Scopes.Execute | Scopes.Worker;
+    private const Scopes Any = Scopes.CacheRead | Scopes.CacheWrite | Running;
     private static readonly object ScopesKey = new();
 
     /// <summary>What the client of <paramref name="context"/> may do.</summary>
@@ -62,15 +66,20 @@ internal sealed class AccessInterceptor(FermeSettings settings, TokenFile tokens
     // One of these scopes is needed. Who may only write still has to ask what there is to write to and what is missing.
     private static Scopes? Needed(string method) => method[(method.LastIndexOf('.') + 1)..] switch
     {
-        "Capabilities/GetCapabilities" => Scopes.CacheRead | Scopes.CacheWrite,
-        "ContentAddressableStorage/FindMissingBlobs" => Scopes.CacheRead | Scopes.CacheWrite,
-        "ContentAddressableStorage/BatchReadBlobs" => Scopes.CacheRead,
-        "ContentAddressableStorage/BatchUpdateBlobs" => Scopes.CacheWrite,
-        "ActionCache/GetActionResult" => Scopes.CacheRead,
+        "Capabilities/GetCapabilities" => Any,
+        "ContentAddressableStorage/FindMissingBlobs" => Any,
+        "ContentAddressableStorage/BatchReadBlobs" => Scopes.CacheRead | Running,
+        "ContentAddressableStorage/BatchUpdateBlobs" => Scopes.CacheWrite | Running,
+        "ActionCache/GetActionResult" => Scopes.CacheRead | Scopes.Execute,
         "ActionCache/UpdateActionResult" => Scopes.CacheWrite,
-        "ByteStream/Read" => Scopes.CacheRead,
-        "ByteStream/Write" => Scopes.CacheWrite,
-        "ByteStream/QueryWriteStatus" => Scopes.CacheWrite,
+        "ByteStream/Read" => Scopes.CacheRead | Running,
+        "ByteStream/Write" => Scopes.CacheWrite | Running,
+        "ByteStream/QueryWriteStatus" => Scopes.CacheWrite | Running,
+        "Execution/Execute" => Scopes.Execute,
+        "Execution/WaitExecution" => Scopes.Execute,
+        "Operations/GetOperation" => Scopes.Execute,
+        "Operations/CancelOperation" => Scopes.Execute,
+        "Workers/Work" => Scopes.Worker,
         _ => null,
     };
 

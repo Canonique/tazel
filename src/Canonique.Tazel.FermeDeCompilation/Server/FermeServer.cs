@@ -6,6 +6,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
+using Canonique.Tazel.FermeDeCompilation.Scheduling;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -38,6 +39,9 @@ internal sealed record FermeSettings
 
     /// <summary>How long an upload may say nothing.</summary>
     public TimeSpan UploadIdle { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>How it runs actions; null when it only keeps results.</summary>
+    public SchedulerSettings? Execution { get; init; }
 
     /// <summary>The file of the tokens.</summary>
     public string TokensPath => Path.Combine(Directory, "tokens");
@@ -81,6 +85,13 @@ internal static class FermeServer
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton(new TokenFile(settings.TokensPath));
         builder.Services.AddSingleton<AccessInterceptor>();
+        if (settings.Execution is { } execution)
+        {
+            builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton(services => new Scheduler(execution, services.GetRequiredService<TimeProvider>()));
+            builder.Services.AddHostedService<SchedulerClock>();
+        }
+
         builder.Services.AddGrpc(grpc =>
         {
             grpc.MaxReceiveMessageSize = settings.MaxBatchBytes + MessageOverhead;
@@ -92,6 +103,13 @@ internal static class FermeServer
         app.MapGrpcService<StorageService>();
         app.MapGrpcService<ActionCacheService>();
         app.MapGrpcService<ByteStreamService>();
+        if (settings.Execution is not null)
+        {
+            app.MapGrpcService<ExecutionService>();
+            app.MapGrpcService<OperationsService>();
+            app.MapGrpcService<WorkersService>();
+        }
+
         return app;
     }
 

@@ -58,7 +58,8 @@ internal static class Program
                     await ServeAsync(ServeSettings.From(values), input, output, stop).ConfigureAwait(false);
                     return 0;
                 case "token-create":
-                    var scopes = TokenFile.ParseScopes(values.GetValueOrDefault("scopes", "cache-read"))
+                    // execute and worker come with tazel ferme worker; until then no setting turns execution on.
+                    var scopes = TokenFile.ParseCacheScopes(values.GetValueOrDefault("scopes", "cache-read"))
                         ?? throw new SettingException($"scopes: '{values["scopes"]}' is not cache-read, cache-write, or both with a comma");
                     var token = Tokens(values, make: true).Create(values.GetValueOrDefault("name", ""), scopes, TimeProvider.System.GetUtcNow());
                     await output.WriteLineAsync(token).ConfigureAwait(false);

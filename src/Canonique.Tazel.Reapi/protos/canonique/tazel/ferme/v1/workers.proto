@@ -1,0 +1,94 @@
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+// SPDX-License-Identifier: MIT
+
+syntax = "proto3";
+
+package canonique.tazel.ferme.v1;
+
+import "build/bazel/remote/execution/v2/remote_execution.proto";
+import "google/protobuf/duration.proto";
+import "google/rpc/status.proto";
+
+option csharp_namespace = "Canonique.Tazel.Reapi.Ferme";
+
+// How a worker of a Ferme de Compilation gets actions to run. The Remote Execution API leaves this to each server.
+service Workers {
+  // One call for as long as the worker lives. The worker opens it, so it needs no open port. It says Hello first and
+  // is answered with Welcome; then it gets leases, up to as many as it has slots. When the call ends, whichever side
+  // ended it, the worker's leases are given to others, and the worker stops what it was running.
+  rpc Work(stream WorkerMessage) returns (stream FermeMessage);
+}
+
+message WorkerMessage {
+  oneof message {
+    Hello hello = 1;
+    Running running = 2;
+    Finished finished = 3;
+    Drain drain = 4;
+  }
+}
+
+message FermeMessage {
+  oneof message {
+    Welcome welcome = 1;
+    Lease lease = 2;
+    Cancel cancel = 3;
+  }
+}
+
+message Hello {
+  // The version of this protocol the worker speaks: 1.
+  uint32 protocol = 1;
+
+  // What people call the worker; it stands in the results it makes. Two workers may have one name.
+  string name = 2;
+
+  // How many actions it runs at once.
+  uint32 slots = 3;
+
+  // What it offers. An action goes to a worker that has every property the action asks for, with the same value; a
+  // name may come more than once, with each value the worker offers.
+  repeated build.bazel.remote.execution.v2.Platform.Property properties = 4;
+}
+
+message Welcome {
+  // The version both speak from here on.
+  uint32 protocol = 1;
+
+  // A lease not named in a Running for this long is given to another worker. A worker says Running three times as often.
+  google.protobuf.Duration lease_time = 2;
+}
+
+// Renews the leases it names. One the worker was given and does not name has got lost on the way.
+message Running {
+  repeated string leases = 1;
+}
+
+// An action to run.
+message Lease {
+  string id = 1;
+  build.bazel.remote.execution.v2.Digest action_digest = 2;
+
+  // How long the command may take, from the action or, where it says nothing, from the server.
+  google.protobuf.Duration timeout = 3;
+}
+
+// Nobody waits for the action any more. The worker stops it and says Finished with CANCELLED; until then its slot counts
+// as taken.
+message Cancel {
+  string lease = 1;
+}
+
+message Finished {
+  string lease = 1;
+
+  // What the command did, whatever its exit status. Its outputs are in the store already.
+  build.bazel.remote.execution.v2.ActionResult result = 2;
+
+  // Why there is no result, or DEADLINE_EXCEEDED with what there is of one. The server tries another worker after
+  // ABORTED, INTERNAL, RESOURCE_EXHAUSTED, UNAVAILABLE and UNKNOWN; the others are about the action itself.
+  google.rpc.Status status = 3;
+}
+
+// The worker finishes what it has and wants nothing more.
+message Drain {}

@@ -24,6 +24,15 @@ internal enum Scopes
 
     /// <summary><c>cache-write</c>: store them.</summary>
     CacheWrite = 2,
+
+    /// <summary>
+    /// <c>execute</c>: have actions run, which takes storing their inputs and reading their outputs, but not storing a
+    /// result: with this alone, the cache holds only what the Ferme's own workers made.
+    /// </summary>
+    Execute = 4,
+
+    /// <summary><c>worker</c>: run them.</summary>
+    Worker = 8,
 }
 
 /// <summary>A token as the server keeps it: never the token itself, only its SHA-256.</summary>
@@ -126,6 +135,12 @@ internal sealed class TokenFile(string path)
                 case "cache-write":
                     scopes |= Scopes.CacheWrite;
                     break;
+                case "execute":
+                    scopes |= Scopes.Execute;
+                    break;
+                case "worker":
+                    scopes |= Scopes.Worker;
+                    break;
                 default:
                     return null;
             }
@@ -134,11 +149,17 @@ internal sealed class TokenFile(string path)
         return scopes;
     }
 
+    /// <summary>As <see cref="ParseScopes"/>, and null too when one is about more than the cache.</summary>
+    public static Scopes? ParseCacheScopes(string text) =>
+        ParseScopes(text) is { } scopes && (scopes & ~(Scopes.CacheRead | Scopes.CacheWrite)) == Scopes.None ? scopes : null;
+
     /// <summary>The names of <paramref name="scopes"/>, separated by commas.</summary>
     public static string NamesOf(Scopes scopes) => string.Join(',', new[]
     {
         scopes.HasFlag(Scopes.CacheRead) ? "cache-read" : null,
         scopes.HasFlag(Scopes.CacheWrite) ? "cache-write" : null,
+        scopes.HasFlag(Scopes.Execute) ? "execute" : null,
+        scopes.HasFlag(Scopes.Worker) ? "worker" : null,
     }.OfType<string>());
 
     private static string HashOf(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
