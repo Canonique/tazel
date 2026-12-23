@@ -167,7 +167,7 @@ internal static class Program
         {
             await probe.ConnectAsync(new UnixDomainSocketEndPoint(path), stop).ConfigureAwait(false);
         }
-        catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionRefused)
+        catch (SocketException error) when (error.SocketErrorCode is SocketError.ConnectionRefused or SocketError.NotSocket)
         {
             if (!IsSocket(path))
             {
@@ -181,7 +181,8 @@ internal static class Program
         throw new IOException($"something listens at {path} already");
     }
 
-    // Connecting to a file that is no socket is refused as well, and that file is somebody's. A socket cannot be opened.
+    // Connecting to a file that is no socket is refused as well (macOS: NotSocket), and that file is somebody's. A socket
+    // cannot be opened.
     private static bool IsSocket(string path)
     {
         if (OperatingSystem.IsWindows())

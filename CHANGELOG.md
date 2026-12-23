@@ -6,6 +6,9 @@
 
 ## Unreleased
 
+- `tazel ferme serve` on macOS says that the file at the path of its socket is no socket, as on Linux, instead of only
+  "Socket operation on non-socket". The file was and is left alone.
+
 ## 0.8.0 - 2026-12-23
 
 - `tazel ferme serve`: the Ferme de Compilation, Tazel's own remote cache server over the Remote Execution API, with TLS,
