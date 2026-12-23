@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -110,6 +111,16 @@ public sealed class CacheCheckTests
         Assert.Equal(0, (await Tazel(module, "cache", "validate")).Status);
         (_, output) = await Tazel(module, "build", "//:app");
         Assert.Contains("Compiling //:app two.c", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CleanOfAModuleNeverBuiltHasNothingToDo()
+    {
+        using var module = Sample();
+        Assert.False(Directory.Exists(Path.Combine(module.Root, ".tazel")));
+        var (status, output) = await Tazel(module, "clean");
+        Assert.True(status == 0, output);
+        Assert.False(Directory.Exists(Path.Combine(module.Root, ".tazel")));
     }
 
     [Fact]
