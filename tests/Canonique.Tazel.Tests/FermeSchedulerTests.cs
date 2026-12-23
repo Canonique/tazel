@@ -26,6 +26,7 @@ public sealed class FermeSchedulerTests
         AbandonAfter = TimeSpan.FromSeconds(60),
         KeepFinished = TimeSpan.FromMinutes(5),
         MaxQueued = 100,
+        MaxOperations = 150,
         MaxFinished = 50,
     };
 
@@ -266,6 +267,19 @@ public sealed class FermeSchedulerTests
         Pass(1);
         Assert.Equal(new WorkerCommand.Stop(run.Lease), Read(stuck));
         Assert.Equal(run.Action, Run(other).Action);
+
+        // It still runs there, so there is no room for another until it ends.
+        Submit("b");
+        for (var i = 0; i < 3; i++)
+        {
+            Pass(20);
+            stuck.Renew([run.Lease]);
+            other.Renew([]);
+            AssertIdle(stuck);
+        }
+
+        Assert.False(stuck.Finish(run.Lease, Good));
+        Assert.Contains(Run(stuck).Action, new[] { DigestOf("a"), DigestOf("b") });
     }
 
     [Fact]
@@ -363,8 +377,36 @@ public sealed class FermeSchedulerTests
         }
 
         Assert.Equal(SchedulerRefusal.Full, Refused("one more"));
-        // Joining what waits takes no place.
-        Submit("5");
+        // Joining what waits takes no place in it, and there is an end to that as well.
+        for (var i = _scheduler.Statistics.Operations; i < Settings.MaxOperations; i++)
+        {
+            Submit("5");
+        }
+
+        Assert.Equal(SchedulerRefusal.Full, Refused("5"));
+    }
+
+    [Fact]
+    public void ARetryWaitsForAnotherWorkerOnlyForAWhile()
+    {
+        using var bad = Worker("bad", 1);
+        Submit("a");
+        var first = Run(bad);
+        using var good = Worker("good", 1);
+        Submit("b");
+        var busy = Run(good);
+        bad.Finish(first.Lease, new Outcome(null, new Status(StatusCode.Internal, "broken")));
+        for (var i = 0; i < 6; i++)
+        {
+            AssertIdle(bad);
+            Pass(10);
+            bad.Renew([]);
+            good.Renew([busy.Lease]);
+        }
+
+        Pass(1);
+        Assert.Equal(first.Action, Run(bad).Action);
+        AssertIdle(good);
     }
 
     // Whatever happens in whatever order: an action is held by one worker at a time, no slot stays free while an action
@@ -380,7 +422,7 @@ public sealed class FermeSchedulerTests
         {
             var random = new Random((seed * 1000) + round);
             var clock = new Clock();
-            var scheduler = new Scheduler(Settings with { MaxFinished = int.MaxValue, KeepFinished = TimeSpan.FromDays(1) }, clock);
+            var scheduler = new Scheduler(Settings with { MaxOperations = int.MaxValue, MaxFinished = int.MaxValue, KeepFinished = TimeSpan.FromDays(1) }, clock);
             var workers = new List<Fake>();
             var operations = new List<Scheduler.Operation>();
             var followers = new List<IDisposable>();
@@ -565,6 +607,9 @@ public sealed class FermeSchedulerTests
                             Finish(stop.Lease, new Outcome(null, new Status(StatusCode.Cancelled, "stopped")));
                         }
 
+                        break;
+                    default:
+                        Assert.Fail($"nobody knows {command}");
                         break;
                 }
             }

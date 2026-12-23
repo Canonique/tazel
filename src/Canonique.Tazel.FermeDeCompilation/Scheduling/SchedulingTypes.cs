@@ -32,6 +32,12 @@ internal sealed record SchedulerSettings
     /// <summary>The most actions that wait for a worker.</summary>
     public int MaxQueued { get; init; } = 10_000;
 
+    /// <summary>The most operations that have not ended, those that share a run included.</summary>
+    public int MaxOperations { get; init; } = 50_000;
+
+    /// <summary>How long an action waits for a worker that has not failed on it, before one that has may try again.</summary>
+    public TimeSpan OtherWorkerWait { get; init; } = TimeSpan.FromSeconds(60);
+
     /// <summary>How long a command may take when its action does not say.</summary>
     public TimeSpan DefaultTimeout { get; init; } = TimeSpan.FromHours(1);
 

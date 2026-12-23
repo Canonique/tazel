@@ -64,6 +64,12 @@ internal sealed class Scheduler(SchedulerSettings settings, TimeProvider clock)
         (operation, refusal) = (null, default);
         lock (_gate)
         {
+            if (_operations.Count - _finished.Count >= settings.MaxOperations)
+            {
+                refusal = SchedulerRefusal.Full;
+                return false;
+            }
+
             if (!request.Mergeable || !_mergeable.TryGetValue(request.Action, out var execution))
             {
                 if (!_workers.Exists(worker => worker.Takes(request)))
@@ -163,10 +169,11 @@ internal sealed class Scheduler(SchedulerSettings settings, TimeProvider clock)
                         worker.Tell(new WorkerCommand.Stop(lease.Id));
                         Lose(lease, $"the worker {worker.Name} does not have the action any more");
                     }
-                    else if (Passed(lease.GivenAt, now) > lease.Execution.Request.Timeout + settings.TransferTime)
+                    else if (lease.Execution.Lease == lease && Passed(lease.GivenAt, now) > lease.Execution.Request.Timeout + settings.TransferTime)
                     {
+                        // It still runs there, so the slot stays taken until the worker says that it stopped.
                         worker.Tell(new WorkerCommand.Stop(lease.Id));
-                        Lose(lease, $"the worker {worker.Name} did not end the action in its time");
+                        Settle(lease, Lost($"the worker {worker.Name} did not end the action in its time"));
                     }
                 }
             }
@@ -220,18 +227,22 @@ internal sealed class Scheduler(SchedulerSettings settings, TimeProvider clock)
             return;
         }
 
+        var now = _clock.GetTimestamp();
         var given = new List<Execution>();
         foreach (var execution in _queue)
         {
+            // A worker that failed on it would soon use up its tries while the others are busy.
             var able = _workers.Where(worker => worker.Takes(execution.Request)).ToList();
-            var fresh = able.Where(worker => !execution.FailedOn.Contains(worker)).ToList();
+            var fresh = execution.RetryAt is { } since && Passed(since, now) > settings.OtherWorkerWait
+                ? []
+                : able.Where(worker => !execution.FailedOn.Contains(worker)).ToList();
             if ((fresh.Count > 0 ? fresh : able).Where(worker => worker.Free > 0).MaxBy(worker => worker.Free) is not { } chosen)
             {
                 continue;
             }
 
             given.Add(execution);
-            var lease = new Lease(chosen, execution, _clock.GetTimestamp());
+            var lease = new Lease(chosen, execution, now);
             execution.Lease = lease;
             execution.NoWorkerSince = null;
             chosen.Leases.Add(lease.Id, lease);
@@ -260,12 +271,20 @@ internal sealed class Scheduler(SchedulerSettings settings, TimeProvider clock)
         }
     }
 
-    private void Lose(Lease lease, string why) => End(lease, new Outcome(null, new Status(StatusCode.Unavailable, why)));
+    private static Outcome Lost(string why) => new(null, new Status(StatusCode.Unavailable, why));
 
-    // A lease is over. What became of a run that was stopped interests nobody.
+    private void Lose(Lease lease, string why) => End(lease, Lost(why));
+
+    // The worker does not have the action any more.
     private void End(Lease lease, Outcome outcome)
     {
         lease.Worker.Leases.Remove(lease.Id);
+        Settle(lease, outcome);
+    }
+
+    // What becomes of the action of a lease. Of one that was stopped, or given to another worker, that is known already.
+    private void Settle(Lease lease, Outcome outcome)
+    {
         var execution = lease.Execution;
         if (execution.Lease != lease)
         {
@@ -283,6 +302,7 @@ internal sealed class Scheduler(SchedulerSettings settings, TimeProvider clock)
         if (execution.Retries++ < settings.MaxRetries)
         {
             // Under its old place in the queue: it has waited already.
+            execution.RetryAt = _clock.GetTimestamp();
             _queue.Add(execution);
             execution.SayChanged();
             return;
@@ -535,6 +555,9 @@ internal sealed class Scheduler(SchedulerSettings settings, TimeProvider clock)
         internal int Retries { get; set; }
 
         internal HashSet<Worker> FailedOn { get; } = [];
+
+        // When it came back to the queue the last time.
+        internal long? RetryAt { get; set; }
 
         internal long? NoWorkerSince { get; set; }
 
