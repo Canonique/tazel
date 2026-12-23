@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,7 +19,8 @@ namespace Canonique.Tazel.FermeDeCompilation.Server;
 /// <c>[instance/]uploads/id/blobs/hash/size</c>, or zstd-compressed with <c>compressed-blobs/zstd</c> in place of
 /// <c>blobs</c>. An upload that breaks off begins anew: what came is not kept.
 /// </summary>
-internal sealed class ByteStreamService(FermeSettings settings, FermeStore store, UploadWindows windows) : Bs.ByteStream.ByteStreamBase
+internal sealed class ByteStreamService(FermeSettings settings, FermeStore store, UploadWindows windows, CompressedReads reads)
+    : Bs.ByteStream.ByteStreamBase
 {
     // Below the size at which .NET puts an array on the large object heap.
     private const int ChunkSize = 64 * 1024;
@@ -53,7 +55,7 @@ internal sealed class ByteStreamService(FermeSettings settings, FermeStore store
             {
                 if (compressed)
                 {
-                    await CompressedBlobs.CompressAsync(reader, SendAsync, context.CancellationToken).ConfigureAwait(false);
+                    await SendCompressedAsync(reader, responseStream, context.CancellationToken).ConfigureAwait(false);
                     return;
                 }
 
@@ -109,7 +111,10 @@ internal sealed class ByteStreamService(FermeSettings settings, FermeStore store
         }
         catch (OperationCanceledException error) when (!context.CancellationToken.IsCancellationRequested)
         {
-            throw new RpcException(new Status(StatusCode.DeadlineExceeded, $"nothing came for {settings.UploadIdle}", error));
+            throw new RpcException(new Status(
+                StatusCode.DeadlineExceeded,
+                $"nothing came for {settings.UploadIdle}, or less than {settings.UploadMinRate} bytes a second over a longer time",
+                error));
         }
     }
 
@@ -121,6 +126,30 @@ internal sealed class ByteStreamService(FermeSettings settings, FermeStore store
         return store.Missing([digest]).Count == 0
             ? Task.FromResult(new Bs.QueryWriteStatusResponse { CommittedSize = compressed ? -1 : digest.Size, Complete = true })
             : throw new RpcException(new Status(StatusCode.NotFound, $"there is nothing of {digest}; begin anew"));
+    }
+
+    // A compressor is held only while its client takes what it makes.
+    private async Task SendCompressedAsync(BlobReader reader, IServerStreamWriter<Bs.ReadResponse> client, CancellationToken cancel)
+    {
+        using var turn = await reads.TakeAsync(cancel).ConfigureAwait(false)
+            ?? throw new RpcException(new Status(StatusCode.ResourceExhausted, "too many compressed reads go on; try again later"));
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        try
+        {
+            await CompressedBlobs.CompressAsync(
+                reader,
+                async data =>
+                {
+                    idle.CancelAfter(settings.ReadIdle);
+                    await client.WriteAsync(new Bs.ReadResponse { Data = data }, idle.Token).ConfigureAwait(false);
+                    idle.CancelAfter(Timeout.InfiniteTimeSpan);
+                },
+                cancel).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException error) when (!cancel.IsCancellationRequested)
+        {
+            throw new RpcException(new Status(StatusCode.DeadlineExceeded, $"nothing was taken for {settings.ReadIdle}", error));
+        }
     }
 
     private async Task<Bs.WriteResponse> TakeAsync(BlobDigest digest, IAsyncEnumerator<ReadOnlyMemory<byte>> data, CancellationToken cancel)
@@ -158,6 +187,7 @@ internal sealed class ByteStreamService(FermeSettings settings, FermeStore store
 
         if (store.Missing([digest]).Count == 0)
         {
+            window.Dispose(); // The next one need not wait for what is only dropped.
             return await HereAsync(data, most).ConfigureAwait(false);
         }
 
@@ -198,6 +228,7 @@ internal sealed class ByteStreamService(FermeSettings settings, FermeStore store
         IAsyncStreamReader<Bs.WriteRequest> requests, string name, BlobDigest digest, CancellationTokenSource idle)
     {
         long received = 0;
+        var waited = TimeSpan.Zero;
         while (true)
         {
             var message = requests.Current;
@@ -218,12 +249,16 @@ internal sealed class ByteStreamService(FermeSettings settings, FermeStore store
                 yield break;
             }
 
-            idle.CancelAfter(settings.UploadIdle);
+            // Never more than UploadIdle at once, and altogether no more than that and what the slowest client needs.
+            var allowed = settings.UploadIdle + TimeSpan.FromSeconds((double)received / settings.UploadMinRate) - waited;
+            idle.CancelAfter(allowed < settings.UploadIdle ? (allowed > TimeSpan.Zero ? allowed : TimeSpan.Zero) : settings.UploadIdle);
+            var since = Stopwatch.GetTimestamp();
             if (!await requests.MoveNext(idle.Token).ConfigureAwait(false))
             {
                 throw Requests.Invalid($"the upload of {digest} ended after {received} bytes without being finished");
             }
 
+            waited += Stopwatch.GetElapsedTime(since);
             idle.CancelAfter(Timeout.InfiniteTimeSpan);
         }
     }

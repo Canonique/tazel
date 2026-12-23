@@ -200,28 +200,66 @@ internal abstract class OneWayStream : Stream
 /// The memory the windows of all compressed uploads may take together, in MiB. An upload takes the largest window its blob
 /// may ask for before it decompresses anything, once, and holds it until it ends; the others wait in the order they came.
 /// </summary>
-internal sealed class UploadWindows(int mebibytes) : IDisposable
+internal sealed class UploadWindows : Turns
+{
+    private readonly int _mebibytes;
+
+    public UploadWindows(int mebibytes, TimeSpan wait)
+        : base(mebibytes, wait)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(mebibytes, 8);
+        _mebibytes = mebibytes;
+    }
+
+    /// <summary>
+    /// Takes the window of an upload of <paramref name="size"/> bytes, given back when disposed of; null when too many wait
+    /// already, or its turn does not come in time.
+    /// </summary>
+    public ValueTask<IDisposable?> TakeAsync(long size, CancellationToken cancel) =>
+        TakePermitsAsync(Math.Min(_mebibytes, 1 << (CompressedBlobs.MaxWindowLog(size) - 20)), cancel);
+}
+
+/// <summary>The compressed reads that go on at once, each of which has a compressor.</summary>
+internal sealed class CompressedReads(int most, TimeSpan wait) : Turns(most, wait)
+{
+    /// <summary>
+    /// Takes the turn of one read, given back when disposed of; null when too many wait already, or it does not come in time.
+    /// </summary>
+    public ValueTask<IDisposable?> TakeAsync(CancellationToken cancel) => TakePermitsAsync(1, cancel);
+}
+
+/// <summary>
+/// Something there is <paramref name="permits"/> of, for which calls wait in the order they came, up to four times as much
+/// between them and none longer than <paramref name="wait"/>.
+/// </summary>
+internal abstract class Turns(int permits, TimeSpan wait) : IDisposable
 {
     // Those that wait hold what their clients sent ahead, so there are not endlessly many of them.
     private readonly ConcurrencyLimiter _limiter = new(new ConcurrencyLimiterOptions
     {
-        PermitLimit = mebibytes,
-        QueueLimit = mebibytes * 4,
+        PermitLimit = permits,
+        QueueLimit = permits * 4,
         QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
     });
 
     /// <summary>How much is free, and how much is waited for.</summary>
     public RateLimiterStatistics Statistics => _limiter.GetStatistics()!;
 
-    /// <summary>
-    /// Takes the window of an upload of <paramref name="size"/> bytes, given back when disposed of; null when too many wait
-    /// already.
-    /// </summary>
-    public async ValueTask<IDisposable?> TakeAsync(long size, CancellationToken cancel)
-    {
-        var lease = await _limiter.AcquireAsync(1 << (CompressedBlobs.MaxWindowLog(size) - 20), cancel).ConfigureAwait(false);
-        return lease.IsAcquired ? lease : null;
-    }
-
     public void Dispose() => _limiter.Dispose();
+
+    /// <summary>Takes <paramref name="count"/> of them; null when that cannot be had in time.</summary>
+    protected async ValueTask<IDisposable?> TakePermitsAsync(int count, CancellationToken cancel)
+    {
+        using var late = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        late.CancelAfter(wait);
+        try
+        {
+            var lease = await _limiter.AcquireAsync(count, late.Token).ConfigureAwait(false);
+            return lease.IsAcquired ? lease : null;
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
 }

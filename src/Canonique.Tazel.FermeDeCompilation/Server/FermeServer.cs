@@ -41,10 +41,25 @@ internal sealed record FermeSettings
     public TimeSpan UploadIdle { get; init; } = TimeSpan.FromSeconds(60);
 
     /// <summary>
-    /// The most memory the windows of all compressed uploads take together, in MiB; never less than the largest window
-    /// an upload may need, which is 128.
+    /// The fewest bytes a second of an upload, on average over the time the server waits for its client, after
+    /// <see cref="UploadIdle"/>; a client cannot keep room and memory by sending a byte now and then.
+    /// </summary>
+    public int UploadMinRate { get; init; } = 16 * 1024;
+
+    /// <summary>
+    /// The most memory the windows of all compressed uploads take together, in MiB, at least 8. An upload with a larger
+    /// window than that has all of it to itself.
     /// </summary>
     public int UploadWindowsMiB { get; init; } = 512;
+
+    /// <summary>How long a compressed upload waits for memory, and a compressed read for its turn.</summary>
+    public TimeSpan MemoryWait { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>The most compressed reads at once; each takes about 2 MiB.</summary>
+    public int CompressedReads { get; init; } = 128;
+
+    /// <summary>How long the client of a compressed read may take nothing.</summary>
+    public TimeSpan ReadIdle { get; init; } = TimeSpan.FromSeconds(60);
 
     /// <summary>How it runs actions; null when it only keeps results.</summary>
     public SchedulerSettings? Execution { get; init; }
@@ -96,7 +111,8 @@ internal static class FermeServer
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton(new TokenFile(settings.TokensPath));
         builder.Services.AddSingleton<AccessInterceptor>();
-        builder.Services.AddSingleton(_ => new UploadWindows(settings.UploadWindowsMiB));
+        builder.Services.AddSingleton(_ => new UploadWindows(settings.UploadWindowsMiB, settings.MemoryWait));
+        builder.Services.AddSingleton(_ => new CompressedReads(settings.CompressedReads, settings.MemoryWait));
         if (settings.Execution is { } execution)
         {
             builder.Services.AddSingleton(TimeProvider.System);

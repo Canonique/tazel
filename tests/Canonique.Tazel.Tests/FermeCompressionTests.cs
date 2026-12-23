@@ -501,6 +501,105 @@ public sealed class FermeCompressionTests : IAsyncDisposable
         Assert.Equal(5, _store!.Statistics.Blobs);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnUploadThatOnlyTricklesEnds(bool compressed)
+    {
+        // Something comes long before UploadIdle is over each time, and never enough.
+        await StartAsync(change: settings => settings with { UploadIdle = TimeSpan.FromSeconds(2), UploadMinRate = 1 << 20 });
+        using var channel = Channel();
+        var bytes = new Bs.ByteStream.ByteStreamClient(channel.Invoker);
+        var blob = Noise(100_000);
+        var data = compressed ? Zstd.Compress(blob) : blob;
+        var name = compressed ? Upload(Digest.Of(blob)) : $"uploads/id/blobs/{Digest.Of(blob)}";
+        using var call = bytes.Write(cancellationToken: Cancel);
+        var answer = call.ResponseAsync;
+        for (var sent = 0; !answer.IsCompleted; sent++)
+        {
+            Assert.True(sent < 1000, "the upload goes on for ever");
+            try
+            {
+                await call.RequestStream.WriteAsync(new Bs.WriteRequest
+                {
+                    ResourceName = sent == 0 ? name : "",
+                    Data = ByteString.CopyFrom(data, sent, 1),
+                    WriteOffset = sent,
+                }, Cancel);
+            }
+            catch (Exception error) when (error is RpcException or InvalidOperationException)
+            {
+                break; // The server has ended it.
+            }
+
+            await Task.WhenAny(answer, Task.Delay(50, Cancel));
+        }
+
+        Assert.Equal(StatusCode.DeadlineExceeded, await RawAsync(answer));
+        await UntilAsync(() => Windows.Statistics.CurrentAvailablePermits == 512);
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(_root, "uploads")));
+    }
+
+    [Fact]
+    public async Task AnUploadWaitsForMemoryOnlySoLong()
+    {
+        await StartAsync(change: settings => settings with { UploadWindowsMiB = 8, MemoryWait = TimeSpan.FromMilliseconds(300) });
+        using var channel = Channel();
+        var bytes = new Bs.ByteStream.ByteStreamClient(channel.Invoker);
+        var (held, late) = (Text(10_000), Text(10_001));
+        using var holder = bytes.Write(cancellationToken: Cancel);
+        await holder.RequestStream.WriteAsync(
+            new Bs.WriteRequest { ResourceName = Upload(Digest.Of(held)), Data = ByteString.CopyFrom(Zstd.Compress(held), 0, 5) }, Cancel);
+        await UntilAsync(() => Windows.Statistics.CurrentAvailablePermits == 0);
+
+        Assert.Equal(StatusCode.ResourceExhausted, await RawAsync(WriteAsync(bytes, Upload(Digest.Of(late)), [Zstd.Compress(late)])));
+        Assert.Equal(0, Windows.Statistics.CurrentQueuedCount);
+    }
+
+    [Fact]
+    public async Task ACompressedReadNobodyTakesGivesItsTurnToAnother()
+    {
+        // Over a socket, where a client that takes nothing stops the server from sending.
+        await StartAsync(socket: true, change: settings => settings with
+        {
+            CompressedReads = 1, MemoryWait = TimeSpan.FromMilliseconds(300), ReadIdle = TimeSpan.FromSeconds(3),
+        });
+        var blob = Noise(16 << 20);
+        var name = $"compressed-blobs/zstd/{await StoreAsync(blob)}";
+        var turns = _app!.Services.GetRequiredService<CompressedReads>();
+        using var channel = Channel();
+        var bytes = new Bs.ByteStream.ByteStreamClient(channel.Invoker);
+
+        using var idle = bytes.Read(new Bs.ReadRequest { ResourceName = name }, cancellationToken: Cancel);
+        Assert.True(await idle.ResponseStream.MoveNext(Cancel));
+        Assert.Equal(0, turns.Statistics.CurrentAvailablePermits);
+        Assert.Equal(StatusCode.ResourceExhausted, await RawAsync(ReadAsync(bytes, name)));
+
+        await UntilAsync(() => turns.Statistics.CurrentAvailablePermits == 1);
+        // With its window full no status reaches the client, only the end of the stream.
+        await Assert.ThrowsAsync<RpcException>(async () =>
+        {
+            while (await idle.ResponseStream.MoveNext(Cancel))
+            {
+            }
+        });
+        Assert.Equal(blob, Zstd.Decompress(Join(await ReadAsync(bytes, name))));
+        await UntilAsync(() => turns.Statistics.CurrentAvailablePermits == 1);
+    }
+
+    [Fact]
+    public async Task AnUploadWithALargerWindowThanThereIsHasAllOfIt()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new UploadWindows(7, TimeSpan.FromSeconds(1)));
+        using var windows = new UploadWindows(8, TimeSpan.FromSeconds(10));
+        using (await windows.TakeAsync(1L << 30, Cancel))
+        {
+            Assert.Equal(0, windows.Statistics.CurrentAvailablePermits);
+        }
+
+        Assert.Equal(8, windows.Statistics.CurrentAvailablePermits);
+    }
+
     [Fact]
     public async Task TheNamesOfCompressedBlobsNeedTheSameScopes()
     {
