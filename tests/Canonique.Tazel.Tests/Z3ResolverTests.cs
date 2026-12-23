@@ -195,9 +195,14 @@ public sealed class Z3ResolverTests
             Assert.Equal(IntPtr.Zero, Z3Native.Load(found));
 
             // The directories of LD_LIBRARY_PATH come right after the plain names; Windows looks beside tazel alone.
-            var candidates = Z3Native.Candidates(windows: false, $"{first}::{second}").ToList();
-            Assert.Equal("libz3", candidates[0]);
-            Assert.Equal(found, candidates.SkipWhile(name => name != found[0]).Take(found.Count));
+            // A path of Windows has a colon itself, so it cannot stand in LD_LIBRARY_PATH.
+            if (!OperatingSystem.IsWindows())
+            {
+                var candidates = Z3Native.Candidates(windows: false, $"{first}::{second}").ToList();
+                Assert.Equal("libz3", candidates[0]);
+                Assert.Equal(found, candidates.SkipWhile(name => name != found[0]).Take(found.Count));
+            }
+
             Assert.DoesNotContain(found[0], Z3Native.Candidates(windows: false, null));
             Assert.Equal(["libz3"], Z3Native.Candidates(windows: true, first));
 
