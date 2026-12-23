@@ -3,8 +3,8 @@
 
 codecov:
   notify:
-    # The reports of Linux and Windows; the code of one system is never run on the other.
-    after_n_builds: 2
+    # The reports of Linux, of Windows and of the job that boots a MicroVM; each runs code the others cannot.
+    after_n_builds: 3
 
 coverage:
   status:
