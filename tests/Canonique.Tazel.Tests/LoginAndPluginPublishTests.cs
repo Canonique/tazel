@@ -233,7 +233,9 @@ public sealed class LoginAndPluginPublishTests
     {
         var srcDir = Path.Combine(tempDir, "src");
         Directory.CreateDirectory(srcDir);
-        var manifest = new TazelPluginManifest("com.example.plugins", "sample", "1.0.0", "0.7.0", "Sample.dll");
+        // The plugin API of this Tazel: before 1.0.0 a plugin of another MINOR is refused.
+        var api = typeof(Canonique.Tazel.PluginApi.ITazelPlugin).Assembly.GetName().Version!.ToString(3);
+        var manifest = new TazelPluginManifest("com.example.plugins", "sample", "1.0.0", api, "Sample.dll");
         File.WriteAllText(Path.Combine(srcDir, TazelPluginManifest.FileName), manifest.ToJson(), Encoding.UTF8);
         File.WriteAllBytes(Path.Combine(srcDir, "Sample.dll"), [0x4D, 0x5A, 0x90, 0x00]);
 
