@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -14,7 +15,7 @@ namespace Canonique.Tazel.Cli;
 /// <summary>Which targets a command line names.</summary>
 internal sealed class Selector(Workspace workspace, Platform platform)
 {
-    private readonly Dictionary<ProjectTarget, string?> _incompatible = [];
+    private readonly Dictionary<(ProjectTarget Target, Platform On), string?> _incompatible = [];
 
     /// <summary>How many targets the patterns left out because they do not build for the platform.</summary>
     public int Skipped { get; private set; }
@@ -98,15 +99,21 @@ internal sealed class Selector(Workspace workspace, Platform platform)
     }
 
     /// <summary>Why <paramref name="target"/> does not build for the platform, or null when it does.</summary>
-    public string? Incompatibility(ProjectTarget target)
+    public string? Incompatibility(ProjectTarget target) => Incompatibility(target, platform);
+
+    /// <summary>
+    /// Why <paramref name="target"/> does not build for <paramref name="on"/>, or null when it does. What it depends on
+    /// is looked at for the platform the dependency's transition puts it on.
+    /// </summary>
+    public string? Incompatibility(ProjectTarget target, Platform on)
     {
-        if (_incompatible.TryGetValue(target, out var known))
+        if (_incompatible.TryGetValue((target, on), out var known))
         {
             return known;
         }
 
         string? reason = null;
-        if (!target.BuildsFor(platform))
+        if (!target.BuildsFor(on))
         {
             reason = $"its TargetConstraints are {string.Join(", ", target.Constraints.Select(TargetConstraints.Describe))}" +
                 (target.Family == Family.ObjectiveC && target.Settings.TargetConstraints.Count == 0
@@ -115,17 +122,20 @@ internal sealed class Selector(Workspace workspace, Platform platform)
         }
         else
         {
-            foreach (var dependency in target.Dependencies.Concat(target.ZigImports.Values))
+            var dependencies = target.DependencyEdges
+                .Select(edge => (edge.Target, On: workspace.ResolveTransition(edge.Transition, on, default, target.Place).Platform))
+                .Concat(target.ZigImports.Values.Select(imported => (Target: imported, On: on)));
+            foreach (var (dependency, its) in dependencies)
             {
-                if (Incompatibility(dependency) is not null)
+                if (Incompatibility(dependency, its) is not null)
                 {
-                    reason = $"it depends on {dependency.Label}, which does not";
+                    reason = $"it depends on {dependency.Label}, which does not" + (its == on ? "" : $" build for {its.Name()}");
                     break;
                 }
             }
         }
 
-        _incompatible[target] = reason;
+        _incompatible[(target, on)] = reason;
         return reason;
     }
 

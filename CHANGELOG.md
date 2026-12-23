@@ -11,6 +11,16 @@
   `--remote-timeout`, which stopped Tazel with an unhandled exception. The build then goes on without the cache.
 - A toolchain archive with a link to a directory unpacks on Windows, where Tazel stopped with an unhandled exception.
 - A list of trusted plugins that cannot be written is an error that names the file, instead of an unhandled exception.
+- An action that read a file before another action of the same build wrote it, such as a program that includes a step's
+  header without depending on the step, is run again by the next build. The build graph took it for current from then on.
+- A module with plugins can declare toolchains, platforms in `TargetConstraints`, and platforms, CPUs and constraints of
+  its own. Its build stopped at a value that `tazel-plugin-host` could not send, or said that the platform is not declared.
+- A name of `tazel_envs.txt` that ends its file without a value is error E0405, a name without its value, instead of E0404,
+  something that is not a value.
+- A target can depend through `OnPlatform` or `Exec` on one whose `TargetConstraints` leave out the platform of the
+  command, such as firmware for a board. Its build was refused because the dependency did not build for that platform.
+- `tazel cquery` and `tazel aquery` give such a dependency the platform and mode it is built for, instead of those of the
+  command.
 
 ## 0.8.1 - 2026-12-23
 

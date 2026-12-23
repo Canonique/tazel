@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -37,15 +38,12 @@ internal sealed partial class Commands
                 var matrixSettings = new Dsl.Build.Prelude.BuildSettingsRegistry(query.Flags.BuildSettings);
                 var matrixWorkspace = await Workspace.LoadAsync(workingDirectory, new BuildContext(matrixMode, matrixPlatform, matrixSettings),
                     TazelVersion, reporter.Status, [query.Expression]).ConfigureAwait(false);
-                var matrixCurrent = CurrentPackage(matrixWorkspace);
-                var matrixTargets = new Query(matrixWorkspace, matrixCurrent).Evaluate(query.Expression);
-                var matrixSettingsSuffix = matrixWorkspace.NonDefaultBuildSettings.Count == 0
-                    ? ""
-                    : " " + string.Join(", ", matrixWorkspace.NonDefaultBuildSettings);
-                var matrixConfig = $"{matrixPlatform.DirectoryName}-{matrixMode.ToString().ToLowerInvariant()}{matrixSettingsSuffix}";
-                var matrixSelector = new Selector(matrixWorkspace, matrixPlatform);
-                var matrixMatched = matrixTargets.Where(target => matrixSelector.Incompatibility(target) is null).ToList();
-                QueryOutput.WriteTargets(reporter, matrixMatched, query.Format, matrixConfig);
+                var matrixQuery = new Query(matrixWorkspace, CurrentPackage(matrixWorkspace));
+                var matrixTargets = matrixQuery.Evaluate(query.Expression);
+                QueryOutput.WriteTargets(reporter,
+                    Configured(matrixWorkspace, matrixQuery, matrixTargets, matrixPlatform, matrixMode)
+                        .Select(entry => new QueryOutput.Result(entry.Target, entry.Name)).ToList(),
+                    query.Format);
             }
 
             return 0;
@@ -55,24 +53,20 @@ internal sealed partial class Commands
         var settingsRegistry = new Dsl.Build.Prelude.BuildSettingsRegistry(query.Flags.BuildSettings);
         var workspace = await Workspace.LoadAsync(workingDirectory, new BuildContext(mode, platform, settingsRegistry), TazelVersion,
             reporter.Status, [query.Expression]).ConfigureAwait(false);
-        var current = CurrentPackage(workspace);
-        var targets = new Query(workspace, current).Evaluate(query.Expression);
-        var settingsSuffix = workspace.NonDefaultBuildSettings.Count == 0
-            ? ""
-            : " " + string.Join(", ", workspace.NonDefaultBuildSettings);
-        var configuration = $"{platform.DirectoryName}-{mode.ToString().ToLowerInvariant()}{settingsSuffix}";
+        var evaluation = new Query(workspace, CurrentPackage(workspace));
+        var targets = evaluation.Evaluate(query.Expression);
         switch (query.Kind)
         {
             case QueryKind.Query:
-                QueryOutput.WriteTargets(reporter, targets, query.Format, configuration: null);
+                QueryOutput.WriteTargets(reporter, targets.Select(target => new QueryOutput.Result(target, null)).ToList(), query.Format);
                 return 0;
             case QueryKind.CQuery:
-                var selector = new Selector(workspace, platform);
-                var matched = targets.Where(target => selector.Incompatibility(target) is null).ToList();
-                QueryOutput.WriteTargets(reporter, matched, query.Format, configuration);
+                QueryOutput.WriteTargets(reporter,
+                    Configured(workspace, evaluation, targets, platform, mode)
+                        .Select(entry => new QueryOutput.Result(entry.Target, entry.Name)).ToList(),
+                    query.Format);
                 return 0;
             default:
-                var compatible = new Selector(workspace, platform);
                 var buildOptions = new BuildOptions
                 {
                     Mode = mode,
@@ -88,16 +82,17 @@ internal sealed partial class Commands
                 };
                 var planner = new Planner(workspace, buildOptions, new ToolchainChooser(workspace, platform));
                 var seen = new HashSet<BuildAction>();
-                foreach (var target in targets.Where(target => compatible.Incompatibility(target) is null))
+                foreach (var (target, on, built, name) in Configured(workspace, evaluation, targets, platform, mode))
                 {
-                    if (planner.Plan(target).Main is not { } main)
+                    var owner = planner.ForConfiguration(on, built);
+                    if (owner.Plan(target).Main is not { } main)
                     {
                         continue;
                     }
 
-                    foreach (var action in Owned(main, target, planner).Where(seen.Add))
+                    foreach (var action in Owned(main, target, owner).Where(seen.Add))
                     {
-                        QueryOutput.WriteAction(reporter, action, target, configuration, query.Format);
+                        QueryOutput.WriteAction(reporter, action, target, name, query.Format);
                     }
                 }
 
@@ -105,11 +100,28 @@ internal sealed partial class Commands
         }
     }
 
+    /// <summary>
+    /// Each target of <paramref name="targets"/> in each configuration it has in the graph of the query and builds in,
+    /// with the name of the configuration.
+    /// </summary>
+    private static List<(ProjectTarget Target, Platform Platform, BuildMode Mode, string Name)> Configured(
+        Workspace workspace, Query query, IReadOnlyList<ProjectTarget> targets, Platform platform, BuildMode mode)
+    {
+        var settings = workspace.NonDefaultBuildSettings.Count == 0 ? "" : " " + string.Join(", ", workspace.NonDefaultBuildSettings);
+        var configurations = query.Configurations(platform, mode);
+        var selector = new Selector(workspace, platform);
+        return targets.SelectMany(target => configurations[target]
+            .Where(entry => selector.Incompatibility(target, entry.Platform) is null)
+            .Select(entry => (target, entry.Platform, entry.Mode,
+                Name: $"{entry.Platform.DirectoryName}-{entry.Mode.ToString().ToLowerInvariant()}{settings}"))
+            .OrderBy(entry => entry.Name, StringComparer.Ordinal)).ToList();
+    }
+
     /// <summary>The actions of <paramref name="target"/> itself, not those of what it depends on, in the order they run.</summary>
     private static List<BuildAction> Owned(BuildAction main, ProjectTarget target, Planner planner)
     {
-        var others = new HashSet<BuildAction>(target.Dependencies.Concat(target.ZigImports.Values)
-            .Select(dependency => planner.Plan(dependency)).SelectMany(products => products.HeaderActions.Append(products.Main))
+        var others = new HashSet<BuildAction>(target.DependencyEdges.Select(edge => planner.PlanDependency(edge, target).Products)
+            .Concat(target.ZigImports.Values.Select(planner.Plan)).SelectMany(products => products.HeaderActions.Append(products.Main))
             .OfType<BuildAction>());
         var order = new List<BuildAction>();
         Visit(main);

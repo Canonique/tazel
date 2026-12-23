@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -6,6 +7,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Canonique.Tazel.Dsl;
+using Canonique.Tazel.Dsl.Build.Prelude;
+using Canonique.Tazel.Dsl.Common;
 using Canonique.Tazel.Label;
 using Canonique.Tazel.Project;
 
@@ -19,6 +22,7 @@ namespace Canonique.Tazel.Cli;
 /// </summary>
 internal sealed class Query(Workspace workspace, PackageId current)
 {
+    private readonly HashSet<ProjectTarget> _named = [];
     private List<string> _tokens = [];
     private int _position;
 
@@ -34,6 +38,7 @@ internal sealed class Query(Workspace workspace, PackageId current)
     {
         _tokens = Tokens(expression);
         _position = 0;
+        _named.Clear();
         if (_tokens.Count == 0)
         {
             throw new ProjectException("the query is empty");
@@ -46,6 +51,36 @@ internal sealed class Query(Workspace workspace, PackageId current)
         }
 
         return result.OrderBy(target => target.Label.ToString(), StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// The configurations each target has in the graph of the targets the last expression named: those are built for
+    /// <paramref name="platform"/> in <paramref name="mode"/>, and a dependency where its transition puts it.
+    /// </summary>
+    public ILookup<ProjectTarget, (Platform Platform, BuildMode Mode)> Configurations(Platform platform, BuildMode mode)
+    {
+        var seen = new HashSet<(ProjectTarget Target, Platform Platform, BuildMode Mode)>();
+        var pending = new Stack<(ProjectTarget Target, Platform Platform, BuildMode Mode)>(_named.Select(target => (target, platform, mode)));
+        while (pending.TryPop(out var node))
+        {
+            if (!seen.Add(node))
+            {
+                continue;
+            }
+
+            foreach (var edge in node.Target.DependencyEdges)
+            {
+                var (on, built) = workspace.ResolveTransition(edge.Transition, node.Platform, node.Mode, node.Target.Place);
+                pending.Push((edge.Target, on, built));
+            }
+
+            foreach (var imported in node.Target.ZigImports.Values)
+            {
+                pending.Push((imported, node.Platform, node.Mode));
+            }
+        }
+
+        return seen.ToLookup(node => node.Target, node => (node.Platform, node.Mode));
     }
 
     private static List<string> Tokens(string text)
@@ -206,14 +241,16 @@ internal sealed class Query(Workspace workspace, PackageId current)
             throw new ProjectException(error.Message, error);
         }
 
-        return selection switch
+        var named = selection switch
         {
             TargetLabel label => workspace.Targets.TryGetValue(label, out var target)
                 ? [target]
                 : throw new ProjectException($"{label} is not a target"),
             PackagePattern pattern => workspace.Targets.Values
                 .Where(target => pattern.Covers(target.Label.Package) && !workspace.IgnoredPackages.Contains(target.Label.Package)).ToHashSet(),
-            _ => [],
+            _ => new HashSet<ProjectTarget>(),
         };
+        _named.UnionWith(named);
+        return named;
     }
 }

@@ -368,12 +368,15 @@ public sealed class GraphEngine
             }
         }
 
-        Interlocked.Increment(ref _greenHits);
         lock (_stateGate)
         {
-            node.VerifiedAt = revision;
+            if (!TryVerifyLocked(node, revision))
+            {
+                return false;
+            }
         }
 
+        Interlocked.Increment(ref _greenHits);
         return true;
     }
 
@@ -426,7 +429,9 @@ public sealed class GraphEngine
     /// <summary>
     /// Checks the input <paramref name="key"/> again through its resolver within the current revision, for a file that
     /// was just written by an action of this build: when its content changed, its <c>changedAt</c> becomes the current
-    /// revision. Unlike <see cref="MarkInputUnknown"/>, the revision does not move, so what was verified in it stays so.
+    /// revision. Unlike <see cref="MarkInputUnknown"/>, the revision does not move, so what was verified in it stays so,
+    /// except what was verified against the content the file had before: that, and what is above it, is not green until
+    /// it is made or checked again.
     /// </summary>
     public ValueTask RefreshInputAsync(NodeKey key) => RefreshInputAsync(key, CancellationToken.None);
 
@@ -436,6 +441,7 @@ public sealed class GraphEngine
         using var operation = Enter();
         var id = _interner.Intern(key);
         NodeRecord? input;
+        ContentHash before = default;
         lock (_stateGate)
         {
             if (!_nodes.TryGetValue(id, out input) || !input.IsInput)
@@ -445,16 +451,79 @@ public sealed class GraphEngine
             else
             {
                 input.Unknown = true;
+                before = input.Hash;
             }
         }
 
+        var revision = Revision;
         if (input is null)
         {
-            await EvaluateInternalAsync(key, Revision, ImmutableList<int>.Empty, cancel).ConfigureAwait(false);
+            await EvaluateInternalAsync(key, revision, ImmutableList<int>.Empty, cancel).ConfigureAwait(false);
             return;
         }
 
-        await VerifyInputAsync(key, input, Revision, cancel).ConfigureAwait(false);
+        await VerifyInputAsync(key, input, revision, cancel).ConfigureAwait(false);
+        lock (_stateGate)
+        {
+            if (input.Hash != before && input.ReadAt >= revision)
+            {
+                UnverifyReadersLocked(id, revision);
+            }
+        }
+    }
+
+    // Ends a green walk: marks node verified at revision, and what it depends on as read in it, unless what it depends on
+    // is no longer as the walk found it, because an input it had passed was written while it went on to the next ones.
+    // Under _stateGate.
+    private bool TryVerifyLocked(NodeRecord node, long revision)
+    {
+        foreach (var depId in node.Dependencies)
+        {
+            if (!_nodes.TryGetValue(depId, out var dependency) || dependency.ChangedAt > node.VerifiedAt ||
+                (!dependency.IsInput && dependency.VerifiedAt < revision))
+            {
+                return false;
+            }
+        }
+
+        node.VerifiedAt = revision;
+        MarkReadLocked(node.Dependencies, revision);
+        return true;
+    }
+
+    private void MarkReadLocked(IEnumerable<int> dependencies, long revision)
+    {
+        foreach (var depId in dependencies)
+        {
+            if (_nodes.TryGetValue(depId, out var dependency) && dependency.ReadAt < revision)
+            {
+                dependency.ReadAt = revision;
+            }
+        }
+    }
+
+    // The input changed was rewritten after a node was verified against what it held before, which the revision cannot
+    // tell apart: its changedAt is not above such a node's verifiedAt. Those nodes, and the ones above them, are put back
+    // before this revision. It takes a walk of the graph, which only this case pays for: an action reading a file that
+    // an action it does not depend on writes. Under _stateGate.
+    private void UnverifyReadersLocked(int changed, long revision)
+    {
+        var stale = new HashSet<int> { changed };
+        bool found;
+        do
+        {
+            found = false;
+            foreach (var node in _nodes.Values)
+            {
+                if (!node.IsInput && node.VerifiedAt >= revision && Array.Exists(node.Dependencies, stale.Contains))
+                {
+                    node.VerifiedAt = revision - 1;
+                    stale.Add(node.Id);
+                    found = true;
+                }
+            }
+        }
+        while (found);
     }
 
     /// <summary>
@@ -472,15 +541,20 @@ public sealed class GraphEngine
         ArgumentNullException.ThrowIfNull(dependencies);
         using var operation = Enter();
         var revision = Revision;
-        var depIds = new List<int>(dependencies.Count);
+        var read = new List<(int Id, ContentHash? Hash)>(dependencies.Count);
         foreach (var dependency in dependencies)
         {
+            ContentHash? found = null;
             if (_inputResolvers.ContainsKey(dependency.Kind))
             {
-                await EvaluateInternalAsync(dependency, revision, ImmutableList<int>.Empty, cancel).ConfigureAwait(false);
+                var input = await EvaluateInternalAsync(dependency, revision, ImmutableList<int>.Empty, cancel).ConfigureAwait(false);
+                lock (_stateGate)
+                {
+                    found = input.Hash;
+                }
             }
 
-            depIds.Add(_interner.Intern(dependency));
+            read.Add((_interner.Intern(dependency), found));
         }
 
         var id = _interner.Intern(key);
@@ -492,7 +566,7 @@ public sealed class GraphEngine
 
         // Recomputed outside the engine: red, and pruned when its hash comes out the same.
         Interlocked.Increment(ref _redEvaluations);
-        StoreEvaluatedRecord(id, previous is { IsInput: false } ? previous : null, revision, hash, null, hash, depIds);
+        StoreEvaluatedRecord(id, previous is { IsInput: false } ? previous : null, revision, hash, null, hash, read);
     }
 
     /// <summary>Captures a point-in-time introspection snapshot for <c>tazel dump</c>.</summary>
@@ -571,6 +645,11 @@ public sealed class GraphEngine
                     Stamp = node.Stamp,
                     Evaluated = !node.IsInput,
                 };
+            }
+
+            foreach (var node in _nodes.Values)
+            {
+                MarkReadLocked(node.Dependencies, node.VerifiedAt);
             }
         }
     }
@@ -888,10 +967,11 @@ public sealed class GraphEngine
 
                 lock (_stateGate)
                 {
-                    previous.VerifiedAt = targetRevision;
+                    if (TryVerifyLocked(previous, targetRevision))
+                    {
+                        return previous;
+                    }
                 }
-
-                return previous;
             }
         }
 
@@ -970,7 +1050,7 @@ public sealed class GraphEngine
         }
 
         Interlocked.Increment(ref _redEvaluations);
-        var recordedDeps = new List<int>();
+        var recordedDeps = new List<(int Id, ContentHash? Hash)>();
         var context = new RecordingContext(this, targetRevision, stack, recordedDeps);
 
         object? value = null;
@@ -991,11 +1071,14 @@ public sealed class GraphEngine
     }
 
     private NodeRecord StoreEvaluatedRecord(
-        int id, NodeRecord? previous, long targetRevision, object? value, Exception? error, ContentHash hash, List<int> recordedDeps)
+        int id, NodeRecord? previous, long targetRevision, object? value, Exception? error, ContentHash hash,
+        List<(int Id, ContentHash? Hash)> recordedDeps)
     {
         lock (_stateGate)
         {
             CheckSealedLocked(_interner.GetKey(id), hash);
+            // Made from a file that was rewritten since: the caller gets the value, and the next one asks again.
+            var current = !TrackIncrementalState || recordedDeps.TrueForAll(read => IsAsReadLocked(read.Id, read.Hash, targetRevision));
             var pruned = previous is not null && previous.Hash == hash && (previous.Error is null) == (error is null);
             if (pruned)
             {
@@ -1013,17 +1096,24 @@ public sealed class GraphEngine
                 Error = error,
                 Hash = hash,
                 ChangedAt = pruned ? previous!.ChangedAt : targetRevision,
-                VerifiedAt = targetRevision,
-                Dependencies = TrackIncrementalState ? recordedDeps.ToArray() : [],
+                VerifiedAt = current ? targetRevision : targetRevision - 1,
+                Dependencies = TrackIncrementalState ? recordedDeps.ConvertAll(read => read.Id).ToArray() : [],
                 Evaluated = true,
             };
             _nodes[id] = updated;
+            MarkReadLocked(updated.Dependencies, targetRevision);
             return updated;
         }
     }
 
+    // Whether a dependency still is what a node was made from in this revision; null for one that nobody looked at, which
+    // the next walk judges. Under _stateGate.
+    private bool IsAsReadLocked(int id, ContentHash? read, long revision) =>
+        read is null || (_nodes.TryGetValue(id, out var dependency) && dependency.Hash == read &&
+            (dependency.IsInput || dependency.VerifiedAt >= revision));
+
     private sealed class RecordingContext(
-        GraphEngine engine, long targetRevision, ImmutableList<int> stack, List<int> recordedDeps) : IEvaluationContext
+        GraphEngine engine, long targetRevision, ImmutableList<int> stack, List<(int Id, ContentHash? Hash)> recordedDeps) : IEvaluationContext
     {
         public ValueTask<TValue> GetAsync<TValue>(NodeKey key) => GetAsync<TValue>(key, CancellationToken.None);
 
@@ -1038,10 +1128,18 @@ public sealed class GraphEngine
         public async ValueTask<object?> GetAsync(NodeKey key, CancellationToken cancel)
         {
             var record = await engine.EvaluateInternalAsync(key, targetRevision, stack, cancel).ConfigureAwait(false);
+            object? value;
+            ContentHash hash;
+            lock (engine._stateGate)
+            {
+                // Of one moment: the record of an input is changed in place when its file is rewritten.
+                (value, hash) = (record.Value, record.Hash);
+            }
+
             // An evaluator may await several dependencies at once; they are recorded in the order they complete.
             lock (recordedDeps)
             {
-                recordedDeps.Add(record.Id);
+                recordedDeps.Add((record.Id, hash));
             }
 
             if (record.Error is not null)
@@ -1049,7 +1147,7 @@ public sealed class GraphEngine
                 throw record.Error;
             }
 
-            return record.Value;
+            return value;
         }
     }
 
@@ -1064,6 +1162,10 @@ public sealed class GraphEngine
         public ContentHash Hash { get; set; }
         public long ChangedAt { get; set; }
         public long VerifiedAt { get; set; }
+
+        /// <summary>The last revision in which a node was verified against this one.</summary>
+        public long ReadAt { get; set; }
+
         public required int[] Dependencies { get; set; }
 
         /// <summary>The stamp of an input when it was last checked, from its resolver.</summary>

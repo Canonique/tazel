@@ -183,7 +183,7 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(build);
         var request = new EvaluateRequest(ScriptKind.Build, shown, scope.PackagePath, image, PlatformWire.Encode(build.Platform), (int)build.Mode,
-            Plugins.Select(plugin => plugin.Id).ToList(), build.SettingsRegistry.AllWireEntries());
+            Plugins.Select(plugin => plugin.Id).ToList(), build.SettingsRegistry.AllWireEntries(), scope.Repository);
         var reply = await EvaluateAsync(request, environment, cancel).ConfigureAwait(false);
         if (reply.ModuleGlobals.Length != 0)
         {
@@ -234,6 +234,18 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
             var label = scope.Claim(toolchain.Name, toolchain.Line);
             scope.Toolchains.Add(new ToolchainDeclaration(family, toolchain.Name, label, settings, scope.File, toolchain.Line));
             _ = label;
+        }
+
+        foreach (var definition in reply.Definitions ?? [])
+        {
+            var value = Decode(definition.Value, typeof(object), shown, null);
+            if (value is not (Platform or ConstraintSetting or ConstraintValue))
+            {
+                throw new PluginHostException($"{shown}: tazel-plugin-host declared {definition.Name} as a {value.GetType().Name}");
+            }
+
+            scope.Claim(definition.Name, definition.Line);
+            scope.Definitions.Add(new DefinitionDeclaration(definition.Name, value, scope.File, definition.Line));
         }
 
         if (evaluation.Steps.Count > 0)

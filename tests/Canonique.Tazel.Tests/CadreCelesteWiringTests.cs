@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -8,6 +9,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Canonique.Tazel.CadreCeleste;
 using Canonique.Tazel.Driver;
+using Canonique.Tazel.Project;
 using Xunit;
 
 namespace Canonique.Tazel.Tests;
@@ -105,6 +107,230 @@ public sealed class CadreCelesteWiringTests
         Assert.Equal("new", await engine.GetAsync<string>(file, token));
         var node = engine.Snapshot().Nodes.Single(entry => entry.Key == file);
         Assert.Equal(revision, node.ChangedAt);
+    }
+
+    [Fact]
+    public async Task AFileRewrittenAfterANodeReadItLeavesThatNodeAndWhatIsAboveItNotGreen()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var disk = new Dictionary<string, string>(StringComparer.Ordinal) { ["gen.h"] = "1", ["main.c"] = "m", ["other.c"] = "o" };
+        var engine = EngineOver(disk, []);
+        var header = new NodeKey("file", "gen.h");
+        var reader = new NodeKey("action", "compile");
+        var above = new NodeKey("action", "link");
+        var other = new NodeKey("action", "other");
+        var writer = new NodeKey("action", "generate");
+        await engine.RecordAsync(reader, [new NodeKey("file", "main.c"), header], ContentHash.FromString("main.o"), token);
+        await engine.RecordAsync(above, [reader], ContentHash.FromString("app"), token);
+        await engine.RecordAsync(other, [new NodeKey("file", "other.c")], ContentHash.FromString("other.o"), token);
+        engine.MarkAllInputsUnknown();
+        Assert.True(await engine.IsGreenAsync(reader, token));
+        Assert.True(await engine.IsGreenAsync(above, token));
+        Assert.True(await engine.IsGreenAsync(other, token));
+        var revision = engine.Revision;
+
+        // An action that the reader does not depend on writes the header the reader was just found current with.
+        disk["gen.h"] = "2";
+        await engine.RefreshInputAsync(header, token);
+        await engine.RecordAsync(writer, [header], ContentHash.FromString("gen.h 2"), token);
+
+        Assert.Equal(revision, engine.Revision);
+        Assert.False(await engine.IsGreenAsync(reader, token));
+        Assert.False(await engine.IsGreenAsync(above, token));
+        Assert.True(await engine.IsGreenAsync(other, token));
+        Assert.True(await engine.IsGreenAsync(writer, token));
+
+        // Nor in a later command, until the reader is made again.
+        engine.MarkAllInputsUnknown();
+        Assert.False(await engine.IsGreenAsync(reader, token));
+        Assert.True(await engine.IsGreenAsync(other, token));
+    }
+
+    [Fact]
+    public async Task ARestoredGraphKnowsWhichFilesItsNodesWereVerifiedAgainst()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var disk = new Dictionary<string, string>(StringComparer.Ordinal) { ["gen.h"] = "1" };
+        var header = new NodeKey("file", "gen.h");
+        var reader = new NodeKey("action", "compile");
+        var before = EngineOver(disk, []);
+        await before.RecordAsync(reader, [header], ContentHash.FromString("main.o"), token);
+        var engine = EngineOver(disk, []);
+        engine.RestoreMetadata(before.Snapshot());
+        Assert.True(await engine.IsGreenAsync(reader, token));
+
+        disk["gen.h"] = "2";
+        await engine.RefreshInputAsync(header, token);
+
+        Assert.False(await engine.IsGreenAsync(reader, token));
+    }
+
+    [Fact]
+    public async Task AFileRewrittenWhileANodeIsCheckedLeavesThatNodeNotGreen()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var disk = new Dictionary<string, string>(StringComparer.Ordinal) { ["gen.h"] = "1", ["slow"] = "s" };
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = false;
+        var engine = new GraphEngine();
+        engine.RegisterInputResolver("file", async (key, _, _, _) =>
+        {
+            var text = disk[key.Name];
+            if (hold && key.Name == "slow")
+            {
+                reached.SetResult();
+                await release.Task;
+            }
+
+            return (text, ContentHash.FromString(text), text);
+        });
+        var header = new NodeKey("file", "gen.h");
+        var reader = new NodeKey("action", "compile");
+        await engine.RecordAsync(reader, [header, new NodeKey("file", "slow")], ContentHash.FromString("main.o"), token);
+        engine.MarkAllInputsUnknown();
+        hold = true;
+
+        // The check has passed gen.h and waits for the next file when gen.h is written.
+        var green = engine.IsGreenAsync(reader, token).AsTask();
+        await reached.Task.WaitAsync(token);
+        disk["gen.h"] = "2";
+        await engine.RefreshInputAsync(header, token);
+        release.SetResult();
+
+        Assert.False(await green);
+    }
+
+    [Fact]
+    public async Task ANodePutBackWhileTheNodeAboveItIsCheckedLeavesThatOneNotGreen()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var disk = new Dictionary<string, string>(StringComparer.Ordinal) { ["gen.h"] = "1", ["slow"] = "s" };
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = false;
+        var engine = new GraphEngine();
+        engine.RegisterInputResolver("file", async (key, _, _, _) =>
+        {
+            var text = disk[key.Name];
+            if (hold && key.Name == "slow")
+            {
+                reached.SetResult();
+                await release.Task;
+            }
+
+            return (text, ContentHash.FromString(text), text);
+        });
+        var header = new NodeKey("file", "gen.h");
+        var compile = new NodeKey("action", "compile");
+        var link = new NodeKey("action", "link");
+        await engine.RecordAsync(compile, [header], ContentHash.FromString("main.o"), token);
+        await engine.RecordAsync(link, [compile, new NodeKey("file", "slow")], ContentHash.FromString("app"), token);
+        engine.MarkAllInputsUnknown();
+        Assert.True(await engine.IsGreenAsync(compile, token));
+        hold = true;
+
+        var green = engine.IsGreenAsync(link, token).AsTask();
+        await reached.Task.WaitAsync(token);
+        disk["gen.h"] = "2";
+        await engine.RefreshInputAsync(header, token);
+        release.SetResult();
+
+        Assert.False(await green);
+    }
+
+    [Fact]
+    public async Task ANodeWhoseFileIsRewrittenWhileItsDependenciesAreCheckedIsMadeAgain()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var disk = new Dictionary<string, string>(StringComparer.Ordinal) { ["a"] = "old", ["slow"] = "s" };
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold = false;
+        var engine = new GraphEngine();
+        engine.RegisterInputResolver("file", async (key, _, _, _) =>
+        {
+            var text = disk[key.Name];
+            if (hold && key.Name == "slow")
+            {
+                reached.SetResult();
+                await release.Task;
+            }
+
+            return (text, ContentHash.FromString(text), text);
+        });
+        var file = new NodeKey("file", "a");
+        engine.Register("text", async (_, context, cancel) =>
+            await context.GetAsync<string>(file, cancel) + await context.GetAsync<string>(new NodeKey("file", "slow"), cancel));
+        var node = new NodeKey("text", "t");
+        Assert.Equal("olds", await engine.GetAsync<string>(node, token));
+        engine.MarkAllInputsUnknown();
+        hold = true;
+
+        var value = engine.GetAsync<string>(node, token).AsTask();
+        await reached.Task.WaitAsync(token);
+        hold = false;
+        disk["a"] = "new";
+        await engine.RefreshInputAsync(file, token);
+        release.SetResult();
+
+        Assert.Equal("news", await value);
+    }
+
+    [Fact]
+    public async Task AnEvaluatedNodeIsMadeAgainWhenAFileItReadIsRewrittenInTheSameRevision()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var disk = new Dictionary<string, string>(StringComparer.Ordinal) { ["a"] = "old" };
+        var engine = EngineOver(disk, []);
+        var file = new NodeKey("file", "a");
+        engine.Register("text", async (_, context, cancel) => await context.GetAsync<string>(file, cancel));
+        engine.Register("above", async (_, context, cancel) => await context.GetAsync<string>(new NodeKey("text", "t"), cancel) + "!");
+        Assert.Equal("old!", await engine.GetAsync<string>(new NodeKey("above", "x"), token));
+
+        disk["a"] = "new";
+        await engine.RefreshInputAsync(file, token);
+
+        Assert.Equal("new!", await engine.GetAsync<string>(new NodeKey("above", "x"), token));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileRewrittenWhileANodeIsMadeFromItLeavesThatNodeAndTheOneAboveNotGreen(bool readElsewhere)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var disk = new Dictionary<string, string>(StringComparer.Ordinal) { ["a"] = "old" };
+        var engine = EngineOver(disk, []);
+        var file = new NodeKey("file", "a");
+        var above = new NodeKey("above", "x");
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        engine.Register("text", async (_, context, cancel) =>
+        {
+            var text = await context.GetAsync<string>(file, cancel);
+            read.TrySetResult();
+            await written.Task.WaitAsync(cancel);
+            return text;
+        });
+        engine.Register("above", async (_, context, cancel) => await context.GetAsync<string>(new NodeKey("text", "t"), cancel) + "!");
+        engine.Register("other", async (_, context, cancel) => await context.GetAsync<string>(file, cancel));
+
+        var making = engine.GetAsync<string>(above, token).AsTask();
+        await read.Task.WaitAsync(token);
+        if (readElsewhere)
+        {
+            await engine.GetAsync<string>(new NodeKey("other", "o"), token);
+        }
+
+        disk["a"] = "new";
+        await engine.RefreshInputAsync(file, token);
+        written.SetResult();
+
+        Assert.Equal("old!", await making);
+        Assert.False(await engine.IsGreenAsync(above, token));
+        Assert.Equal("new!", await engine.GetAsync<string>(above, token));
+        Assert.True(await engine.IsGreenAsync(above, token));
     }
 
     // A resolver that reads the file only when its stamp is not "s1", counting the reads.
@@ -206,6 +432,81 @@ public sealed class CadreCelesteWiringTests
         Assert.Equal(64, await engine.GetAsync<int>(new NodeKey("all", "x"), token));
         var node = engine.Snapshot().Nodes.Single(entry => entry.Key == new NodeKey("all", "x"));
         Assert.Equal(64, node.Dependencies.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task AnActionThatReadAFileWrittenLaterInTheBuildIsNotCurrentByTheGraphAfterIt()
+    {
+        Assert.SkipWhen(Host.Which("clang") is null && Host.Which("gcc") is null, "no C compiler on PATH");
+        Assert.SkipWhen(OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("INCLUDE") is null, "no MSVC environment");
+        var token = TestContext.Current.CancellationToken;
+        // The program depends on the step "config" and includes, past it, the header of the step "version", which it
+        // does not depend on. "version" depends on the program, so it always writes after the program was handled.
+        var build = """
+            using System.IO;
+            using Canonique.Tazel.Dsl.Build.Prelude;
+            using Canonique.Tazel.PluginApi.Steps;
+            Step.Declare("config", new()
+            {
+                Outputs = ["config.h"],
+                Run = (step, cancel) =>
+                {
+                    File.WriteAllText(Path.Combine(step.OutputDirectory, "config.h"), "#define NAME \"app\"\n");
+                    return System.Threading.Tasks.Task.CompletedTask;
+                },
+            });
+            CC.Executable("app", new() { Sources = ["main.c"], Depends = ["//:config"] });
+            Step.Declare("version", new()
+            {
+                Inputs = ["version.txt"],
+                Outputs = ["version.h"],
+                Depends = ["//:app"],
+                Run = (step, cancel) =>
+                {
+                    File.WriteAllText(Path.Combine(step.OutputDirectory, "version.h"), "#define VERSION " + File.ReadAllText(step.Inputs[0]) + "\n");
+                    return System.Threading.Tasks.Task.CompletedTask;
+                },
+            });
+            """;
+        using var module = new TemporaryModule()
+            .Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write("BUILD.csx", build)
+            .Write("version.txt", "1")
+            .Write("main.c", "#include \"config.h\"\nint main(void) { return 0; }\n");
+
+        async Task<string> BuildAsync()
+        {
+            var (status, output) = await module.TazelAsync(".", "build", "//...");
+            Assert.True(status == 0, output);
+            return output;
+        }
+
+        async Task<string> VersionOfProgramAsync()
+        {
+            var program = FileTree.Files(Path.Combine(module.Root, ".tazel", "out"), OperatingSystem.IsWindows() ? "app.exe" : "app").First();
+            var result = await Processes.RunAsync([program], module.Root, Processes.Inherited(), null, token);
+            return result.Output.Trim();
+        }
+
+        await BuildAsync();
+        module.Write("main.c", """
+            #include <stdio.h>
+            #include "config.h"
+            #include "../version/version.h"
+            int main(void) { printf("%s %d\n", NAME, VERSION); return 0; }
+            """);
+        await BuildAsync();
+        Assert.Equal("app 1", await VersionOfProgramAsync());
+
+        // The program is found current, and then "version" writes another header.
+        module.Write("version.txt", "2");
+        var output = await BuildAsync();
+        Assert.Contains("Running //:version", output, StringComparison.Ordinal);
+
+        // Nothing changed since, and the program was made from the old header.
+        output = await BuildAsync();
+        Assert.Contains("Compiling //:app main.c", output, StringComparison.Ordinal);
+        Assert.Equal("app 2", await VersionOfProgramAsync());
     }
 
     [Fact]

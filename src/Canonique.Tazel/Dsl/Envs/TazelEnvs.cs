@@ -123,7 +123,8 @@ public static class TazelEnvsFile
                 return Program(name);
             }
 
-            if (Peek is { } stranger)
+            // A supplied ';' is the end of a file: nothing stands where the value belongs.
+            if (Peek is { Supplied: false } stranger)
             {
                 throw Fail(Output.ErrorCodes.EnvsNotAValue, stranger, $"expected the value of {name.Text}", "this is not a value",
                     $"a value is a string, a program or a shell line: {name.Text}: '0.1.0'; or {name.Text}: (\"git\" \"describe\"); or {name.Text}: s(`date`);",

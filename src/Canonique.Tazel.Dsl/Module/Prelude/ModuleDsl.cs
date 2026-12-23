@@ -246,18 +246,7 @@ public sealed class Remote
             throw new DslException($"'{url}' is not a URL");
         }
 
-        // http only for a service on this machine, such as a cache beside the build.
-        var taken = parsed.Scheme switch
-        {
-            "https" or "grpcs" => true,
-            "http" => parsed.IsLoopback,
-            "grpc" => true,
-            "grpc+unix" => parsed.AbsolutePath.Length > 1,
-            "s3" => parsed.Host.Length > 0,
-            "redis" or "rediss" => parsed.Host.Length > 0,
-            _ => false,
-        };
-        if (!taken)
+        if (!Takes(parsed))
         {
             throw new DslException(
                 $"'{url}' is not an https://, grpcs://, grpc://, grpc+unix://, s3://<bucket>, redis:// or rediss:// URL (http:// only on this machine)");
@@ -282,6 +271,18 @@ public sealed class Remote
 
         return new Remote(parsed, settings);
     }
+
+    // http only for a service on this machine, such as a cache beside the build.
+    internal static bool Takes(Uri url) => url.Scheme switch
+    {
+        "https" or "grpcs" => true,
+        "http" => url.IsLoopback,
+        "grpc" => true,
+        "grpc+unix" => url.AbsolutePath.Length > 1,
+        "s3" => url.Host.Length > 0,
+        "redis" or "rediss" => url.Host.Length > 0,
+        _ => false,
+    };
 
     // What an s3:// or redis:// cache takes, and what its settings may not say.
     private static void CheckStore(string url, Uri parsed, RemoteSettings settings)

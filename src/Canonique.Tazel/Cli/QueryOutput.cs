@@ -17,6 +17,9 @@ namespace Canonique.Tazel.Cli;
 /// <summary>Formats the results of <c>tazel query</c>, <c>cquery</c>, and <c>aquery</c>.</summary>
 internal static class QueryOutput
 {
+    /// <summary>A target of an answer; <c>cquery</c> gives it once for each configuration it has, <c>query</c> none.</summary>
+    internal readonly record struct Result(ProjectTarget Target, string? Configuration);
+
     /// <summary>Allowed <c>--output</c> format names (no underscores; kebab-case or lowercase, plus <c>C#</c>).</summary>
     public static IReadOnlyList<string> AllowedFormats { get; } =
     [
@@ -36,23 +39,23 @@ internal static class QueryOutput
         "maxrank",
     ];
 
-    private static readonly Dictionary<QueryFormat, Action<Reporter, IReadOnlyList<ProjectTarget>, string?>> Formatters =
+    private static readonly Dictionary<QueryFormat, Action<Reporter, IReadOnlyList<Result>>> Formatters =
         new()
         {
-            [QueryFormat.Label] = (r, t, c) => WriteEach(r, t, x => FormatLabel(x, c)),
-            [QueryFormat.LabelKind] = (r, t, c) => WriteEach(r, t, x => $"{Query.KindOf(x)} {FormatLabel(x, c)}"),
-            [QueryFormat.Package] = (r, t, _) => WritePackages(r, t),
-            [QueryFormat.Location] = (r, t, c) => WriteEach(r, t, x => $"{x.Place}: {Query.KindOf(x)} {FormatLabel(x, c)}"),
-            [QueryFormat.Graph] = (r, t, _) => WriteGraph(r, t),
+            [QueryFormat.Label] = (r, t) => WriteEach(r, t, x => FormatLabel(x)),
+            [QueryFormat.LabelKind] = (r, t) => WriteEach(r, t, x => $"{Query.KindOf(x.Target)} {FormatLabel(x)}"),
+            [QueryFormat.Package] = (r, t) => WritePackages(r, Targets(t)),
+            [QueryFormat.Location] = (r, t) => WriteEach(r, t, x => $"{x.Target.Place}: {Query.KindOf(x.Target)} {FormatLabel(x)}"),
+            [QueryFormat.Graph] = (r, t) => WriteGraph(r, Targets(t)),
             [QueryFormat.Xml] = WriteXml,
-            [QueryFormat.MinRank] = (r, t, _) => WriteRanks(r, t, max: false),
-            [QueryFormat.MaxRank] = (r, t, _) => WriteRanks(r, t, max: true),
+            [QueryFormat.MinRank] = (r, t) => WriteRanks(r, Targets(t), max: false),
+            [QueryFormat.MaxRank] = (r, t) => WriteRanks(r, Targets(t), max: true),
             [QueryFormat.Proto] = WriteJsonTargets,
             [QueryFormat.StreamedProto] = WriteJsonTargets,
             [QueryFormat.StreamedJsonProto] = WriteJsonTargets,
-            [QueryFormat.Csx] = (r, t, _) => WriteCsxTargets(r, t),
-            [QueryFormat.CSharp] = (r, t, _) => WriteCsxTargets(r, t),
-            [QueryFormat.Build] = (r, t, _) => WriteCsxTargets(r, t),
+            [QueryFormat.Csx] = (r, t) => WriteCsxTargets(r, Targets(t)),
+            [QueryFormat.CSharp] = (r, t) => WriteCsxTargets(r, Targets(t)),
+            [QueryFormat.Build] = (r, t) => WriteCsxTargets(r, Targets(t)),
         };
 
     private static readonly Dictionary<string, QueryFormat> FormatsByName = new(StringComparer.Ordinal)
@@ -78,22 +81,25 @@ internal static class QueryOutput
         FormatsByName.TryGetValue(text, out format);
 
     /// <summary>Writes formatted target results for <c>query</c> or <c>cquery</c>.</summary>
-    public static void WriteTargets(
-        Reporter reporter, IReadOnlyList<ProjectTarget> targets, QueryFormat format, string? configuration)
+    public static void WriteTargets(Reporter reporter, IReadOnlyList<Result> results, QueryFormat format)
     {
         if (!Formatters.TryGetValue(format, out var write))
         {
             throw new CommandLineException($"unsupported query output format '{format}'");
         }
 
-        write(reporter, targets, configuration);
+        write(reporter, results);
     }
 
-    private static void WriteEach(Reporter reporter, IReadOnlyList<ProjectTarget> targets, Func<ProjectTarget, string> render)
+    // For the formats that say nothing of configurations.
+    private static List<ProjectTarget> Targets(IReadOnlyList<Result> results) =>
+        results.Select(result => result.Target).Distinct().ToList();
+
+    private static void WriteEach(Reporter reporter, IReadOnlyList<Result> results, Func<Result, string> render)
     {
-        foreach (var target in targets)
+        foreach (var result in results)
         {
-            reporter.Plain(render(target));
+            reporter.Plain(render(result));
         }
     }
 
@@ -132,8 +138,8 @@ internal static class QueryOutput
             $"  Inputs: [{string.Join(", ", action.Inputs)}]\n  Outputs: [{string.Join(", ", action.Outputs)}]\n");
     }
 
-    private static string FormatLabel(ProjectTarget target, string? configuration) =>
-        configuration is null ? target.Label.ToString() : $"{target.Label} ({configuration})";
+    private static string FormatLabel(Result result) =>
+        result.Configuration is null ? result.Target.Label.ToString() : $"{result.Target.Label} ({result.Configuration})";
 
     private static void WriteGraph(Reporter reporter, IReadOnlyList<ProjectTarget> targets)
     {
@@ -154,10 +160,10 @@ internal static class QueryOutput
         reporter.Plain(sb.ToString());
     }
 
-    private static void WriteXml(Reporter reporter, IReadOnlyList<ProjectTarget> targets, string? configuration)
+    private static void WriteXml(Reporter reporter, IReadOnlyList<Result> results)
     {
         var root = new XElement("query", new XAttribute("version", "2"));
-        foreach (var target in targets)
+        foreach (var (target, configuration) in results)
         {
             var rule = new XElement("rule",
                 new XAttribute("class", Query.KindOf(target)),
@@ -198,9 +204,9 @@ internal static class QueryOutput
         return rank;
     }
 
-    private static void WriteJsonTargets(Reporter reporter, IReadOnlyList<ProjectTarget> targets, string? configuration)
+    private static void WriteJsonTargets(Reporter reporter, IReadOnlyList<Result> results)
     {
-        foreach (var target in targets)
+        foreach (var (target, configuration) in results)
         {
             var payload = new
             {
