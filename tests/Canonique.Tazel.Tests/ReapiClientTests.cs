@@ -176,6 +176,47 @@ public sealed class ReapiClientTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ACompressedBlobCannotAskForAWindowFarAboveItsSize()
+    {
+        _server.Zstd = true;
+        using var client = Client();
+
+        // 8 MiB, the window every zstd decoder should take (RFC 8878), is taken for a small blob too; twice that is not.
+        var small = Enumerable.Repeat((byte)5, (int)_server.BatchLimit + 10).ToArray();
+        var digest = Digest.Of(small);
+        _server.Blobs[digest] = small;
+        _server.CompressedPayload = FrameWithWindow(small, 23);
+        Assert.Equal(small, await client.ReadAsync(digest, Cancel));
+        _server.CompressedPayload = FrameWithWindow(small, 24);
+        var error = await Assert.ThrowsAsync<GrpcException>(() => client.ReadAsync(digest, Cancel));
+        Assert.Equal(GrpcStatusCode.DataLoss, error.Code);
+
+        // A blob above 8 MiB takes a window up to its own size.
+        var large = new byte[9 * 1024 * 1024];
+        digest = Digest.Of(large);
+        _server.Blobs[digest] = large;
+        _server.CompressedPayload = FrameWithWindow(large, 24);
+        Assert.Equal(large, await client.ReadAsync(digest, Cancel));
+        _server.CompressedPayload = FrameWithWindow(large, 25);
+        error = await Assert.ThrowsAsync<GrpcException>(() => client.ReadAsync(digest, Cancel));
+        Assert.Equal(GrpcStatusCode.DataLoss, error.Code);
+    }
+
+    /// <summary>A frame as a stream of unknown length writes it: its header asks for the whole window.</summary>
+    private static byte[] FrameWithWindow(byte[] bytes, int windowLog)
+    {
+        using var frame = new MemoryStream();
+        using (var zstd = new ZstdStream(frame, new ZstdCompressionOptions { WindowLog = windowLog }, leaveOpen: true))
+        {
+            zstd.Write(bytes);
+        }
+
+        var result = frame.ToArray();
+        Assert.Equal(1L << windowLog, Zstd.GetFrameWindowSize(result));
+        return result;
+    }
+
+    [Fact]
     public async Task AMissingBlobIsNullBothWays()
     {
         using var client = Client();
@@ -917,6 +958,9 @@ public sealed class ReapiClientTests : IAsyncLifetime
 
         public bool CorruptCompressedReads { get; set; }
 
+        /// <summary>What compressed reads send instead of the blob compressed, when set.</summary>
+        public byte[]? CompressedPayload { get; set; }
+
         public int WaitCalls { get; set; }
 
         public string LastInstance { get; set; } = "";
@@ -1144,7 +1188,7 @@ public sealed class ReapiClientTests : IAsyncLifetime
                 request.ResourceName.StartsWith("compressed-blobs/zstd/", StringComparison.Ordinal))
             {
                 server.CompressedReads++;
-                bytes = Zstd.Compress(bytes);
+                bytes = server.CompressedPayload ?? Zstd.Compress(bytes);
                 if (server.CorruptCompressedReads)
                 {
                     bytes[bytes.Length / 2] ^= 0xFF;

@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
 using System.Buffers;
 using System.IO;
-using System.IO.Compression;
 using System.IO.Pipelines;
 using System.Linq;
+using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 using Canonique.LibZstd;
@@ -49,6 +50,11 @@ internal sealed class ReapiClient : IDisposable
     private const int PerBlobOverhead = 256;
     private const int MaxDigestsPerCall = 4096;
     private const int MaxReconnects = 3;
+
+    // The binary logarithms of the least and the most window a compressed blob may ask for, whatever its size: 8 MiB,
+    // which RFC 8878 asks every decoder to take, and 128 MiB, libzstd's own limit.
+    private const int LeastWindowLog = 23;
+    private const int MostWindowLog = 27;
 
     private readonly GrpcChannel _channel;
     private readonly Re.Capabilities.CapabilitiesClient _capabilitiesClient;
@@ -499,13 +505,19 @@ internal sealed class ReapiClient : IDisposable
         }, cancel).ConfigureAwait(false);
     }
 
-    /// <summary>Decompresses what <paramref name="reader"/> gets into <paramref name="destination"/>, at most the digest's size.</summary>
+    /// <summary>
+    /// Decompresses what <paramref name="reader"/> gets into <paramref name="destination"/>, at most the digest's size.
+    /// The memory libzstd takes for it is bounded by that size too: a frame may ask for a window of at most the size
+    /// rounded up to a power of two, or of 8 MiB when that is more.
+    /// </summary>
     private static async Task DecompressAsync(PipeReader reader, Stream destination, Digest digest, CancellationToken cancel)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
         try
         {
-            var zstd = new ZstdStream(reader.AsStream(leaveOpen: true), CompressionMode.Decompress, leaveOpen: true);
+            var window = BitOperations.Log2(BitOperations.RoundUpToPowerOf2((ulong)digest.Size));
+            var options = new ZstdDecompressionOptions { MaxWindowLog = Math.Clamp(window, LeastWindowLog, MostWindowLog) };
+            var zstd = new ZstdStream(reader.AsStream(leaveOpen: true), options, leaveOpen: true);
             await using (zstd.ConfigureAwait(false))
             {
                 long written = 0;

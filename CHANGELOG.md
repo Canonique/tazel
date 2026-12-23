@@ -13,6 +13,9 @@
   link without a target, which stopped Tazel with an unhandled exception.
 - On Windows, a link of a toolchain archive to a directory through a link that comes later in the archive leads there,
   and so does a link whose target is written with `/`.
+- A REAPI server that sends a blob zstd-compressed can no longer make Tazel set aside up to 128 MiB to decompress a
+  small one: a compressed blob that asks for more than 8 MiB, and more than its size rounded up to a power of two, is
+  refused.
 
 ## 0.8.2 - 2026-12-23
 
