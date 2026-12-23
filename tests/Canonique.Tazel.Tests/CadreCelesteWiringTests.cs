@@ -647,6 +647,28 @@ public sealed class CadreCelesteWiringTests
     }
 
     [Fact]
+    public void AGraphThatMayHoldStaleNodesIsNotTakenOver()
+    {
+        using var module = new TemporaryModule();
+        var state = Path.Combine(module.Root, ".tazel");
+        ActionGraph.Open(state, new Digests()).Save();
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(state, ActionGraph.RelativePath)};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA user_version";
+            Assert.Equal(4L, command.ExecuteScalar());
+            command.CommandText = "PRAGMA user_version = 3"; // as Tazel 0.8.1 writes it
+            command.ExecuteNonQuery();
+        }
+
+        var said = new List<string>();
+        ActionGraph.Open(state, new Digests(), said.Add);
+
+        Assert.Contains("starts a new one", Assert.Single(said), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AGraphThatDoesNotOpenIsReplacedAndSaidSo()
     {
         using var module = new TemporaryModule();

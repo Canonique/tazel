@@ -19,8 +19,11 @@ namespace Canonique.Tazel.CadreCeleste;
 /// </summary>
 public static class CadreCelesteStore
 {
-    /// <summary>SQLite <c>user_version</c> schema version for Cadre Celeste graph persistence.</summary>
-    public static int SchemaVersion { get; } = 3;
+    /// <summary>
+    /// SQLite <c>user_version</c> schema version for Cadre Celeste graph persistence. 4 has the tables of 3: a graph of
+    /// Tazel 0.8.1 or older may call a node current that was made from a file's old content, so it is not taken over.
+    /// </summary>
+    public static int SchemaVersion { get; } = 4;
 
     // The owner's entries in the meta table, apart from the engine's counters.
     private const string ExtraPrefix = "x:";
@@ -166,7 +169,7 @@ public static class CadreCelesteStore
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
             "PRAGMA journal_mode = DELETE;\n" +
-            "PRAGMA user_version = 3;\n" +
+            "PRAGMA user_version = 4;\n" +
             "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);\n" +
             "CREATE TABLE nodes (kind TEXT NOT NULL, name TEXT NOT NULL, is_input INTEGER NOT NULL, changed_at INTEGER NOT NULL, " +
             "verified_at INTEGER NOT NULL, hash_hi INTEGER NOT NULL, hash_lo INTEGER NOT NULL, error_message TEXT, stamp TEXT, " +
