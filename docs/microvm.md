@@ -1,4 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
+<!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: MIT -->
 
 # The MicroVM
@@ -26,8 +27,9 @@ refused, as the MicroVM has no network.
 - virtiofsd, which shares the directories (`/usr/libexec/virtiofsd`, `/usr/lib/virtiofsd`, PATH, or `TAZEL_VIRTIOFSD`).
 - Cloud Hypervisor v55.0: fetched once into `~/.cache/tazel/cloud-hypervisor` and checked against its SHA-256, or
   `TAZEL_CLOUD_HYPERVISOR`.
-- The image of the guest: fetched once from the release of this Tazel into `~/.cache/tazel/microvm`, or a directory
-  named by `TAZEL_MICROVM_IMAGE`. Every file is checked against the `SHA256SUMS` of the image before it boots.
+- The image of the guest, in a directory named by `TAZEL_MICROVM_IMAGE`. Releases of Tazel do not carry the image yet, so
+  build it ([below](#building-the-image)); without the variable Tazel looks for it in its own release and stops. Every
+  file is checked against the `SHA256SUMS` of the image before it boots.
 
 ## How it works
 
