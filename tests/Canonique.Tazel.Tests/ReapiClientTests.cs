@@ -92,6 +92,42 @@ public sealed class ReapiClientTests : IAsyncLifetime
         Assert.Equal("main", _server.LastInstance);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAnswerBeforeTheUploadEndsCounts(bool compression)
+    {
+        // As a server does that has the blob already. Kestrel then resets the stream, so this is over a real connection.
+        var socket = Path.Combine(Path.GetTempPath(), $"tz-{Guid.NewGuid():N}"[..12] + ".sock");
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(kestrel => kestrel.ListenUnixSocket(socket, listen => listen.Protocols = HttpProtocols.Http2));
+        builder.Services.AddGrpc();
+        builder.Services.AddSingleton(_server);
+        await using var app = builder.Build();
+        app.MapGrpcService<FakeCapabilities>();
+        app.MapGrpcService<FakeCas>();
+        app.MapGrpcService<FakeByteStream>();
+        await app.StartAsync(Cancel);
+        using var client = new ReapiClient(GrpcChannel.For(new Uri($"grpc+unix://{socket}")), "main") { Compression = compression };
+        _server.Zstd = compression;
+        _server.EarlyAnswer = Status.DefaultSuccess;
+        var bytes = new byte[2 << 20];
+        new Random(1).NextBytes(bytes);
+        var blob = Blob.Of(bytes);
+        for (var i = 0; i < 25; i++)
+        {
+            await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => client.UploadAsync([blob], Cancel))).WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        }
+
+        _server.EarlyAnswer = new Status(StatusCode.ResourceExhausted, "no room");
+        await Assert.ThrowsAsync<GrpcException>(() => client.UploadAsync([blob], Cancel).WaitAsync(TimeSpan.FromSeconds(20), Cancel));
+        // The connection still serves.
+        _server.EarlyAnswer = null;
+        await client.UploadAsync([blob], Cancel).WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        Assert.Equal(bytes, _server.Blobs[blob.Digest]);
+    }
+
     [Fact]
     public async Task SmallAndLargeBlobsRoundTrip()
     {
@@ -939,6 +975,9 @@ public sealed class ReapiClientTests : IAsyncLifetime
         /// <summary>The reply of BatchReadBlobs, in place of the stored blobs.</summary>
         public Func<Re.BatchReadBlobsRequest, Re.BatchReadBlobsResponse>? BatchRead { get; set; }
 
+        /// <summary>What ByteStream.Write answers after the first message, whatever is still to come.</summary>
+        public Status? EarlyAnswer { get; set; }
+
         /// <summary>The size ByteStream.Write says it committed, in place of what it took.</summary>
         public long? Committed { get; set; }
 
@@ -1210,6 +1249,10 @@ public sealed class ReapiClientTests : IAsyncLifetime
                 resource = request.ResourceName.Length > 0 ? request.ResourceName : resource;
                 Assert.Equal(data.Count, request.WriteOffset);
                 data.AddRange(request.Data);
+                if (server.EarlyAnswer is { } answer)
+                {
+                    return answer.StatusCode == StatusCode.OK ? new Bs.WriteResponse { CommittedSize = -1 } : throw new RpcException(answer);
+                }
             }
 
             server.ByteStreamWrites++;
