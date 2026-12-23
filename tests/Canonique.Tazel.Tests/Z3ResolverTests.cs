@@ -170,7 +170,7 @@ public sealed class Z3ResolverTests
     public void AVersionOrRangeNuGetCannotReadIsAResolutionError() =>
         Assert.Throws<ResolutionException>(() => Z3ModuleResolver.ParseRange("not a version"));
 
-    // Fedora and Alpine have libz3.so.5.5 and no plain name.
+    // Fedora and Alpine have the versioned name only, such as libz3.so.4.16 and libz3.so.5.4.
     [Fact]
     public void AnInstalledLibraryIsFoundByAnyVersionTheNewestFirst()
     {
