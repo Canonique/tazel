@@ -226,6 +226,7 @@ jobs:
           --filter-class 'Canonique.Tazel.Tests.MicroVMBootTests'
           --filter-class 'Canonique.Tazel.Tests.MicroVMProtocolTests'
           --filter-class 'Canonique.Tazel.Tests.MicroVMFilesTests'
+          --filter-class 'Canonique.Tazel.Tests.MicroVMFetchTests'
           --no-progress --coverlet --coverlet-output-format cobertura --results-directory artifacts/coverage
 
       # What starts and speaks to a MicroVM runs in no other job.

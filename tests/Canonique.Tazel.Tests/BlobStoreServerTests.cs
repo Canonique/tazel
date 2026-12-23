@@ -88,6 +88,26 @@ public sealed class BlobStoreServerTests
     }
 
     [Fact]
+    public async Task AnS3ServerThatNeverAnswersIsCacheTroubleAfterTheTimeLimit()
+    {
+        using var credentials = new AwsCredentials();
+        using var deaf = new TcpListener(IPAddress.Loopback, 0);
+        deaf.Start();
+        var remote = Remote.From("s3://bucket", new RemoteSettings { Endpoint = $"http://127.0.0.1:{((IPEndPoint)deaf.LocalEndpoint).Port}" });
+        using (var store = RemoteServices.OpenStore(remote, new RemoteOptions { Timeout = TimeSpan.FromSeconds(1) }))
+        {
+            var error = await Assert.ThrowsAsync<RemoteCacheException>(() => store.GetActionAsync(Of("a"), Cancel));
+            Assert.StartsWith("s3://bucket: ", error.Message, StringComparison.Ordinal);
+        }
+
+        // There is a limit without the option too, and a build that is stopped is stopped, not without a cache.
+        using var patient = Assert.IsType<BlobStore>(RemoteServices.OpenStore(remote, RemoteOptions.None));
+        Assert.Equal(TimeSpan.FromMinutes(5), patient.Limit);
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => patient.GetActionAsync(Of("a"), stop.Token));
+    }
+
+    [Fact]
     public void AnS3CacheDoesNotGoThroughAUnixSocket()
     {
         var error = Assert.Throws<Project.ProjectException>(() => RemoteServices.OpenStore(
@@ -235,8 +255,9 @@ internal sealed class FakeS3 : IDisposable
                 await AnswerAsync(context);
                 context.Response.Close();
             }
-            catch (Exception error) when (error is HttpListenerException or IOException)
+            catch (Exception error) when (error is HttpListenerException or IOException or InvalidOperationException)
             {
+                // The client sees a broken connection, and the server goes on. ProtocolViolationException is one of these.
                 context.Response.Abort();
             }
         }
@@ -248,7 +269,7 @@ internal sealed class FakeS3 : IDisposable
         var key = Uri.UnescapeDataString(request.Url!.AbsolutePath);
         if (Deny)
         {
-            await ErrorAsync(response, 403, "AccessDenied");
+            await ErrorAsync(request, response, 403, "AccessDenied");
         }
         else if (request.HttpMethod == "PUT")
         {
@@ -261,7 +282,7 @@ internal sealed class FakeS3 : IDisposable
         }
         else if (!Objects.TryGetValue(key, out var bytes))
         {
-            await ErrorAsync(response, 404, "NoSuchKey");
+            await ErrorAsync(request, response, 404, "NoSuchKey");
         }
         else if (request.HttpMethod == "HEAD")
         {
@@ -282,13 +303,18 @@ internal sealed class FakeS3 : IDisposable
         }
     }
 
-    private static async Task ErrorAsync(HttpListenerResponse response, int status, string code)
+    private static async Task ErrorAsync(HttpListenerRequest request, HttpListenerResponse response, int status, string code)
     {
         response.StatusCode = status;
         var body = Encoding.UTF8.GetBytes($"<?xml version=\"1.0\"?><Error><Code>{code}</Code><Message>{code}</Message></Error>");
         response.ContentType = "application/xml";
         response.ContentLength64 = body.Length;
-        await response.OutputStream.WriteAsync(body);
+
+        // An answer to HEAD has no body, and HttpListener throws on Windows when it is given one.
+        if (request.HttpMethod != "HEAD")
+        {
+            await response.OutputStream.WriteAsync(body);
+        }
     }
 
     // aws-chunked: "size-in-hex[;signature]\r\n bytes \r\n" until a chunk of size 0; trailers follow it.

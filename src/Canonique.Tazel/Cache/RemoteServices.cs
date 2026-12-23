@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -69,7 +70,8 @@ internal static class RemoteServices
             remote.Url.Host);
         try
         {
-            var store = new BlobStore(blobs, $"s3://{remote.Url.Host}", '/', prefix.Length == 0 ? "" : prefix + "/");
+            var store = new BlobStore(blobs, $"s3://{remote.Url.Host}", '/', prefix.Length == 0 ? "" : prefix + "/",
+                timeout: options.Timeout);
             blobs = null;
             return store;
         }
@@ -90,7 +92,8 @@ internal static class RemoteServices
         var blobs = new RedisBlobs(RedisBlobs.Connect(remote.Url, settings.Token, options.Timeout), settings.TimeToLive);
         try
         {
-            var store = new BlobStore(blobs, remote.Url.Host, ':', maxBlobSize: settings.MaxBlobSize?.Bytes ?? DefaultMaxBlobSize, said: said);
+            var store = new BlobStore(blobs, remote.Url.Host, ':', maxBlobSize: settings.MaxBlobSize?.Bytes ?? DefaultMaxBlobSize, said: said,
+                timeout: options.Timeout);
             blobs = null;
             return store;
         }

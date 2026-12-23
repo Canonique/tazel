@@ -7,6 +7,8 @@
 ## Unreleased
 
 - `tazel dist --allow-partial` goes on with the other targets after one failed, as it says.
+- A build no longer waits forever for an `s3://` cache that does not answer: a call ends after 5 minutes, or after
+  `--remote-timeout`, which stopped Tazel with an unhandled exception. The build then goes on without the cache.
 - A list of trusted plugins that cannot be written is an error that names the file, instead of an unhandled exception.
 
 ## 0.8.1 - 2026-12-23
