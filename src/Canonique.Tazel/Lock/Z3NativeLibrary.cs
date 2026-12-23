@@ -20,23 +20,14 @@ internal static class Z3Native
     internal const int LUndef = 0;
     internal const int LTrue = 1;
 
-    // What the archive carries is found by its plain name, beside tazel; the rest is the system's.
-    private static readonly string[] Names = OperatingSystem.IsMacOS()
-        ? ["/opt/homebrew/lib/libz3.dylib", "/usr/local/lib/libz3.dylib", "libz3.dylib"]
-        : OperatingSystem.IsWindows() ? [] : ["libz3.so.4", "libz3.so"];
+    private static readonly string[] Names = ["libz3", "/opt/homebrew/lib/libz3.dylib", "/usr/local/lib/libz3.dylib", "libz3.so.4"];
 
-    // Most distributions put the whole version in the name (libz3.so.4.16, libz3.so.5.5) and the plain one in a
-    // development package, so the directories are searched as well, those of LD_LIBRARY_PATH first, as the loader does.
-    private static readonly string[] Directories = OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()
-        ? []
-        : [.. (Environment.GetEnvironmentVariable("LD_LIBRARY_PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries),
-            "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/lib"];
+    private static readonly string[] Directories =
+        ["/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/lib"];
 
     private static readonly Lazy<IntPtr> Library = new(() =>
     {
-        var library = NativeLibrary.TryLoad("libz3", typeof(Z3Native).Assembly, null, out var own)
-            ? own
-            : Load(Names.Concat(Installed(Directories)));
+        var library = Load(Candidates(OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("LD_LIBRARY_PATH")));
         NativeLibrary.SetDllImportResolver(typeof(Z3Native).Assembly, (name, _, _) => name == "libz3" ? library : IntPtr.Zero);
         return library;
     });
@@ -51,20 +42,27 @@ internal static class Z3Native
         if (library == IntPtr.Zero)
         {
             throw new ResolutionException("Z3, which chooses the versions of dependencies, is not on this system; install " +
-                (OperatingSystem.IsWindows()
-                    ? "it by putting the libz3.dll of a Z3 release for this processor (https://github.com/Z3Prover/z3/releases) beside tazel.exe"
-                    : OperatingSystem.IsMacOS()
-                        ? "it with Homebrew: brew install z3"
-                        : "the package of libz3: libz3-4 on Debian and Ubuntu, z3-libs on Fedora, z3 on Arch Linux, Alpine and FreeBSD"));
+                "libz3-4 (Debian, Ubuntu), z3-libs (Fedora) or z3 (Arch Linux, Alpine, FreeBSD, Homebrew), or on Windows put the " +
+                "libz3.dll of a Z3 release for this processor (https://github.com/Z3Prover/z3/releases) beside tazel.exe");
         }
     }
+
+    /// <summary>
+    /// The names to try, in order. The plain one is what the archive carries, beside tazel; Windows has no other place.
+    /// Elsewhere the system's follow. Most distributions put the whole version in the name (libz3.so.4.16, libz3.so.5.5)
+    /// and the plain name in a development package, so the directories are searched as well, those of
+    /// <paramref name="loaderPath"/> (LD_LIBRARY_PATH) first, as the loader does.
+    /// </summary>
+    internal static IEnumerable<string> Candidates(bool windows, string? loaderPath) => windows
+        ? ["libz3"]
+        : Names.Concat(Installed([.. (loaderPath ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries), .. Directories]));
 
     /// <summary>The first of <paramref name="candidates"/> that loads; zero when none does.</summary>
     internal static IntPtr Load(IEnumerable<string> candidates)
     {
         foreach (var candidate in candidates)
         {
-            if (NativeLibrary.TryLoad(candidate, out var handle))
+            if (NativeLibrary.TryLoad(candidate, typeof(Z3Native).Assembly, null, out var handle))
             {
                 return handle;
             }

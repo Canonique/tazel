@@ -194,6 +194,13 @@ public sealed class Z3ResolverTests
             // None of them is a library, so none loads, and the next is tried instead of failing.
             Assert.Equal(IntPtr.Zero, Z3Native.Load(found));
 
+            // The directories of LD_LIBRARY_PATH come right after the plain names; Windows looks beside tazel alone.
+            var candidates = Z3Native.Candidates(windows: false, $"{first}::{second}").ToList();
+            Assert.Equal("libz3", candidates[0]);
+            Assert.Equal(found, candidates.SkipWhile(name => name != found[0]).Take(found.Count));
+            Assert.DoesNotContain(found[0], Z3Native.Candidates(windows: false, null));
+            Assert.Equal(["libz3"], Z3Native.Candidates(windows: true, first));
+
             // A directory that cannot be read is passed over.
             if (!OperatingSystem.IsWindows() && !Environment.IsPrivilegedProcess)
             {
