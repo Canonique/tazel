@@ -90,4 +90,19 @@ public sealed class PluginTrustStoreTests : IDisposable
         Assert.StartsWith($"{file} cannot be written: ", error.Message, StringComparison.Ordinal);
         Assert.Equal("not a directory", File.ReadAllText(parent));
     }
+
+    [Fact]
+    public void AListWhosePlaceIsTakenByADirectoryLeavesNoPartialFile()
+    {
+        var file = Path.Combine(_work.Root, "store", "trusted-plugins.txt");
+        Directory.CreateDirectory(Path.Combine(file, "mine"));
+        using var store = PluginTrust.UseStore(file);
+
+        var error = Assert.Throws<PluginTrustException>(() => PluginTrust.Trust(
+            new TrustedPlugin(Sha, "com.example.greeter", "1.0.0", PluginCapabilities.None)));
+
+        Assert.StartsWith($"{file} cannot be written: ", error.Message, StringComparison.Ordinal);
+        Assert.Equal([file], Directory.GetFileSystemEntries(Path.GetDirectoryName(file)!));
+        Assert.True(Directory.Exists(Path.Combine(file, "mine")));
+    }
 }
