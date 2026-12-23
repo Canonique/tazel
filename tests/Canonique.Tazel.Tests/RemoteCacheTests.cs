@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -115,6 +116,15 @@ public sealed class RemoteCacheTests
         Assert.Contains("Compiling //:app main.c (remote cache)", output, StringComparison.Ordinal);
         Assert.Contains("(remote cache)", output.Split('\n').Single(line => line.Contains("Linking", StringComparison.Ordinal)),
             StringComparison.Ordinal);
+
+        // log what-ran keeps the two apart: the first checkout ran its actions, the second took them.
+        (_, output) = await first.TazelAsync(".", "log", "what-ran");
+        Assert.Contains("RAN     Compiling //:app main.c", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("CACHED", output, StringComparison.Ordinal);
+        (_, output) = await second.TazelAsync(".", "log", "what-ran");
+        Assert.Contains("CACHED  Compiling //:app main.c", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("RAN ", output, StringComparison.Ordinal);
+
         (status, output) = await second.TazelAsync(".", "run", "//:app");
         Assert.True(status == 0, output);
     }

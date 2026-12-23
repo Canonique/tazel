@@ -10,8 +10,9 @@
   tokens (`tazel ferme token create|list|revoke`), a size limit and the settings file `ferme_options.txt`. It runs in a
   program of its own, `tazel-ferme`, which needs the ASP.NET Core runtime; Tazel does not.
 - `tazel log what-ran` lists the actions of the last build besides the test runs, and says how long each action and test
-  waited for a job, for its `Resources` or for the machine's load. `tazel log what-failed` lists the actions that failed,
-  not those another failure stopped. The trace of a build keeps these times and when the build started.
+  waited for a job, for its `Resources` or for the machine's load; an action whose outputs came from the remote cache is
+  `CACHED`. `tazel log what-failed` lists the actions that failed, not those another failure stopped. The trace of a build
+  keeps all this and when the build started.
 - `tazel clean` in a module that was never built no longer ends with an unhandled exception.
 - A toolchain store whose marker does not name the top directory of its own archive is not used: the archive is fetched and
   checked against its SHA-256 again.

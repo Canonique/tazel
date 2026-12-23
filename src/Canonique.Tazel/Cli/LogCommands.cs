@@ -250,7 +250,7 @@ internal sealed class LogCommands(Reporter reporter, string workingDirectory, Ve
 
         return build.Spans.Where(span => span.Failed || !failedOnly).Select(span =>
         {
-            var status = span.Ok ? "RAN" : span.Failed ? "FAILED" : "HALTED";
+            var status = span.Cached ? "CACHED" : span.Ok ? "RAN" : span.Failed ? "FAILED" : "HALTED";
             return (build.Started + TimeSpan.FromMicroseconds(span.End),
                 $"{status,-6}  {span.Description}  ({Milliseconds(span.Duration - span.Held)}){Waited(span.Waited + span.Held)}");
         }).ToList();
