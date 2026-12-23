@@ -31,6 +31,8 @@ internal static class ToolchainArchives
     public const long MaxUnpackedBytes = 8L << 30;
 
     private const int MaxEntries = 200_000;
+    // As many as Linux follows for one path.
+    private const int MaxLinksFollowed = 40;
     private const string Marker = ".tazel-complete";
 
     /// <summary>How long a download may take.</summary>
@@ -245,9 +247,22 @@ internal static class ToolchainArchives
             throw new ProjectException($"{place}: the toolchain archive {url} is empty");
         }
 
-        foreach (var (linkName, target, entryName) in pendingLinks)
+        var links = pendingLinks
+            .Select(link => (Made: Link(link.LinkName, link.Target, link.EntryName, work, top, url, place), link.LinkName, link.EntryName))
+            .ToList();
+        // Only now is every link there that a target may go through.
+        foreach (var (made, linkName, entryName) in links)
         {
-            Link(linkName, target, entryName, work, top, url, place);
+            var reached = Follow(linkName, made.FullName, entryName, work, top, url, place)
+                ?? throw new ProjectException($"{place}: {url}: a symbolic link resolves to '{linkName}', outside the archive");
+            // Windows has two kinds of links, and one to a directory leads nowhere when it was made as one to a file,
+            // as a link to a link that came later was.
+            if (Directory.Exists(reached) != made is DirectoryInfo)
+            {
+                var written = made.LinkTarget!;
+                made.Delete();
+                MakeLink(made.FullName, written, Directory.Exists(reached));
+            }
         }
 
         return top;
@@ -344,8 +359,9 @@ internal static class ToolchainArchives
         return target;
     }
 
-    // A symbolic link is kept only when neither its parent chain nor its resolved target escapes the archive's top directory.
-    private static void Link(string linkName, string target, string entryName, string work, string top, string url, string place)
+    // Makes a symbolic link whose parent chain holds no link and whose target, as text, stays in the archive's top
+    // directory; Follow then checks where it leads on disk. Windows resolves ".." as text, Linux does not: both hold.
+    private static FileSystemInfo Link(string linkName, string target, string entryName, string work, string top, string url, string place)
     {
         var topFull = Path.GetFullPath(Path.Combine(work, top));
         var root = topFull.EndsWith(Path.DirectorySeparatorChar) ? topFull : topFull + Path.DirectorySeparatorChar;
@@ -353,27 +369,79 @@ internal static class ToolchainArchives
         EnsureNoSymlinkAncestor(parent, topFull, entryName, url, place);
 
         var resolved = Path.GetFullPath(Path.Combine(parent, linkName));
-        if (Path.IsPathRooted(linkName) || linkName.Contains(':', StringComparison.Ordinal) ||
+        if (linkName.Length == 0 || Path.IsPathRooted(linkName) || linkName.Contains(':', StringComparison.Ordinal) ||
             !resolved.StartsWith(root, StringComparison.Ordinal))
         {
             throw new ProjectException($"{place}: {url}: a symbolic link points to '{linkName}', outside the archive");
         }
 
         Directory.CreateDirectory(parent);
-        // Windows has two kinds of links, and one to a directory leads nowhere when it is made as one to a file.
-        var link = Directory.Exists(resolved)
-            ? Directory.CreateSymbolicLink(target, linkName)
-            : File.CreateSymbolicLink(target, linkName);
-        if (link.ResolveLinkTarget(returnFinalTarget: true) is { } finalTarget)
+        // Windows does not follow a link whose target is written with '/'.
+        return MakeLink(target, linkName.Replace('/', Path.DirectorySeparatorChar), Directory.Exists(resolved));
+    }
+
+    private static FileSystemInfo MakeLink(string path, string target, bool toDirectory) =>
+        toDirectory ? Directory.CreateSymbolicLink(path, target) : File.CreateSymbolicLink(path, target);
+
+    private static readonly char[] Separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
+
+    // Where a link leads on disk, taken component by component and through every link on the way, so that a ".." after
+    // a link starts where that link leads. Null when the way goes outside the archive's top directory.
+    private static string? Follow(string linkName, string link, string entryName, string work, string top, string url, string place)
+    {
+        var rest = new Stack<string>();
+        void Then(string path)
         {
-            var finalFull = Path.GetFullPath(finalTarget.FullName);
-            if (!finalFull.Equals(topFull, StringComparison.Ordinal) && !finalFull.StartsWith(root, StringComparison.Ordinal))
+            foreach (var part in path.Split(Separators).Reverse())
             {
-                link.Delete();
-                throw new ProjectException($"{place}: {url}: a symbolic link resolves to '{linkName}', outside the archive");
+                rest.Push(part);
             }
         }
+
+        Then(linkName);
+        Then(Path.GetRelativePath(work, Path.GetDirectoryName(link)!));
+        var reached = new List<string>();
+        var followed = 1; // the link itself
+        while (rest.TryPop(out var part))
+        {
+            if (part is "" or ".")
+            {
+                continue;
+            }
+
+            if (part == "..")
+            {
+                if (reached.Count == 0)
+                {
+                    return null;
+                }
+
+                reached.RemoveAt(reached.Count - 1);
+                continue;
+            }
+
+            if (reached.Count == 0 && part != top)
+            {
+                return null;
+            }
+
+            reached.Add(part);
+            if (At(Path.Combine([work, .. reached])).LinkTarget is { } next)
+            {
+                if (++followed > MaxLinksFollowed)
+                {
+                    throw new ProjectException($"{place}: {url}: '{entryName}' leads into a loop of symbolic links");
+                }
+
+                reached.RemoveAt(reached.Count - 1);
+                Then(next);
+            }
+        }
+
+        return reached.Count == 0 ? null : Path.Combine([work, .. reached]);
     }
+
+    private static FileSystemInfo At(string path) => Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
 
     private static void EnsureNoSymlinkAncestor(string directory, string stopAt, string entryName, string url, string place)
     {
@@ -381,8 +449,7 @@ internal static class ToolchainArchives
         var stopFull = Path.GetFullPath(stopAt);
         while (current.Length > stopFull.Length)
         {
-            FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
-            if (info.LinkTarget is not null)
+            if (At(current).LinkTarget is not null)
             {
                 throw new ProjectException($"{place}: {url}: '{entryName}' traverses a symbolic link");
             }

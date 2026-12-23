@@ -751,6 +751,10 @@ internal sealed class Workspace
                 {
                     throw new ProjectException(error.Message, error);
                 }
+                catch (BuildSettingCliException error)
+                {
+                    throw new Cli.CommandLineException(error.Message, error);
+                }
             }
             else
             {
