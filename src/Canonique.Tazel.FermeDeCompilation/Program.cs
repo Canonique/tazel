@@ -181,6 +181,10 @@ internal static class Program
         throw new IOException($"something listens at {path} already");
     }
 
+    // What opening a socket gives: ENXIO on Linux, EOPNOTSUPP on macOS and on the BSDs. Opening gives none of the others'
+    // numbers on any of them.
+    private static readonly int[] SocketOpened = [6, 102, 45];
+
     // Connecting to a file that is no socket is refused as well (macOS: NotSocket), and that file is somebody's. A socket
     // cannot be opened, and only the system's own error for that counts: a file another process has locked fails as well.
     private static bool IsSocket(string path)
@@ -197,8 +201,7 @@ internal static class Program
         }
         catch (IOException error)
         {
-            // ENXIO on Linux; EOPNOTSUPP on macOS and the BSDs, which number it differently.
-            return error.HResult == (OperatingSystem.IsLinux() ? 6 : OperatingSystem.IsMacOS() ? 102 : 45);
+            return SocketOpened.Contains(error.HResult);
         }
     }
 }
