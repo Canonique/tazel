@@ -383,6 +383,8 @@ internal static class ToolchainArchives
     private static FileSystemInfo MakeLink(string path, string target, bool toDirectory) =>
         toDirectory ? Directory.CreateSymbolicLink(path, target) : File.CreateSymbolicLink(path, target);
 
+    private static readonly char[] Separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
+
     // Where a link leads on disk, taken component by component and through every link on the way, so that a ".." after
     // a link starts where that link leads. Null when the way goes outside the archive's top directory.
     private static string? Follow(string linkName, string link, string entryName, string work, string top, string url, string place)
@@ -390,7 +392,7 @@ internal static class ToolchainArchives
         var rest = new Stack<string>();
         void Then(string path)
         {
-            foreach (var part in path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]).Reverse())
+            foreach (var part in path.Split(Separators).Reverse())
             {
                 rest.Push(part);
             }
