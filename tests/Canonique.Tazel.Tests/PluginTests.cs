@@ -249,6 +249,60 @@ public sealed class PluginLoadingTests
         Assert.Contains("its TargetConstraints are @dep//:cuda", hosted, StringComparison.Ordinal);
     }
 
+    private const string SettingsRoot = """
+        using System.Collections.Generic;
+        using Canonique.Tazel.Dsl.Build.Prelude;
+        Setting.Bool("self", defaultValue: true);
+        Setting.String("variant", defaultValue: "lite", allowed: ["lite", "full"]);
+        Setting.String("free", defaultValue: "a");
+        Setting.Int("level", defaultValue: 2, min: 0, max: 3);
+        Setting.List<string>("defines", defaultValue: []);
+        Setting.List<string>("blank", defaultValue: [""]);
+        var ports = Setting.List<int>("ports", defaultValue: [8080]);
+        CC.StaticLibrary($"self_{Build.Get<bool>(":self")}", new());
+        CC.StaticLibrary($"variant_{Build.Get<string>("//:variant")}", new());
+        CC.StaticLibrary($"free_{Build.Get<string>(":free")}", new());
+        CC.StaticLibrary($"level_{Build.Get<int>(":level")}", new() { Visibility = Visibility.Module });
+        CC.StaticLibrary($"defines_{Build.Get<List<string>>(":defines").Count}_{string.Join("_", Build.Get<List<string>>(":defines")).Replace(",", "+")}", new());
+        CC.StaticLibrary($"blank_{Build.Get<List<string>>(":blank").Count}", new());
+        CC.StaticLibrary($"ports_{string.Join("_", Build.Get(ports))}", new());
+        CC.StaticLibrary($"dep_{Build.Get<bool>("@dep//:feature")}_{Build.Get<int>("@dep//:depth")}", new());
+        """;
+    private const string SettingsSub = """
+        using Canonique.Tazel.Dsl.Build.Prelude;
+        Setting.String("own", defaultValue: "x");
+        CC.StaticLibrary($"sub_{Build.Get<string>(":own")}_{Build.Get<int>("//:level")}_{Build.Get<bool>("@dep//:feature")}", new());
+        CC.StaticLibrary("app", new() { Depends = [Exec("//:level_" + Build.Get<int>("//:level"), BuildMode.Release)] });
+        """;
+
+    private static readonly string[][] Overrides =
+    [
+        [],
+        [
+            "--//:self=false", "--//:variant:full", "--//:free=", "--//:level=1", "--//:level=3", "--//:defines=A\\,B",
+            "--//:defines=C", "--//:ports=80,443", "--//:ports=9000", "--//sub:own=y", "--@dep//:feature", "--@dep//:depth=4",
+        ],
+        ["--no//:self", "--//:self", "--no@dep//:feature", "--//:variant=lite"],
+    ];
+    // What the command line gets wrong (exit 2), and what a project file does (exit 1), appended to sub/BUILD.csx.
+    private static readonly string[] RefusedOverrides =
+    [
+        "--//:self=maybe", "--//:variant=ultra", "--//:variant", "--no//:variant", "--//:level", "--//:level=abc",
+        "--//:level=-1", "--//:level=4", "--//:ports=80,nope", "--//:slef=false", "--@dep//:nope=1", "--@dep//:depth=deep",
+    ];
+    private static readonly (string File, string Line)[] RefusedLines =
+    [
+        ("sub/BUILD.csx", "_ = Build.Get<int>(\"//:self\");"),
+        ("sub/BUILD.csx", "_ = Build.Get<bool>(\"//:slef\");"),
+        ("sub/BUILD.csx", "Setting.Bool(\"own\", defaultValue: true);"),
+        ("sub/BUILD.csx", "CC.StaticLibrary(\"own\", new());"),
+        ("sub/BUILD.csx", "Setting.String(\"v\", defaultValue: \"c\", allowed: [\"a\", \"b\"]);"),
+        ("sub/BUILD.csx", "Setting.Int(\"n\", defaultValue: 5, max: 3);"),
+        ("sub/BUILD.csx", "Setting.Bool(\"a:b\", defaultValue: true);"),
+        // The root package is read before //sub is.
+        ("BUILD.csx", "_ = Build.Get<string>(\"//sub:own\");"),
+    ];
+
     // A build setting is declared where the BUILD.csx runs, and its value, its refusals and what cquery says of it are
     // worked out from what Tazel knows: the plugin here adds nothing, so whatever differs was lost or changed on the way.
     [Fact]
@@ -260,69 +314,16 @@ public sealed class PluginLoadingTests
         var (trusted, trust) = await module.TazelAsync(".", "plugins", "trust", plugin);
         Assert.True(trusted == 0, trust);
 
-        const string Root = """
-            using System.Collections.Generic;
-            using Canonique.Tazel.Dsl.Build.Prelude;
-            Setting.Bool("self", defaultValue: true);
-            Setting.String("variant", defaultValue: "lite", allowed: ["lite", "full"]);
-            Setting.String("free", defaultValue: "a");
-            Setting.Int("level", defaultValue: 2, min: 0, max: 3);
-            Setting.List<string>("defines", defaultValue: []);
-            Setting.List<string>("blank", defaultValue: [""]);
-            var ports = Setting.List<int>("ports", defaultValue: [8080]);
-            CC.StaticLibrary($"self_{Build.Get<bool>(":self")}", new());
-            CC.StaticLibrary($"variant_{Build.Get<string>("//:variant")}", new());
-            CC.StaticLibrary($"free_{Build.Get<string>(":free")}", new());
-            CC.StaticLibrary($"level_{Build.Get<int>(":level")}", new() { Visibility = Visibility.Module });
-            CC.StaticLibrary($"defines_{Build.Get<List<string>>(":defines").Count}_{string.Join("_", Build.Get<List<string>>(":defines")).Replace(",", "+")}", new());
-            CC.StaticLibrary($"blank_{Build.Get<List<string>>(":blank").Count}", new());
-            CC.StaticLibrary($"ports_{string.Join("_", Build.Get(ports))}", new());
-            CC.StaticLibrary($"dep_{Build.Get<bool>("@dep//:feature")}_{Build.Get<int>("@dep//:depth")}", new());
-            """;
-        const string Sub = """
-            using Canonique.Tazel.Dsl.Build.Prelude;
-            Setting.String("own", defaultValue: "x");
-            CC.StaticLibrary($"sub_{Build.Get<string>(":own")}_{Build.Get<int>("//:level")}_{Build.Get<bool>("@dep//:feature")}", new());
-            CC.StaticLibrary("app", new() { Depends = [Exec("//:level_" + Build.Get<int>("//:level"), BuildMode.Release)] });
-            """;
         module.Write("dep/BUILD.csx", """
                 using Canonique.Tazel.Dsl.Build.Prelude;
                 Setting.Bool("feature", defaultValue: false);
                 Setting.Int("depth", defaultValue: 1);
                 CC.StaticLibrary($"lib_{Build.Get<bool>(":feature")}_{Build.Get<int>("//:depth")}", new());
                 """)
-            .Write("BUILD.csx", Root)
-            .Write("sub/BUILD.csx", Sub);
+            .Write("BUILD.csx", SettingsRoot)
+            .Write("sub/BUILD.csx", SettingsSub);
         Directory.CreateDirectory(Path.Combine(module.Root, "dep", "plugins"));
         File.Copy(Path.Combine(module.Root, plugin), Path.Combine(module.Root, "dep", plugin));
-
-        string[][] overrides =
-        [
-            [],
-            [
-                "--//:self=false", "--//:variant:full", "--//:free=", "--//:level=1", "--//:level=3", "--//:defines=A\\,B",
-                "--//:defines=C", "--//:ports=80,443", "--//:ports=9000", "--//sub:own=y", "--@dep//:feature", "--@dep//:depth=4",
-            ],
-            ["--no//:self", "--//:self", "--no@dep//:feature", "--//:variant=lite"],
-        ];
-        // What the command line gets wrong (exit 2), and what a project file does (exit 1), appended to sub/BUILD.csx.
-        string[] refusedOverrides =
-        [
-            "--//:self=maybe", "--//:variant=ultra", "--//:variant", "--no//:variant", "--//:level", "--//:level=abc",
-            "--//:level=-1", "--//:level=4", "--//:ports=80,nope", "--//:slef=false", "--@dep//:nope=1", "--@dep//:depth=deep",
-        ];
-        (string File, string Line)[] refusedLines =
-        [
-            ("sub/BUILD.csx", "_ = Build.Get<int>(\"//:self\");"),
-            ("sub/BUILD.csx", "_ = Build.Get<bool>(\"//:slef\");"),
-            ("sub/BUILD.csx", "Setting.Bool(\"own\", defaultValue: true);"),
-            ("sub/BUILD.csx", "CC.StaticLibrary(\"own\", new());"),
-            ("sub/BUILD.csx", "Setting.String(\"v\", defaultValue: \"c\", allowed: [\"a\", \"b\"]);"),
-            ("sub/BUILD.csx", "Setting.Int(\"n\", defaultValue: 5, max: 3);"),
-            ("sub/BUILD.csx", "Setting.Bool(\"a:b\", defaultValue: true);"),
-            // The root package is read before //sub is.
-            ("BUILD.csx", "_ = Build.Get<string>(\"//sub:own\");"),
-        ];
 
         async Task<string[]> AnswersAsync(string plugins)
         {
@@ -340,7 +341,7 @@ public sealed class PluginLoadingTests
                 answers.Add($"$ tazel {string.Join(' ', command)}\n{status}\n{output}");
             }
 
-            foreach (var given in overrides)
+            foreach (var given in Overrides)
             {
                 await AskAsync(["cquery", "//...", .. given]);
                 await AskAsync(["cquery", "//...", "--output=labelkind", .. given]);
@@ -348,14 +349,14 @@ public sealed class PluginLoadingTests
             }
 
             await AskAsync("query", "//...");
-            foreach (var refused in refusedOverrides)
+            foreach (var refused in RefusedOverrides)
             {
                 await AskAsync("cquery", "//...", refused);
             }
 
-            foreach (var (file, line) in refusedLines)
+            foreach (var (file, line) in RefusedLines)
             {
-                var text = file == "BUILD.csx" ? Root : Sub;
+                var text = file == "BUILD.csx" ? SettingsRoot : SettingsSub;
                 module.Write(file, $"{text}\n{line}\n");
                 await AskAsync("cquery", "//...");
                 module.Write(file, text);
@@ -387,13 +388,13 @@ public sealed class PluginLoadingTests
 
         Assert.Contains("//:defines=A\\,B,C", own[3], StringComparison.Ordinal);
         Assert.Contains("@dep//:depth=4", own[3], StringComparison.Ordinal);
-        Assert.All(own[10..(10 + refusedOverrides.Length)], answer =>
+        Assert.All(own[10..(10 + RefusedOverrides.Length)], answer =>
         {
             Assert.Contains("\n2\n", answer, StringComparison.Ordinal);
             Assert.Contains("error[E0100]", answer, StringComparison.Ordinal);
         });
-        Assert.All(own[(10 + refusedOverrides.Length)..], answer => Assert.Contains("\n1\n", answer, StringComparison.Ordinal));
-        Assert.Contains("(first at sub/BUILD.csx:2)", own[10 + refusedOverrides.Length + 2], StringComparison.Ordinal);
+        Assert.All(own[(10 + RefusedOverrides.Length)..], answer => Assert.Contains("\n1\n", answer, StringComparison.Ordinal));
+        Assert.Contains("(first at sub/BUILD.csx:2)", own[10 + RefusedOverrides.Length + 2], StringComparison.Ordinal);
     }
 
     // An archive of a plugin that adds nothing, below the module; its path there.

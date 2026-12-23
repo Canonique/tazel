@@ -390,7 +390,7 @@ internal static class ToolchainArchives
         var rest = new Stack<string>();
         void Then(string path)
         {
-            foreach (var part in path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Reverse())
+            foreach (var part in path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]).Reverse())
             {
                 rest.Push(part);
             }
@@ -399,7 +399,7 @@ internal static class ToolchainArchives
         Then(linkName);
         Then(Path.GetRelativePath(work, Path.GetDirectoryName(link)!));
         var reached = new List<string>();
-        var followed = 0;
+        var followed = 1; // the link itself
         while (rest.TryPop(out var part))
         {
             if (part is "" or ".")

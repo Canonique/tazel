@@ -394,6 +394,26 @@ public sealed class ToolchainArchiveTests : IDisposable
         AssertNothingIsLeft();
     }
 
+    // Linux follows forty links for one path, and one more is ELOOP.
+    [Theory]
+    [InlineData(40, true)]
+    [InlineData(41, false)]
+    public void AChainOfLinksIsAsLongAsLinuxFollows(int links, bool taken)
+    {
+        var bytes = TarXz([("a/", null, null), ("a/l0", "end", null), .. Enumerable.Range(1, links).Select(i => ($"a/l{i}", (string?)null, (string?)$"l{i - 1}"))]);
+        var url = Serve("chain.tar.xz", bytes);
+
+        if (taken)
+        {
+            Assert.Equal("end", File.ReadAllText(Path.Combine(ToolchainArchives.Ensure(Sha(bytes), url, "cc"), $"l{links}")));
+            return;
+        }
+
+        var error = Assert.Throws<ProjectException>(() => ToolchainArchives.Ensure(Sha(bytes), url, "cc"));
+        Assert.EndsWith("' leads into a loop of symbolic links", error.Message, StringComparison.Ordinal);
+        AssertNothingIsLeft();
+    }
+
     // TarWriter writes no empty link name, so one is blanked in a header it wrote and the checksum done again.
     [Fact]
     public void ALinkToNothingAtAllIsRefused()
