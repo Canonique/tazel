@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+## 0.8.3 - 2026-12-24
+
 - `tazel ferme serve` offers zstd: blobs too large for a batch travel compressed (`compressed-blobs/zstd/`) between it and
   a client that asks for that, as Tazel does unless `--noremote-cache-compression` is given.
 - An upload to a REAPI server that answers before it has everything, as servers do that hold the blob already, no longer
