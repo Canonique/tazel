@@ -8,6 +8,7 @@ using System.Buffers;
 using System.IO;
 using System.IO.Pipelines;
 using System.Linq;
+using System.Net.Http;
 using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -46,6 +47,9 @@ internal sealed class ReapiClient : IDisposable
     public static readonly TimeSpan CallDeadline = TimeSpan.FromSeconds(60);
 
     private static readonly TimeSpan UploadDeadline = TimeSpan.FromMinutes(10);
+
+    // How long the sender of an upload that was answered early may take to stop.
+    private static readonly TimeSpan SenderGrace = TimeSpan.FromSeconds(2);
     private const long DefaultBatchLimit = 4L * 1024 * 1024;
     private const int PerBlobOverhead = 256;
     private const int MaxDigestsPerCall = 4096;
@@ -408,13 +412,52 @@ internal sealed class ReapiClient : IDisposable
         throw new GrpcException(GrpcStatusCode.Internal, $"BatchReadBlobs did not answer for {digest}");
     }
 
+    /// <summary>
+    /// One <c>ByteStream.Write</c>, whose messages <paramref name="send"/> writes. A server may answer before it has them
+    /// all, when it holds the blob already or refuses it: its answer counts, and the rest is not sent.
+    /// </summary>
+    private Task<Bs.WriteResponse> SendUploadAsync(
+        Func<IClientStreamWriter<Bs.WriteRequest>, CancellationToken, Task> send, CancellationToken cancel) =>
+        GrpcChannel.CallAsync("ByteStream.Write", async () =>
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            using var call = _byteStream.Write(_channel.Options(UploadDeadline, cancel));
+            async Task SendAsync()
+            {
+                await send(call.RequestStream, stop.Token).ConfigureAwait(false);
+                await call.RequestStream.CompleteAsync().ConfigureAwait(false);
+            }
+
+            var sending = SendAsync();
+            if (await Task.WhenAny(sending, call.ResponseAsync).ConfigureAwait(false) == sending)
+            {
+                try
+                {
+                    await sending.ConfigureAwait(false);
+                }
+                catch (Exception error) when (error is RpcException or HttpRequestException or HttpIOException or InvalidOperationException)
+                {
+                    // The call ended during a write. How it ended is what the answer says, below.
+                }
+
+                return await call.ResponseAsync.ConfigureAwait(false);
+            }
+
+            // Nothing more is wanted. .NET may leave a write to a stream the server has reset waiting for good, so the
+            // sender gets a moment to let go of its file, and no more.
+            await stop.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAny(sending, Task.Delay(SenderGrace, cancel)).ConfigureAwait(false);
+            _ = sending.ContinueWith(static ended => ended.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return await call.ResponseAsync.ConfigureAwait(false);
+        }, cancel);
+
     /// <summary>Streams <paramref name="blob"/> with <c>ByteStream.Write</c>.</summary>
     private async Task WriteAsync(Blob blob, CancellationToken cancel)
     {
         var resource = $"{Prefix}uploads/{Guid.NewGuid():D}/blobs/{blob.Digest.Hash}/{blob.Digest.Size}";
-        var reply = await GrpcChannel.CallAsync("ByteStream.Write", async () =>
+        var reply = await SendUploadAsync(async (requests, cancel) =>
         {
-            using var call = _byteStream.Write(_channel.Options(UploadDeadline, cancel));
             Stream source = blob.Bytes is { } bytes ? new MemoryStream(bytes, writable: false) : File.OpenRead(blob.Path!);
             await using (source.ConfigureAwait(false))
             {
@@ -441,13 +484,10 @@ internal sealed class ReapiClient : IDisposable
                         request.ResourceName = resource;
                     }
 
-                    await call.RequestStream.WriteAsync(request, cancel).ConfigureAwait(false);
+                    await requests.WriteAsync(request, cancel).ConfigureAwait(false);
                     offset += read;
                 }
             }
-
-            await call.RequestStream.CompleteAsync().ConfigureAwait(false);
-            return await call.ResponseAsync.ConfigureAwait(false);
         }, cancel).ConfigureAwait(false);
 
         // A server that already holds the blob may stop the upload early and say so with its full size.
@@ -566,10 +606,9 @@ internal sealed class ReapiClient : IDisposable
     {
         var resource = $"{Prefix}uploads/{Guid.NewGuid():D}/compressed-blobs/zstd/{blob.Digest.Hash}/{blob.Digest.Size}";
         long sent = 0;
-        var reply = await GrpcChannel.CallAsync("ByteStream.Write", async () =>
+        var reply = await SendUploadAsync(async (requests, cancel) =>
         {
-            using var call = _byteStream.Write(_channel.Options(UploadDeadline, cancel));
-            var chunks = new WriteChunks(call.RequestStream, resource, cancel);
+            var chunks = new WriteChunks(requests, resource, cancel);
             Stream source = blob.Bytes is { } bytes ? new MemoryStream(bytes, writable: false) : File.OpenRead(blob.Path!);
             await using (source.ConfigureAwait(false))
             {
@@ -596,8 +635,6 @@ internal sealed class ReapiClient : IDisposable
 
             await chunks.FinishAsync().ConfigureAwait(false);
             sent = chunks.Sent;
-            await call.RequestStream.CompleteAsync().ConfigureAwait(false);
-            return await call.ResponseAsync.ConfigureAwait(false);
         }, cancel).ConfigureAwait(false);
 
         // -1: the server already held the blob and stopped the upload early.
