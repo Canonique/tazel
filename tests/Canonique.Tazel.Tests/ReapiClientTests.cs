@@ -3,10 +3,13 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -39,6 +42,68 @@ namespace Canonique.Tazel.Tests;
 /// </summary>
 public sealed class ReapiClientTests : IAsyncLifetime
 {
+    // A server that answers an upload while the client's write of the last message, or of the first, is still under way.
+    private sealed class AnswersDuringAWrite(bool all, Func<long, long> committed) : HttpMessageHandler
+    {
+        public bool Missing { get; init; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            IMessage reply;
+            if (request.RequestUri!.AbsolutePath.EndsWith("/GetCapabilities", StringComparison.Ordinal))
+            {
+                var cache = new Re.CacheCapabilities { MaxBatchTotalSizeBytes = 4096 };
+                cache.DigestFunctions.Add(Re.DigestFunction.Types.Value.Sha256);
+                cache.SupportedCompressors.Add(Re.Compressor.Types.Value.Zstd);
+                reply = new Re.ServerCapabilities { CacheCapabilities = cache };
+            }
+            else if (request.RequestUri.AbsolutePath.EndsWith("/FindMissingBlobs", StringComparison.Ordinal))
+            {
+                var missing = new Re.FindMissingBlobsResponse();
+                if (Missing)
+                {
+                    missing.MissingBlobDigests.Add(Digest.Of(new byte[10_000]).ToMessage());
+                }
+
+                reply = missing;
+            }
+            else
+            {
+                var sink = new Sink(all);
+                _ = request.Content!.CopyToAsync(sink, cancellationToken);
+                reply = new Bs.WriteResponse { CommittedSize = committed(await sink.Received.Task.WaitAsync(cancellationToken)) };
+            }
+
+            var body = reply.ToByteArray();
+            var frame = new byte[5 + body.Length];
+            BinaryPrimitives.WriteInt32BigEndian(frame.AsSpan(1), body.Length);
+            body.CopyTo(frame, 5);
+            var response = new HttpResponseMessage { Version = HttpVersion.Version20, RequestMessage = request, Content = new ByteArrayContent(frame) };
+            response.Content.Headers.ContentType = new("application/grpc");
+            response.TrailingHeaders.Add("grpc-status", "0");
+            return response;
+        }
+
+        // Each write of a gRPC client is one message, after five bytes of its own.
+        private sealed class Sink(bool all) : MemoryStream
+        {
+            private long _received;
+
+            public TaskCompletionSource<long> Received { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                var message = Bs.WriteRequest.Parser.ParseFrom(buffer.Span[5..]);
+                _received += message.Data.Length;
+                if (message.FinishWrite || !all)
+                {
+                    Received.TrySetResult(_received);
+                    await Task.Delay(Timeout.Infinite, CancellationToken.None);
+                }
+            }
+        }
+    }
+
     private readonly FakeServer _server = new();
     private IHost? _host;
 
@@ -118,6 +183,7 @@ public sealed class ReapiClientTests : IAsyncLifetime
         var bytes = new byte[2 << 20];
         new Random(1).NextBytes(bytes);
         var blob = Blob.Of(bytes);
+        _server.Blobs[blob.Digest] = bytes;
         for (var i = 0; i < 20; i++)
         {
             using var client = Client();
@@ -133,11 +199,14 @@ public sealed class ReapiClientTests : IAsyncLifetime
             Assert.All(sent, error => Assert.True(error is null or GrpcException { Code: not GrpcStatusCode.Ok }, $"{error}"));
         }
 
+        // Refused. .NET may lose the server's reason, but not that the blob is not there.
+        _server.Blobs.Clear();
         _server.EarlyAnswer = new Status(StatusCode.ResourceExhausted, "no room");
-        using (var client = Client())
+        for (var i = 0; i < 10; i++)
         {
+            using var client = Client();
             var error = await Assert.ThrowsAsync<GrpcException>(() => SendAsync(client, blob));
-            Assert.Equal(GrpcStatusCode.ResourceExhausted, error.Code);
+            Assert.True(error.Code is GrpcStatusCode.ResourceExhausted or GrpcStatusCode.Unavailable, $"{error}");
         }
 
         _server.EarlyAnswer = null;
@@ -147,6 +216,59 @@ public sealed class ReapiClientTests : IAsyncLifetime
         }
 
         Assert.Equal(bytes, _server.Blobs[blob.Digest]);
+    }
+
+    // The write the server answers during never returns, as may happen in .NET when the server resets the stream.
+    [Theory]
+    // Everything came, and the server says how much that was: the compressed bytes, or those of the blob.
+    [InlineData(true, true, 0, true)]
+    [InlineData(false, true, 0, true)]
+    // It says less, or more, than it was sent.
+    [InlineData(true, true, -1, false)]
+    [InlineData(true, true, 1, false)]
+    [InlineData(false, true, -1, false)]
+    // It kept what came first, and that is not all.
+    [InlineData(true, false, 0, false)]
+    [InlineData(false, false, 0, false)]
+    public async Task AnAnswerDuringAWriteIsCheckedAgainstWhatWasSent(bool compression, bool all, int difference, bool stored)
+    {
+        using var server = new AnswersDuringAWrite(all, received => received + difference);
+        using var client = new ReapiClient(GrpcChannel.For(new Uri("grpcs://cache.example.com"), null, handler: server), "") { Compression = compression };
+        var bytes = new byte[1 << 20];
+        new Random(1).NextBytes(bytes);
+        var upload = client.UploadAsync([Blob.Of(bytes)], Cancel).WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        if (stored)
+        {
+            await upload;
+            return;
+        }
+
+        Assert.Equal(GrpcStatusCode.DataLoss, (await Assert.ThrowsAsync<GrpcException>(() => upload)).Code);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALostAnswerIsMadeUpForByAskingForTheBlob(bool there)
+    {
+        using var server = new AnswersDuringAWrite(all: true, _ => throw new OperationCanceledException()) { Missing = !there };
+        using var client = new ReapiClient(GrpcChannel.For(new Uri("grpcs://cache.example.com"), null, handler: server), "");
+        var error = await Record.ExceptionAsync(() => client.UploadAsync([Blob.Of(new byte[10_000])], Cancel).WaitAsync(TimeSpan.FromSeconds(20), Cancel));
+        Assert.Equal(there ? null : GrpcStatusCode.Unavailable, (error as GrpcException)?.Code);
+        Assert.Equal(there, error is null);
+    }
+
+    [Fact]
+    public async Task AFaultOfTheSenderIsNotTakenForTheEndOfTheCall()
+    {
+        // The server answers nothing, so whoever waits for it waits until the deadline of the upload.
+        using var server = new AnswersDuringAWrite(all: true, received => received);
+        using var client = new ReapiClient(GrpcChannel.For(new Uri("grpcs://cache.example.com"), null, handler: server), "");
+        foreach (var fault in new Exception[] { new InvalidOperationException("a fault"), new ObjectDisposedException("a stream") })
+        {
+            Assert.Same(fault, await Record.ExceptionAsync(() =>
+                client.SendUploadAsync((_, _) => Task.FromException(fault), Cancel).WaitAsync(TimeSpan.FromSeconds(20), Cancel)));
+        }
     }
 
     [Fact]

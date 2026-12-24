@@ -50,6 +50,9 @@ internal sealed class ReapiClient : IDisposable
 
     // How long the sender of an upload that was answered early may take to stop.
     private static readonly TimeSpan SenderGrace = TimeSpan.FromSeconds(2);
+
+    // How long an answer may take that was under way when the connection stopped taking data.
+    private static readonly TimeSpan AnswerGrace = TimeSpan.FromSeconds(10);
     private const long DefaultBatchLimit = 4L * 1024 * 1024;
     private const int PerBlobOverhead = 256;
     private const int MaxDigestsPerCall = 4096;
@@ -151,15 +154,7 @@ internal sealed class ReapiClient : IDisposable
         {
             if (blob.Digest.Size + PerBlobOverhead > limit)
             {
-                if (await UsesZstdAsync(cancel).ConfigureAwait(false))
-                {
-                    await WriteCompressedAsync(blob, cancel).ConfigureAwait(false);
-                }
-                else
-                {
-                    await WriteAsync(blob, cancel).ConfigureAwait(false);
-                }
-
+                await StreamAsync(blob, cancel).ConfigureAwait(false);
                 continue;
             }
 
@@ -412,11 +407,30 @@ internal sealed class ReapiClient : IDisposable
         throw new GrpcException(GrpcStatusCode.Internal, $"BatchReadBlobs did not answer for {digest}");
     }
 
+    /// <summary>Streams <paramref name="blob"/>, compressed when that is allowed and offered.</summary>
+    private async Task StreamAsync(Blob blob, CancellationToken cancel)
+    {
+        var compressed = await UsesZstdAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            await (compressed ? WriteCompressedAsync(blob, cancel) : WriteAsync(blob, cancel)).ConfigureAwait(false);
+        }
+        catch (GrpcException error) when (error.Code == GrpcStatusCode.Cancelled && !cancel.IsCancellationRequested)
+        {
+            // Nobody canceled it: when the server resets the stream after an early answer, .NET may drop that answer and
+            // end the call so. Whether the blob is there is what matters, and the server knows.
+            if ((await FindMissingAsync([blob.Digest], cancel).ConfigureAwait(false)).Count > 0)
+            {
+                throw new GrpcException(GrpcStatusCode.Unavailable, $"ByteStream.Write: the answer was lost, and {blob.Digest} is not there", error);
+            }
+        }
+    }
+
     /// <summary>
     /// One <c>ByteStream.Write</c>, whose messages <paramref name="send"/> writes. A server may answer before it has them
     /// all, when it holds the blob already or refuses it: its answer counts, and the rest is not sent.
     /// </summary>
-    private Task<Bs.WriteResponse> SendUploadAsync(
+    internal Task<Bs.WriteResponse> SendUploadAsync(
         Func<IClientStreamWriter<Bs.WriteRequest>, CancellationToken, Task> send, CancellationToken cancel) =>
         GrpcChannel.CallAsync("ByteStream.Write", async () =>
         {
@@ -435,9 +449,18 @@ internal sealed class ReapiClient : IDisposable
                 {
                     await sending.ConfigureAwait(false);
                 }
-                catch (Exception error) when (error is RpcException or HttpRequestException or HttpIOException or InvalidOperationException)
+                catch (Exception error) when (error is RpcException or InvalidOperationException && Ended(call))
                 {
                     // The call ended during a write. How it ended is what the answer says, below.
+                }
+                catch (Exception error) when (error is HttpRequestException or HttpIOException)
+                {
+                    // The connection takes nothing more. An answer that came before that still counts.
+                    if (await Task.WhenAny(call.ResponseAsync, Task.Delay(AnswerGrace, cancel)).ConfigureAwait(false) != call.ResponseAsync)
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        throw new GrpcException(GrpcStatusCode.Unavailable, $"ByteStream.Write: the connection was lost: {error.Message}", error);
+                    }
                 }
 
                 return await call.ResponseAsync.ConfigureAwait(false);
@@ -451,6 +474,23 @@ internal sealed class ReapiClient : IDisposable
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             return await call.ResponseAsync.ConfigureAwait(false);
         }, cancel);
+
+    /// <summary>
+    /// Whether <paramref name="call"/> is over. An <see cref="InvalidOperationException"/> of a write says that it is, or
+    /// that the sender itself is at fault, whose call nobody would end.
+    /// </summary>
+    private static bool Ended(AsyncClientStreamingCall<Bs.WriteRequest, Bs.WriteResponse> call)
+    {
+        try
+        {
+            _ = call.GetStatus();
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Streams <paramref name="blob"/> with <c>ByteStream.Write</c>.</summary>
     private async Task WriteAsync(Blob blob, CancellationToken cancel)
@@ -605,10 +645,10 @@ internal sealed class ReapiClient : IDisposable
     private async Task WriteCompressedAsync(Blob blob, CancellationToken cancel)
     {
         var resource = $"{Prefix}uploads/{Guid.NewGuid():D}/compressed-blobs/zstd/{blob.Digest.Hash}/{blob.Digest.Size}";
-        long sent = 0;
+        WriteChunks? sent = null;
         var reply = await SendUploadAsync(async (requests, cancel) =>
         {
-            var chunks = new WriteChunks(requests, resource, cancel);
+            var chunks = sent = new WriteChunks(requests, resource, cancel);
             Stream source = blob.Bytes is { } bytes ? new MemoryStream(bytes, writable: false) : File.OpenRead(blob.Path!);
             await using (source.ConfigureAwait(false))
             {
@@ -634,14 +674,14 @@ internal sealed class ReapiClient : IDisposable
             }
 
             await chunks.FinishAsync().ConfigureAwait(false);
-            sent = chunks.Sent;
         }, cancel).ConfigureAwait(false);
 
-        // -1: the server already held the blob and stopped the upload early.
-        if (reply.CommittedSize != -1 && reply.CommittedSize != sent && reply.CommittedSize != blob.Digest.Size)
+        // -1: the server already held the blob and stopped the upload early. The compressed bytes count only when all of them
+        // were given out, if only to a write the answer came during; a number for part of them is a loss.
+        if (reply.CommittedSize != -1 && reply.CommittedSize != blob.Digest.Size && reply.CommittedSize != sent?.Total)
         {
             throw new GrpcException(GrpcStatusCode.DataLoss,
-                $"the server committed {reply.CommittedSize} bytes of the compressed {blob.Digest}, of {sent} sent");
+                $"the server committed {reply.CommittedSize} bytes of the compressed {blob.Digest}, {(sent?.Total is { } total ? $"of {total} sent" : "before all of them were sent")}");
         }
     }
 
@@ -659,9 +699,14 @@ internal sealed class ReapiClient : IDisposable
     {
         private readonly byte[] _buffer = new byte[ChunkSize];
         private int _length;
+        private long _sent;
+        private long _total = -1;
 
-        /// <summary>The compressed bytes sent so far.</summary>
-        public long Sent { get; private set; }
+        /// <summary>
+        /// All the compressed bytes, once the last of them were given out to be sent; null before that. It is known before
+        /// the server can have them, and may be read while that last write is still under way.
+        /// </summary>
+        public long? Total => Interlocked.Read(ref _total) is >= 0 and var total ? total : null;
 
         public override bool CanRead => false;
 
@@ -716,17 +761,22 @@ internal sealed class ReapiClient : IDisposable
         {
             var request = new Bs.WriteRequest
             {
-                WriteOffset = Sent,
+                WriteOffset = _sent,
                 FinishWrite = finish,
                 Data = ByteString.CopyFrom(_buffer, 0, _length),
             };
-            if (Sent == 0)
+            if (_sent == 0)
             {
                 request.ResourceName = resource;
             }
 
+            if (finish)
+            {
+                Interlocked.Exchange(ref _total, _sent + _length);
+            }
+
             await requests.WriteAsync(request, cancel).ConfigureAwait(false);
-            Sent += _length;
+            _sent += _length;
             _length = 0;
         }
     }
