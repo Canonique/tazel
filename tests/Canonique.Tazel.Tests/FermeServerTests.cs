@@ -302,7 +302,7 @@ public sealed class FermeServerTests : IAsyncDisposable
         Assert.Equal(StatusCode.OutOfRange, await RawAsync(ReadAsync(11, 0)));
         Assert.Equal(StatusCode.OutOfRange, await RawAsync(ReadAsync(-1, 0)));
         Assert.Equal(StatusCode.InvalidArgument, await RawAsync(ReadAsync(0, -1)));
-        foreach (var name in new[] { "", "blobs", $"blobs/{digest}/more", $"compressed-blobs/zstd/{digest}", $"blobs/{digest.Hash}/+10", $"blobs/{digest.Hash}/-1", "blobs/../10" })
+        foreach (var name in new[] { "", "blobs", $"blobs/{digest}/more", $"compressed-blobs/brotli/{digest}", $"compressed-blobs/identity/{digest}", $"compressed-blobs/{digest}", $"blobs/{digest.Hash}/+10", $"blobs/{digest.Hash}/-1", "blobs/../10" })
         {
             Assert.Equal(StatusCode.InvalidArgument, await RawAsync(ReadAsync(0, 0, name)));
         }
@@ -316,7 +316,7 @@ public sealed class FermeServerTests : IAsyncDisposable
     [Fact]
     public async Task AnUploadIsTakenWholeOrNotAtAll()
     {
-        await StartAsync(Scopes.CacheRead | Scopes.CacheWrite, settings => settings with { UploadIdle = TimeSpan.FromMilliseconds(300) });
+        await StartAsync(Scopes.CacheRead | Scopes.CacheWrite);
         using var channel = Channel();
         var bytes = new Bs.ByteStream.ByteStreamClient(channel.Invoker);
         var digest = Digest.Of("0123456789"u8);
@@ -324,7 +324,7 @@ public sealed class FermeServerTests : IAsyncDisposable
         Bs.WriteRequest Part(string data, long offset, bool last = false, string? resource = null) =>
             new() { ResourceName = resource ?? name, Data = ByteString.CopyFromUtf8(data), WriteOffset = offset, FinishWrite = last };
 
-        async Task<long> WriteAsync(bool complete, params Bs.WriteRequest[] parts)
+        async Task<long> WriteAsync(params Bs.WriteRequest[] parts)
         {
             using var call = bytes.Write(cancellationToken: Cancel);
             foreach (var part in parts)
@@ -332,37 +332,46 @@ public sealed class FermeServerTests : IAsyncDisposable
                 await call.RequestStream.WriteAsync(part, Cancel);
             }
 
-            if (complete)
-            {
-                await call.RequestStream.CompleteAsync();
-            }
-
+            await call.RequestStream.CompleteAsync();
             return (await call.ResponseAsync).CommittedSize;
         }
 
-        async Task RefusedAsync(StatusCode code, bool complete, params Bs.WriteRequest[] parts)
+        async Task RefusedAsync(StatusCode code, params Bs.WriteRequest[] parts)
         {
-            Assert.Equal(code, await RawAsync(WriteAsync(complete, parts)));
+            Assert.Equal(code, await RawAsync(WriteAsync(parts)));
             Assert.Equal(StatusCode.NotFound, await RawAsync(bytes.QueryWriteStatusAsync(new Bs.QueryWriteStatusRequest { ResourceName = name }, cancellationToken: Cancel).ResponseAsync));
         }
 
-        await RefusedAsync(StatusCode.InvalidArgument, true);
-        await RefusedAsync(StatusCode.InvalidArgument, true, Part("01234", 0));
-        await RefusedAsync(StatusCode.InvalidArgument, true, Part("01234", 0), Part("56789", 6, last: true));
-        await RefusedAsync(StatusCode.InvalidArgument, true, Part("01234", 0), Part("56789", 5, last: true, resource: name + "0"));
-        await RefusedAsync(StatusCode.InvalidArgument, true, Part("01234", 0), Part("5678X", 5, last: true));
-        await RefusedAsync(StatusCode.InvalidArgument, true, Part("01234", 0, last: true));
-        await RefusedAsync(StatusCode.InvalidArgument, true, Part("01234567890", 0));
-        await RefusedAsync(StatusCode.InvalidArgument, true, Part("0123456789", 0, last: true, resource: $"blobs/{digest}"));
-        await RefusedAsync(StatusCode.InvalidArgument, true, Part("0", 0, last: true, resource: $"uploads/id/blobs/{digest.Hash}/{long.MaxValue}"));
-        // Says nothing any more, and does not keep its room for ever.
-        await RefusedAsync(StatusCode.DeadlineExceeded, false, Part("01234", 0));
+        await RefusedAsync(StatusCode.InvalidArgument);
+        await RefusedAsync(StatusCode.InvalidArgument, Part("01234", 0));
+        await RefusedAsync(StatusCode.InvalidArgument, Part("01234", 0), Part("56789", 6, last: true));
+        await RefusedAsync(StatusCode.InvalidArgument, Part("01234", 0), Part("56789", 5, last: true, resource: name + "0"));
+        await RefusedAsync(StatusCode.InvalidArgument, Part("01234", 0), Part("5678X", 5, last: true));
+        await RefusedAsync(StatusCode.InvalidArgument, Part("01234", 0, last: true));
+        await RefusedAsync(StatusCode.InvalidArgument, Part("01234567890", 0));
+        await RefusedAsync(StatusCode.InvalidArgument, Part("0123456789", 0, last: true, resource: $"blobs/{digest}"));
+        await RefusedAsync(StatusCode.InvalidArgument, Part("0", 0, last: true, resource: $"uploads/id/blobs/{digest.Hash}/{long.MaxValue}"));
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(_root, "uploads")));
 
         // The name need not come again, and may have more to read after the size.
-        Assert.Equal(10, await WriteAsync(true, Part("01234", 0, resource: name + "/main.o"), Part("56789", 5, last: true, resource: "")));
+        Assert.Equal(10, await WriteAsync(Part("01234", 0, resource: name + "/main.o"), Part("56789", 5, last: true, resource: "")));
         var status = await bytes.QueryWriteStatusAsync(new Bs.QueryWriteStatusRequest { ResourceName = name }, cancellationToken: Cancel);
         Assert.True(status is { Complete: true, CommittedSize: 10 });
+    }
+
+    [Fact]
+    public async Task AnUploadThatSaysNothingAnyMoreEnds()
+    {
+        await StartAsync(Scopes.CacheRead | Scopes.CacheWrite, settings => settings with { UploadIdle = TimeSpan.FromMilliseconds(300) });
+        using var channel = Channel();
+        using var call = new Bs.ByteStream.ByteStreamClient(channel.Invoker).Write(cancellationToken: Cancel);
+        await call.RequestStream.WriteAsync(new Bs.WriteRequest
+        {
+            ResourceName = $"uploads/id/blobs/{Digest.Of("0123456789"u8)}",
+            Data = ByteString.CopyFromUtf8("01234"),
+        }, Cancel);
+        Assert.Equal(StatusCode.DeadlineExceeded, await RawAsync(call.ResponseAsync));
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(_root, "uploads")));
     }
 
     [Fact]

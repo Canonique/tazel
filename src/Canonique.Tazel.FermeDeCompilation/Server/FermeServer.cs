@@ -40,6 +40,27 @@ internal sealed record FermeSettings
     /// <summary>How long an upload may say nothing.</summary>
     public TimeSpan UploadIdle { get; init; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>
+    /// The fewest bytes a second of an upload, on average over the time the server waits for its client, after
+    /// <see cref="UploadIdle"/>; a client cannot keep room and memory by sending a byte now and then.
+    /// </summary>
+    public int UploadMinRate { get; init; } = 16 * 1024;
+
+    /// <summary>
+    /// The most memory the windows of all compressed uploads take together, in MiB, at least 8. An upload with a larger
+    /// window than that has all of it to itself.
+    /// </summary>
+    public int UploadWindowsMiB { get; init; } = 512;
+
+    /// <summary>How long a compressed upload waits for memory, and a compressed read for its turn.</summary>
+    public TimeSpan MemoryWait { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>The most compressed reads at once; each takes about 2 MiB.</summary>
+    public int CompressedReads { get; init; } = 128;
+
+    /// <summary>How long the client of a compressed read may take nothing.</summary>
+    public TimeSpan ReadIdle { get; init; } = TimeSpan.FromSeconds(60);
+
     /// <summary>How it runs actions; null when it only keeps results.</summary>
     public SchedulerSettings? Execution { get; init; }
 
@@ -54,9 +75,10 @@ internal static class FermeServer
     private const int MessageOverhead = 1 << 20;
 
     /// <summary>
-    /// The server over <paramref name="store"/>, not started; <paramref name="listen"/> says where it listens.
+    /// The server over <paramref name="store"/>, not started; <paramref name="listen"/> says where it listens, and the
+    /// scheduler takes its times from <paramref name="clock"/>.
     /// </summary>
-    public static WebApplication Create(FermeSettings settings, FermeStore store, Action<IWebHostBuilder> listen)
+    public static WebApplication Create(FermeSettings settings, FermeStore store, Action<IWebHostBuilder> listen, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(listen);
@@ -68,6 +90,11 @@ internal static class FermeServer
             kestrel.AddServerHeader = false;
             // The limits are those of the messages and of the store; a blob streams for as long as it is large.
             kestrel.Limits.MaxRequestBodySize = null;
+            // A compressed upload that waits for memory leaves what its client sent ahead unread, which counts against the
+            // window of the whole connection. That is as large as the windows of all its streams, so those that wait never
+            // keep the data of the one they wait for from coming.
+            var http2 = kestrel.Limits.Http2;
+            http2.InitialConnectionWindowSize = http2.MaxStreamsPerConnection * http2.InitialStreamWindowSize;
         });
         // Between bind and listen nobody can connect yet, so nobody else ever reaches the socket.
         builder.WebHost.UseSockets(static sockets => sockets.CreateBoundListenSocket = static endpoint =>
@@ -85,9 +112,11 @@ internal static class FermeServer
         builder.Services.AddSingleton(store);
         builder.Services.AddSingleton(new TokenFile(settings.TokensPath));
         builder.Services.AddSingleton<AccessInterceptor>();
+        builder.Services.AddSingleton(_ => new UploadWindows(settings.UploadWindowsMiB, settings.MemoryWait));
+        builder.Services.AddSingleton(_ => new CompressedReads(settings.CompressedReads, settings.MemoryWait));
         if (settings.Execution is { } execution)
         {
-            builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton(clock ?? TimeProvider.System);
             builder.Services.AddSingleton(services => new Scheduler(execution, services.GetRequiredService<TimeProvider>()));
             builder.Services.AddHostedService<SchedulerClock>();
         }
