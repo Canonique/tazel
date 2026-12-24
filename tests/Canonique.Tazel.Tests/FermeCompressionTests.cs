@@ -251,7 +251,7 @@ public sealed class FermeCompressionTests : IAsyncDisposable
     {
         // Room for the last blob only when nothing of the refused ones is counted against the store.
         var blob = Text(100_000);
-        await StartAsync(max: blob.Length, change: settings => settings with { UploadIdle = TimeSpan.FromMilliseconds(500) });
+        await StartAsync(max: blob.Length);
         using var channel = Channel();
         var bytes = new Bs.ByteStream.ByteStreamClient(channel.Invoker);
         var digest = Digest.Of(blob);
@@ -305,15 +305,25 @@ public sealed class FermeCompressionTests : IAsyncDisposable
         await FramesRefusedAsync(frame, Upload(Digest.Of(Noise(blob.Length + 1))));
         Assert.Equal(StatusCode.InvalidArgument, await RawAsync(WriteAsync(bytes, $"uploads/id/compressed-blobs/zstd/{digest.Hash}/{long.MaxValue}", [frame])));
 
-        // Says nothing any more, and does not keep its room or its memory for ever.
-        using (var call = bytes.Write(cancellationToken: Cancel))
-        {
-            await call.RequestStream.WriteAsync(Part(frame[..half], 0), Cancel);
-            await RefusedAsync(StatusCode.DeadlineExceeded, Committed(call), name);
-        }
-
         Assert.Equal(frame.Length, await WriteAsync(bytes, name, [frame]));
         Assert.Equal(1, _store!.Statistics.Blobs);
+    }
+
+    [Fact]
+    public async Task ACompressedUploadThatSaysNothingAnyMoreEnds()
+    {
+        await StartAsync(change: settings => settings with { UploadIdle = TimeSpan.FromMilliseconds(500) });
+        using var channel = Channel();
+        var blob = Text(100_000);
+        using var call = new Bs.ByteStream.ByteStreamClient(channel.Invoker).Write(cancellationToken: Cancel);
+        await call.RequestStream.WriteAsync(
+            new Bs.WriteRequest { ResourceName = Upload(Digest.Of(blob)), Data = ByteString.CopyFrom(Zstd.Compress(blob), 0, 100) }, Cancel);
+        Assert.Equal(StatusCode.DeadlineExceeded, await RawAsync(call.ResponseAsync));
+
+        // It keeps neither its room nor its memory.
+        await UntilAsync(() => Windows.Statistics.CurrentAvailablePermits == 512);
+        Assert.Equal((0, 0L), (_store!.Statistics.Blobs, _store.Statistics.Bytes));
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(_root, "uploads")));
     }
 
     [Fact]
@@ -564,7 +574,7 @@ public sealed class FermeCompressionTests : IAsyncDisposable
         // Over a socket, where a client that takes nothing stops the server from sending.
         await StartAsync(socket: true, change: settings => settings with
         {
-            CompressedReads = 1, MemoryWait = TimeSpan.FromMilliseconds(300), ReadIdle = TimeSpan.FromSeconds(3),
+            CompressedReads = 1, MemoryWait = TimeSpan.FromMilliseconds(300), ReadIdle = TimeSpan.FromSeconds(10),
         });
         var blob = Noise(16 << 20);
         var name = $"compressed-blobs/zstd/{await StoreAsync(blob)}";

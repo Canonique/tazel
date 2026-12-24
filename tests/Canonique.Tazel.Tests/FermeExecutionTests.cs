@@ -257,16 +257,12 @@ public sealed class FermeExecutionTests : IAsyncDisposable
     [Fact]
     public async Task AWorkerHasToSpeakTheProtocol()
     {
-        await StartAsync(settings => settings with { Execution = settings.Execution! with { LeaseTime = TimeSpan.FromMilliseconds(300) } });
+        await StartAsync();
         Hello Good() => new() { Protocol = 1, Name = "one", Slots = 1 };
-        async Task RefusedAsync(StatusCode code, WorkerMessage? first)
+        async Task RefusedAsync(StatusCode code, WorkerMessage first)
         {
             using var call = new Workers.WorkersClient(InvokerOf(Scopes.Worker)).Work(cancellationToken: Cancel);
-            if (first is not null)
-            {
-                await call.RequestStream.WriteAsync(first, Cancel);
-            }
-
+            await call.RequestStream.WriteAsync(first, Cancel);
             Assert.Equal(code, await CodeAsync(call.ResponseStream.MoveNext(Cancel)));
         }
 
@@ -277,7 +273,6 @@ public sealed class FermeExecutionTests : IAsyncDisposable
             await RefusedAsync(code, new WorkerMessage { Hello = hello });
         }
 
-        await RefusedAsync(StatusCode.DeadlineExceeded, null);
         await RefusedAsync(StatusCode.InvalidArgument, new WorkerMessage { Drain = new Drain() });
         await ChangedAsync(StatusCode.FailedPrecondition, hello => hello.Protocol = 2);
         foreach (var name in new[] { "", "a b", new string('a', 65) })
@@ -290,9 +285,24 @@ public sealed class FermeExecutionTests : IAsyncDisposable
         await ChangedAsync(StatusCode.InvalidArgument, hello => hello.Properties.Add(new Re.Platform.Types.Property { Value = "x" }));
         await ChangedAsync(StatusCode.InvalidArgument, hello => hello.Properties.Add(new Re.Platform.Types.Property { Name = "x", Value = new string('x', 1024) }));
         await ChangedAsync(StatusCode.InvalidArgument, hello => hello.Properties.AddRange(Enumerable.Range(0, 257).Select(i => new Re.Platform.Types.Property { Name = $"{i}" })));
+    }
 
-        // One that says nothing any more is let go by the server's own clock.
+    [Fact]
+    public async Task AWorkerThatNeverSaysHelloIsLetGo()
+    {
+        await StartAsync(settings => settings with { Execution = settings.Execution! with { LeaseTime = TimeSpan.FromMilliseconds(300) } });
+        using var call = new Workers.WorkersClient(InvokerOf(Scopes.Worker)).Work(cancellationToken: Cancel);
+        Assert.Equal(StatusCode.DeadlineExceeded, await CodeAsync(call.ResponseStream.MoveNext(Cancel)));
+    }
+
+    [Fact]
+    public async Task AWorkerThatSaysNothingAnyMoreIsLetGo()
+    {
+        var clock = new Clock();
+        await StartAsync(clock: clock);
         var silent = await WorkerAsync("silent", 1);
+        // The server looks at its clock by itself, every second.
+        clock.Advance(TimeSpan.FromSeconds(31));
         Assert.Equal(StatusCode.DeadlineExceeded, await CodeAsync(silent.NextAsync()));
     }
 
