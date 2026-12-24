@@ -8,6 +8,8 @@
 
 - `tazel ferme serve` offers zstd: blobs too large for a batch travel compressed (`compressed-blobs/zstd/`) between it and
   a client that asks for that, as Tazel does unless `--noremote-cache-compression` is given.
+- An upload to a REAPI server that answers before it has everything, as servers do that hold the blob already, no longer
+  fails with "ByteStream.Write: Ok", and no longer waits for good on a connection the server has reset. The answer counts.
 - A module with plugins has its build settings. One declared in a `BUILD.csx` was lost on the way from
   `tazel-plugin-host`: the command line could not set it, and another package could not read it.
 - A toolchain archive with a symbolic link that leads outside it through another of its links is refused: its target was
