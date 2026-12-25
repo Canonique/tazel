@@ -24,9 +24,10 @@ namespace Canonique.Tazel.PluginHost;
 /// </summary>
 /// <remarks>
 /// An object is written by member name, so both sides need the same types: <see cref="Schema"/> is a fingerprint of
-/// them that the handshake compares. A class with a constructor without parameters is written as the properties it
-/// can set; one without as the properties its constructor takes by name. Platforms, constraints and the short platform
-/// names have neither, and are written as <see cref="Dsl.Common.PlatformWire"/> writes them.
+/// them, and of the layout of the protocol's messages, that the handshake compares. A class with a constructor without
+/// parameters is written as the properties it can set; one without as the properties its constructor takes by name.
+/// Platforms, constraints and the short platform names have neither, and are written as
+/// <see cref="Dsl.Common.PlatformWire"/> writes them.
 /// </remarks>
 internal static class DslValueCodec
 {
@@ -57,7 +58,10 @@ internal static class DslValueCodec
     private static readonly ConcurrentDictionary<Type, Shape> Shapes = new();
     private static readonly Lazy<string> SchemaValue = new(ComputeSchema);
 
-    /// <summary>A fingerprint of every type the codec may carry; both sides must have the same.</summary>
+    /// <summary>
+    /// A fingerprint of every type the codec may carry and of <see cref="PluginHostProtocol.Layout"/>; both sides must
+    /// have the same.
+    /// </summary>
     public static string Schema => SchemaValue.Value;
 
     /// <summary>Encodes <paramref name="value"/>, which must fit <paramref name="declared"/>.</summary>
@@ -440,7 +444,7 @@ internal static class DslValueCodec
 
     private static string ComputeSchema()
     {
-        var text = new StringBuilder();
+        var text = new StringBuilder(PluginHostProtocol.Layout());
         foreach (var assembly in Allowed)
         {
             text.Append(assembly.GetName().Name).Append(' ').Append(assembly.GetName().Version).Append('\n');

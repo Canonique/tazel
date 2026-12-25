@@ -56,9 +56,9 @@ Linux (`linux-x64`, `linux-arm64`, and `linux-musl-x64`, `linux-musl-arm64` for 
 (`osx-arm64`, `osx-x64`) and Windows (`win-x64`, `win-arm64`), and a `.sha256sums` file to check them against:
 
 ```text
-sha256sum --check --ignore-missing tazel-0.8.2.sha256sums
-tar -xJf tazel-0.8.2-linux-x64.tar.xz
-tazel-0.8.2-linux-x64/tazel version
+sha256sum --check --ignore-missing tazel-0.8.3.sha256sums
+tar -xJf tazel-0.8.3-linux-x64.tar.xz
+tazel-0.8.3-linux-x64/tazel version
 ```
 
 Put the unpacked directory on `PATH`. On Windows, unpack the `.zip` and run `tazel.exe`.

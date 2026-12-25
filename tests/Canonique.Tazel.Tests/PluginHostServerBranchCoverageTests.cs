@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 extern alias pluginhost;
@@ -19,6 +20,7 @@ using PhEvalReq = pluginhost::Canonique.Tazel.PluginHost.EvaluateRequest;
 using PhFailureKind = pluginhost::Canonique.Tazel.PluginHost.FailureKind;
 using PhHello = pluginhost::Canonique.Tazel.PluginHost.HelloMessage;
 using PhKind = pluginhost::Canonique.Tazel.PluginHost.PluginHostMessageKind;
+using PhKnown = pluginhost::Canonique.Tazel.PluginHost.KnownSetting;
 using PhLoadReq = pluginhost::Canonique.Tazel.PluginHost.LoadPluginRequest;
 using PhProgram = pluginhost::Canonique.Tazel.PluginHost.Program;
 using PhProto = pluginhost::Canonique.Tazel.PluginHost.PluginHostProtocol;
@@ -230,6 +232,26 @@ public sealed class PluginHostServerBranchCoverageTests
             await HandshakeOkAsync(client, ct);
             client.Socket.Shutdown(SocketShutdown.Send);
             Assert.Equal(0, await serverTask);
+        }, ct);
+    }
+
+    [Fact]
+    public async Task ABuildSettingThatDoesNotFitItsKindIsRefusedByTheWorker()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await RunSingleAsync(async (client, serverTask) =>
+        {
+            await HandshakeOkAsync(client, ct);
+            var known = new PhKnown("//:x", Canonique.Tazel.Dsl.Build.Prelude.BuildSettingKind.Int, ["many"], "BUILD.csx:1");
+            await PhProto.WriteAsync(client, PhKind.Evaluate, 1, PhProto.Encode(new PhEvalReq(
+                PhScriptKind.Build, "BUILD.csx", "", [], PlatformWire.Encode(Platform.LinuxAmd64), 0, [], [], [known])), ct);
+
+            var reply = await PhProto.ReadAsync(client, ct);
+
+            Assert.Equal(PhKind.Failed, reply!.Value.Kind);
+            Assert.Contains("//:x", PhProto.DecodeFailed(reply.Value.Body).Message, StringComparison.Ordinal);
+            client.Socket.Shutdown(SocketShutdown.Send);
+            await serverTask;
         }, ct);
     }
 

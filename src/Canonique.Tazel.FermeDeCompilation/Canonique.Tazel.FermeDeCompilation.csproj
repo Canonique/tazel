@@ -15,6 +15,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <!-- Not Grpc.AspNetCore: it adds a client factory whose libraries would ship beside those of ASP.NET Core. -->
     <PackageReference Include="Grpc.AspNetCore.Server" />
+    <PackageReference Include="Canonique.LibZstd.NET" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
   <ItemGroup>

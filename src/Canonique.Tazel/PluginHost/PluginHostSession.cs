@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -183,7 +184,10 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(build);
         var request = new EvaluateRequest(ScriptKind.Build, shown, scope.PackagePath, image, PlatformWire.Encode(build.Platform), (int)build.Mode,
-            Plugins.Select(plugin => plugin.Id).ToList(), build.SettingsRegistry.AllWireEntries(), scope.Repository);
+            Plugins.Select(plugin => plugin.Id).ToList(), build.SettingsRegistry.Overrides,
+            build.SettingsRegistry.Declared.Values.Select(setting => new KnownSetting(setting.Label, setting.Kind,
+                BuildSettingsRegistry.ToTexts(setting.Kind, setting.EffectiveValue), setting.Place)).ToList(),
+            scope.Repository);
         var reply = await EvaluateAsync(request, environment, cancel).ConfigureAwait(false);
         if (reply.ModuleGlobals.Length != 0)
         {
@@ -248,12 +252,43 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
             scope.Definitions.Add(new DefinitionDeclaration(definition.Name, value, scope.File, definition.Line));
         }
 
+        foreach (var setting in reply.Settings ?? [])
+        {
+            Declare(setting, shown, scope, build.SettingsRegistry);
+        }
+
         if (evaluation.Steps.Count > 0)
         {
             lock (_journal)
             {
                 _journal.Add(evaluation);
             }
+        }
+    }
+
+    // What the worker says a file declared is taken as a declaration of that file: a setting of its package, with a
+    // default that fits, and its value worked out here from the command line of this Tazel.
+    private static void Declare(DeclaredSetting setting, string shown, DeclarationScope scope, BuildSettingsRegistry registry)
+    {
+        var (name, kind) = (setting.Name, setting.Kind);
+        var value = BuildSettingsRegistry.FromTexts(kind, setting.Default);
+        if (!BuildSettingsRegistry.IsValidSettingName(name) || value is null ||
+            (setting.Allowed is not null && kind != BuildSettingKind.String) ||
+            ((setting.Min ?? setting.Max) is not null && kind != BuildSettingKind.Int))
+        {
+            throw new PluginHostException($"{shown}: tazel-plugin-host declared the build setting '{name}', which Tazel does not take");
+        }
+
+        try
+        {
+            var (label, place) = (scope.CanonicalLabelOf(name), scope.Place(setting.Line));
+            scope.ClaimSetting(name, setting.Line);
+            BuildSettingsRegistry.ValidateDefault(label, kind, value, setting.Allowed, setting.Min, setting.Max, place);
+            registry.Declare(label, kind, value, setting.Allowed, setting.Min, setting.Max, place);
+        }
+        catch (DslException error)
+        {
+            throw new PluginHostException($"{shown}: tazel-plugin-host declared a build setting Tazel does not take: {error.Message}", error);
         }
     }
 
@@ -329,6 +364,10 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
             var body = await connection.RequestAsync(PluginHostMessageKind.Evaluate, PluginHostProtocol.Encode(request),
                 PluginHostMessageKind.Evaluated, new EvaluateObserver(environment), RequestTimeout, cancel).ConfigureAwait(false);
             return PluginHostProtocol.DecodeEvaluated(body);
+        }
+        catch (PluginHostFailure error) when (error.Kind == FailureKind.CommandLine)
+        {
+            throw new BuildSettingCliException(error.Message, error);
         }
         catch (PluginHostFailure error)
         {
