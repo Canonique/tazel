@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.MicroVM;
@@ -25,12 +26,16 @@ internal sealed class MicroVMRunner(MicroVMFiles files, MicroVMSize size) : IAct
     public async Task<int> RunAsync(ActionCommand command, Stream output, Stream errors, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(command);
+        var working = command.Working.Length == 0 ? GuestDirectory : $"{GuestDirectory}/{command.Working}";
         var sandbox = await Sandbox.StartAsync(files, [new(command.Directory, ReadOnly: false) { GuestPath = GuestDirectory }], size, cancel)
             .ConfigureAwait(false);
         await using (sandbox.ConfigureAwait(false))
         {
-            var working = command.Working.Length == 0 ? GuestDirectory : $"{GuestDirectory}/{command.Working}";
-            return await sandbox.RunAsync(command.Arguments, command.Environment, working, output, errors, cancel).ConfigureAwait(false);
+            return await sandbox.RunAsync([ProgramOf(command.Arguments[0], working), .. command.Arguments.Skip(1)], command.Environment, working, output, errors, cancel).ConfigureAwait(false);
         }
     }
+
+    // The API takes a relative path from the working directory; the guest, from the directory its agent runs in.
+    private static string ProgramOf(string program, string working) =>
+        program.Contains('/', StringComparison.Ordinal) && !program.StartsWith('/') ? $"{working}/{program}" : program;
 }
