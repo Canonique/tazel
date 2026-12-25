@@ -1,0 +1,287 @@
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Buffers;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+using Canonique.Tazel.Reapi;
+
+namespace Canonique.Tazel.Worker;
+
+/// <summary>Writes the blob of a digest to a stream; false when the Ferme lacks it.</summary>
+internal delegate Task<bool> FetchBlob(Digest digest, Stream destination, CancellationToken cancel);
+
+/// <summary>
+/// The blobs a worker keeps between actions, so it fetches a compiler or a header once. Each is a file named by its hash
+/// below <c>directory</c>; the least recently used go when there are more than <c>maxBytes</c>. Actions get copies and
+/// never see this directory. A copy is hashed as it is made, so a blob that changed on the disk is fetched again and
+/// reaches no action.
+/// </summary>
+internal sealed class InputCache : IInputSource, IDisposable
+{
+    private const int BufferSize = 128 * 1024;
+    private const string PartialSuffix = ".partial";
+    private const int MaxAttempts = 3;
+
+    private readonly string _directory;
+    private readonly long _maxBytes;
+    private readonly FetchBlob _fetch;
+    private readonly ConcurrentDictionary<Digest, Lazy<Task>> _fetching = new();
+    private readonly CancellationTokenSource _closing = new();
+    private readonly System.Threading.Lock _lock = new();
+    private readonly Dictionary<Digest, LinkedListNode<Digest>> _known = [];
+    private readonly LinkedList<Digest> _byUse = [];
+    private long _bytes;
+    private long _partials;
+
+    /// <summary>Opens the cache, with what an earlier worker left in it.</summary>
+    /// <param name="directory">Where it is; no other worker may use it at the same time.</param>
+    /// <param name="maxBytes">How much it keeps. One larger blob is kept until the next comes.</param>
+    /// <param name="fetch">Where a missing blob comes from.</param>
+    public InputCache(string directory, long maxBytes, FetchBlob fetch)
+    {
+        ArgumentNullException.ThrowIfNull(fetch);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+        (_directory, _maxBytes, _fetch) = (Directory.CreateDirectory(directory).FullName, maxBytes, fetch);
+        foreach (var file in new DirectoryInfo(_directory).EnumerateFiles().OrderBy(file => file.LastWriteTimeUtc).ToList())
+        {
+            if (Digest.IsHash(file.Name))
+            {
+                Add(new Digest(file.Name, file.Length));
+            }
+            else if (file.Name.EndsWith(PartialSuffix, StringComparison.Ordinal))
+            {
+                file.Delete();
+            }
+        }
+
+        Trim(keep: null);
+    }
+
+    /// <summary>The bytes it holds.</summary>
+    public long Bytes
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _bytes;
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    public async Task<byte[]> ReadAsync(Digest digest, CancellationToken cancel)
+    {
+        // Only messages are read whole, and none is larger than what a call carries.
+        if (digest.Size > GrpcChannel.MaxReceiveMessage)
+        {
+            throw new ActionException(GrpcStatusCode.InvalidArgument, $"{digest} is too large for a message of an action");
+        }
+
+        using var bytes = new MemoryStream((int)digest.Size);
+        await CopyAsync(digest, bytes, cancel).ConfigureAwait(false);
+        return bytes.ToArray();
+    }
+
+    /// <inheritdoc/>
+    public async Task CopyToAsync(Digest digest, string path, CancellationToken cancel)
+    {
+        var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 0);
+        await using (file.ConfigureAwait(false))
+        {
+            await CopyAsync(digest, file, cancel).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Stops what is being fetched.</summary>
+    public void Dispose()
+    {
+        _closing.Cancel();
+        _closing.Dispose();
+    }
+
+    private async Task CopyAsync(Digest digest, Stream destination, CancellationToken cancel)
+    {
+        if (digest.Size == 0)
+        {
+            if (digest != Digest.Empty)
+            {
+                throw new ActionException(GrpcStatusCode.InvalidArgument, $"{digest} is not the digest of an empty file");
+            }
+
+            return;
+        }
+
+        // The second time for a blob that went, or turned out to be spoilt, between its arrival and the copy.
+        for (var attempt = 1; attempt <= MaxAttempts; attempt++)
+        {
+            await FetchAsync(digest, cancel).ConfigureAwait(false);
+            // What an earlier attempt wrote is not the blob.
+            destination.SetLength(0);
+            if (await CopyCheckedAsync(digest, destination, cancel).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            Forget(digest);
+        }
+
+        throw new ActionException(GrpcStatusCode.Internal, $"the worker cannot keep {digest}: what it reads back is something else");
+    }
+
+    // Once for all who want it now; one who gives up does not stop it for the others.
+    private async Task FetchAsync(Digest digest, CancellationToken cancel)
+    {
+        if (Use(digest))
+        {
+            return;
+        }
+
+        var fetch = _fetching.GetOrAdd(digest, wanted => new Lazy<Task>(() => Task.Run(() => FetchNowAsync(wanted, _closing.Token))));
+        await fetch.Value.WaitAsync(cancel).ConfigureAwait(false);
+    }
+
+    private async Task FetchNowAsync(Digest digest, CancellationToken cancel)
+    {
+        var partial = Path.Combine(_directory, $"{Interlocked.Increment(ref _partials)}{PartialSuffix}");
+        try
+        {
+            // It may have come between the look and here.
+            if (Use(digest))
+            {
+                return;
+            }
+
+            var file = new FileStream(partial, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, BufferSize);
+            await using (file.ConfigureAwait(false))
+            {
+                if (!await _fetch(digest, file, cancel).ConfigureAwait(false))
+                {
+                    throw new ActionException(GrpcStatusCode.FailedPrecondition, $"the Ferme does not have {digest}, which the action needs");
+                }
+
+                file.Position = 0;
+                if (file.Length != digest.Size ||
+                    Convert.ToHexStringLower(await SHA256.HashDataAsync(file, cancel).ConfigureAwait(false)) != digest.Hash)
+                {
+                    throw new ActionException(GrpcStatusCode.Unavailable, $"what came for {digest} is something else");
+                }
+            }
+
+            File.Move(partial, PathOf(digest), overwrite: true);
+            Add(digest);
+            Trim(keep: digest);
+        }
+        finally
+        {
+            File.Delete(partial);
+            _fetching.TryRemove(digest, out _);
+        }
+    }
+
+    // False when the file is gone or is not the blob. An open file stays readable when it is deleted meanwhile.
+    private async Task<bool> CopyCheckedAsync(Digest digest, Stream destination, CancellationToken cancel)
+    {
+        var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        try
+        {
+            var file = new FileStream(PathOf(digest), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
+            await using (file.ConfigureAwait(false))
+            {
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                int read;
+                while ((read = await file.ReadAsync(buffer, cancel).ConfigureAwait(false)) > 0)
+                {
+                    hash.AppendData(buffer, 0, read);
+                    await destination.WriteAsync(buffer.AsMemory(0, read), cancel).ConfigureAwait(false);
+                }
+
+                return Convert.ToHexStringLower(hash.GetHashAndReset()) == digest.Hash;
+            }
+        }
+        catch (FileNotFoundException)
+        {
+            return false;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private string PathOf(Digest digest) => Path.Combine(_directory, digest.Hash);
+
+    // The time is for the next worker, which reads the order from the files.
+    private bool Use(Digest digest)
+    {
+        lock (_lock)
+        {
+            if (!_known.TryGetValue(digest, out var node))
+            {
+                return false;
+            }
+
+            _byUse.Remove(node);
+            _byUse.AddLast(node);
+        }
+
+        try
+        {
+            File.SetLastWriteTimeUtc(PathOf(digest), DateTime.UtcNow);
+        }
+        catch (IOException)
+        {
+            // It is gone; the copy finds that out.
+        }
+
+        return true;
+    }
+
+    private void Add(Digest digest)
+    {
+        lock (_lock)
+        {
+            if (_known.TryAdd(digest, new LinkedListNode<Digest>(digest)))
+            {
+                _byUse.AddLast(_known[digest]);
+                _bytes += digest.Size;
+            }
+        }
+    }
+
+    private void Forget(Digest digest)
+    {
+        lock (_lock)
+        {
+            Remove(digest);
+        }
+    }
+
+    private void Trim(Digest? keep)
+    {
+        lock (_lock)
+        {
+            while (_bytes > _maxBytes && _byUse.First is { } oldest && oldest.Value != keep)
+            {
+                Remove(oldest.Value);
+            }
+        }
+    }
+
+    private void Remove(Digest digest)
+    {
+        if (_known.Remove(digest, out var node))
+        {
+            _byUse.Remove(node);
+            _bytes -= digest.Size;
+            File.Delete(PathOf(digest));
+        }
+    }
+}

@@ -181,7 +181,12 @@ internal sealed class GrpcChannel : IDisposable
         {
             return await call().ConfigureAwait(false);
         }
-        catch (RpcException error) when (!(error.StatusCode == StatusCode.Cancelled && cancel.IsCancellationRequested))
+        catch (RpcException error) when (error.StatusCode == StatusCode.Cancelled && cancel.IsCancellationRequested)
+        {
+            // gRPC gives the caller's own cancellation as a failed call.
+            throw new OperationCanceledException($"{method}: cancelled", error, cancel);
+        }
+        catch (RpcException error)
         {
             throw Translate(method, error);
         }
