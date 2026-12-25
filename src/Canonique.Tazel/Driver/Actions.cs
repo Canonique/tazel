@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -282,18 +283,43 @@ internal sealed class ActionCache(Digests digests, ActionStore store, bool enabl
 internal static class Depfiles
 {
     /// <summary>
+    /// The depfile <paramref name="text"/> with each input as <paramref name="map"/> gives it, and without those it gives
+    /// null for; its target stays.
+    /// </summary>
+    public static string Rewrite(string text, Func<string, string?> map)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(map);
+        var colon = Colon(text);
+        if (colon < 0)
+        {
+            return text;
+        }
+
+        var rewritten = new StringBuilder(text, 0, colon + 1, text.Length);
+        foreach (var input in Inputs(text).Select(map).OfType<string>())
+        {
+            rewritten.Append(" \\\n  ").Append(input.Replace("$", "$$", StringComparison.Ordinal).Replace(" ", "\\ ", StringComparison.Ordinal));
+        }
+
+        return rewritten.Append('\n').ToString();
+    }
+
+    // Where the colon after the target is; -1 for a text that is no depfile.
+    private static int Colon(string text)
+    {
+        var colon = text.IndexOf(": ", StringComparison.Ordinal);
+        return colon < 0 ? text.IndexOf(":\n", StringComparison.Ordinal) : colon;
+    }
+
+    /// <summary>
     /// The inputs a depfile names: the target, a colon, then the inputs, with <c>\ </c> for a space and a backslash at
     /// the end of a line to go on.
     /// </summary>
     public static IReadOnlyList<string> Inputs(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var colon = text.IndexOf(": ", StringComparison.Ordinal);
-        if (colon < 0)
-        {
-            colon = text.IndexOf(":\n", StringComparison.Ordinal);
-        }
-
+        var colon = Colon(text);
         if (colon < 0)
         {
             return [];

@@ -9,6 +9,11 @@
 - `tazel ferme worker` runs the actions of a Ferme de Compilation on another machine, and `execution: true` lets
   `tazel ferme serve` give them to its workers. Every action runs in a MicroVM of its own, without a network. Tokens have
   two more scopes: `execute` to have actions run, and `worker` to run them.
+- Actions whose compiler comes from a `Toolchain.Archive` run remotely, on a Ferme de Compilation or another REAPI
+  executor. The archive goes with them as inputs, so its paths on this machine are not sent. Only actions that brought
+  their own program did before, and so no compilation.
+- The dependency file of a remote run no longer names headers of the server's machine, such as its `/usr/include`. A build
+  stopped when this machine did not have them.
 - Several Tazels may fetch the MicroVM's files at the same time; one used to fail.
 - A call to a REAPI server that is cancelled, as Ctrl+C does, ends as a cancellation and no longer as a failed call.
 

@@ -111,9 +111,18 @@ tazel ferme worker --server grpcs://ferme.example.com:8980 --token-file /etc/taz
 A worker needs x86_64 Linux and what [the MicroVM needs](microvm.md#what-it-needs): KVM, virtiofsd and the image of the
 guest. It connects to the Ferme, so it needs no open port.
 
-Tazel sends an action to a Ferme only when its program is one of its inputs; those that run a compiler of this machine
-stay here ([#208](https://github.com/Canonique/tazel/issues/208) is about compilers from archives). Other clients of the
-API decide for themselves.
+Tazel sends an action to a Ferme, or to another executor of `Execution.Remote`, when its program is one of its inputs or
+comes from a [toolchain archive](project-files.md#toolchains). Actions that run a compiler of this machine, or name
+another of its paths, stay here; `--remote-required` says which they are. Other clients of the API decide for themselves.
+
+A toolchain archive goes with the actions that use it:
+
+- Its files are inputs below `.tazel-toolchains/<sha256>/`, and the command names them there. It is uploaded once; after
+  that a command only asks whether the server still has it.
+- What the archive does not bring, such as the headers and libraries of the C library, comes from the worker's `/usr`. Give
+  the toolchain a `Sysroot` in an archive to have the same ones everywhere.
+- A worker lays the whole archive out anew for each action. With a large one that takes longer than a small compilation,
+  so take an archive without the parts a build does not need, and give the worker a `max-size` well above its size.
 
 - **Every action has a MicroVM of its own**, started for it and gone after it. The command has no network. Of the machine
   it sees `/usr`, read-only, and its own directory, at `/tazel-action` on every worker. So the compilers of an action are
