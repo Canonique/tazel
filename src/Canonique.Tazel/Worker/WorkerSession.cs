@@ -114,6 +114,11 @@ internal sealed class WorkerSession(GrpcChannel channel, WorkerOffer offer, DoAc
         {
             throw GrpcChannel.Translate("Work", error);
         }
+        catch (InvalidOperationException error) when (!stop.IsCancellationRequested)
+        {
+            // A message for a call that ended just then.
+            throw new GrpcException(GrpcStatusCode.Unavailable, $"Work: {error.Message}", error);
+        }
         catch (Exception error) when (error is OperationCanceledException or RpcException && stop.IsCancellationRequested)
         {
             // Asked for.

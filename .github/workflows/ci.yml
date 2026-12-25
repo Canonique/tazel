@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+# SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 # SPDX-License-Identifier: MIT
 
 name: CI
@@ -227,6 +228,8 @@ jobs:
           --filter-class 'Canonique.Tazel.Tests.MicroVMProtocolTests'
           --filter-class 'Canonique.Tazel.Tests.MicroVMFilesTests'
           --filter-class 'Canonique.Tazel.Tests.MicroVMFetchTests'
+          --filter-class 'Canonique.Tazel.Tests.WorkerMicroVMTests'
+          --filter-class 'Canonique.Tazel.Tests.FermeWorkerCommandTests'
           --no-progress --coverlet --coverlet-output-format cobertura --results-directory artifacts/coverage
 
       # What starts and speaks to a MicroVM runs in no other job.

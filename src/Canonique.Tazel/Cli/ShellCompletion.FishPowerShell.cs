@@ -154,8 +154,8 @@ internal static class FishPowerShellCompletions
         AppendFishValueOption(sb, worker, "instance", null, "Instance name");
         AppendFishValueOption(sb, worker, "name", null, "Name of the worker");
         AppendFishValueOption(sb, worker, "slots", null, "Actions at once");
-        AppendFishValueOption(sb, worker, "memory", null, "MiB of an action");
-        AppendFishValueOption(sb, worker, "processors", null, "Processors of an action");
+        AppendFishValueOption(sb, worker, "microvm-memory", null, "MiB of an action");
+        AppendFishValueOption(sb, worker, "microvm-cpus", null, "Processors of an action");
         AppendFishValueOption(sb, worker, "properties", null, "What the worker offers besides");
         AppendFishValueOption(sb, worker, "max-size", null, "Size of the kept inputs");
         AppendFishValueOption(sb, worker, "min-free", null, "Space left on the disk");
@@ -284,7 +284,7 @@ internal static class FishPowerShellCompletions
                         'tool'             { $candidates += @('--output-dir', '-o'); if ($null -eq $subcmd) { $candidates += @('launch', 'create-wrapper') } }
                         'ignore'           { if ($null -eq $subcmd) { $candidates += @('create-from', 'validate', 'add', 'delete', 'del') } }
                         'toolchain'        { if ($null -eq $subcmd) { $candidates += @('list', 'which', 'doctor', 'fetch') } elseif ($subcmd -eq 'which') { $candidates += @('--platform', '--mode') } }
-                        'ferme'            { $candidates += @('--directory', '--options-file'); if ($null -eq $subcmd) { $candidates += @('serve', 'worker', 'token') } elseif ($subcmd -eq 'serve') { $candidates += @('--listen', '--certificate', '--certificate-key', '--anonymous', '--instance', '--max-size', '--max-blob-size', '--execution') } elseif ($subcmd -eq 'worker') { $candidates += @('--server', '--token-file', '--instance', '--name', '--slots', '--memory', '--processors', '--properties', '--max-size', '--min-free') } else { $candidates += @('create', 'list', 'revoke', '--scopes') } }
+                        'ferme'            { $candidates += @('--directory', '--options-file'); if ($null -eq $subcmd) { $candidates += @('serve', 'worker', 'token') } elseif ($subcmd -eq 'serve') { $candidates += @('--listen', '--certificate', '--certificate-key', '--anonymous', '--instance', '--max-size', '--max-blob-size', '--execution') } elseif ($subcmd -eq 'worker') { $candidates += @('--server', '--token-file', '--instance', '--name', '--slots', '--microvm-memory', '--microvm-cpus', '--properties', '--max-size', '--min-free') } else { $candidates += @('create', 'list', 'revoke', '--scopes') } }
                         'plugins'          { if ($null -eq $subcmd) { $candidates += @('trust', 'untrust', 'trusted') } elseif ($subcmd -eq 'trust') { $candidates += @('--allow-programs') } }
                         'doc'              { $candidates += @('--short', '--long'); if ($null -eq $subcmd) { $candidates += @({{docSubjects}}) } elseif ($subcmd -eq 'cli') { $candidates += @({{psCommands}}) } }
                         'modules'          { $candidates += @('--locked', '--frozen', '--offline', '--all-features', '--duplicates', '-d', '--invert', '-i', '--depth', '--path', '--format'); if ($null -eq $subcmd) { $candidates += @('graph', 'deps', 'explain', 'tidy', 'resolve', 'diff', 'merge', 'export', 'verify') } }

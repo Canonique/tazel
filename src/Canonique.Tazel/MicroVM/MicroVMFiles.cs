@@ -123,26 +123,35 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
         var name = $"tazel-microvm-{version}-x86_64.tazel.tar.xz";
         var url = $"https://github.com/Canonique/tazel/releases/download/tazel-{version}/{name}";
         status($"fetching the MicroVM image {name}");
-        var downloads = directory + ".download";
-        Directory.CreateDirectory(downloads);
-        var archive = Path.Combine(downloads, name);
-        var sums = await DownloadAsync(url + ".sha256sums", archive + ".sha256sums", network, cancel).ConfigureAwait(false);
-        await DownloadAsync(url, archive, network, cancel).ConfigureAwait(false);
-        var expected = Sha256Sums.SumFor(await File.ReadAllTextAsync(sums, cancel).ConfigureAwait(false), name, url + ".sha256sums");
-        if (expected is null || !string.Equals(Sha256Sums.Sha256(archive), expected, StringComparison.Ordinal))
+        // A name of its own: another Tazel may fetch the same at the same time, and whoever is first is right.
+        var own = $"{directory}.{Guid.NewGuid():N}";
+        try
         {
-            throw new MicroVMException($"{url} does not match its .sha256sums");
-        }
+            var archive = Path.Combine(Directory.CreateDirectory(own).FullName, name);
+            var sums = await DownloadAsync(url + ".sha256sums", archive + ".sha256sums", network, cancel).ConfigureAwait(false);
+            await DownloadAsync(url, archive, network, cancel).ConfigureAwait(false);
+            var expected = Sha256Sums.SumFor(await File.ReadAllTextAsync(sums, cancel).ConfigureAwait(false), name, url + ".sha256sums");
+            if (expected is null || !string.Equals(Sha256Sums.Sha256(archive), expected, StringComparison.Ordinal))
+            {
+                throw new MicroVMException($"{url} does not match its .sha256sums");
+            }
 
-        var root = ModuleArchive.Unpack(archive, directory + ".partial", "vmlinux");
-        if (Directory.Exists(directory))
+            var root = ModuleArchive.Unpack(archive, Path.Combine(own, "unpacked"), "vmlinux");
+            try
+            {
+                Directory.Move(root, directory);
+            }
+            catch (IOException) when (File.Exists(Path.Combine(directory, "SHA256SUMS")))
+            {
+                // Another was first; the caller checks what it left like any other.
+            }
+
+            return directory;
+        }
+        finally
         {
-            Directory.Delete(directory, recursive: true);
+            Directory.Delete(own, recursive: true);
         }
-
-        Directory.Move(root, directory);
-        Directory.Delete(downloads, recursive: true);
-        return directory;
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("linux")]
@@ -158,17 +167,24 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
         status($"fetching Cloud Hypervisor {MonitorVersion}");
         Directory.CreateDirectory(directory);
         var url = $"https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/{MonitorVersion}/cloud-hypervisor-static";
-        await DownloadAsync(url, path + ".partial", network, cancel).ConfigureAwait(false);
-        var actual = Sha256Sums.Sha256(path + ".partial");
-        if (actual != MonitorSha256)
+        var partial = $"{path}.{Guid.NewGuid():N}.partial";
+        try
         {
-            File.Delete(path + ".partial");
-            throw new MicroVMException($"{url} has the SHA-256 {actual}, not that of Cloud Hypervisor {MonitorVersion}");
-        }
+            await DownloadAsync(url, partial, network, cancel).ConfigureAwait(false);
+            var actual = Sha256Sums.Sha256(partial);
+            if (actual != MonitorSha256)
+            {
+                throw new MicroVMException($"{url} has the SHA-256 {actual}, not that of Cloud Hypervisor {MonitorVersion}");
+            }
 
-        File.SetUnixFileMode(path + ".partial", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        File.Move(path + ".partial", path, overwrite: true);
-        return path;
+            File.SetUnixFileMode(partial, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            File.Move(partial, path, overwrite: true);
+            return path;
+        }
+        finally
+        {
+            File.Delete(partial);
+        }
     }
 
     private static async Task<string> DownloadAsync(string url, string path, HttpMessageHandler? network, CancellationToken cancel)

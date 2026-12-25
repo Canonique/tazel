@@ -37,12 +37,13 @@ internal sealed class InputCache : IInputSource, IDisposable
     private readonly System.Threading.Lock _lock = new();
     private readonly Dictionary<Digest, LinkedListNode<Digest>> _known = [];
     private readonly LinkedList<Digest> _byUse = [];
+    private readonly Dictionary<Digest, int> _copying = [];
     private long _bytes;
     private long _partials;
 
     /// <summary>Opens the cache, with what an earlier worker left in it.</summary>
     /// <param name="directory">Where it is; no other worker may use it at the same time.</param>
-    /// <param name="maxBytes">How much it keeps. One larger blob is kept until the next comes.</param>
+    /// <param name="maxBytes">How much it keeps. It holds more only while actions are given what does not fit.</param>
     /// <param name="fetch">Where a missing blob comes from.</param>
     public InputCache(string directory, long maxBytes, FetchBlob fetch)
     {
@@ -61,7 +62,7 @@ internal sealed class InputCache : IInputSource, IDisposable
             }
         }
 
-        Trim(keep: null);
+        Trim();
     }
 
     /// <summary>The bytes it holds.</summary>
@@ -119,21 +120,41 @@ internal sealed class InputCache : IInputSource, IDisposable
             return;
         }
 
-        // The second time for a blob that went, or turned out to be spoilt, between its arrival and the copy.
-        for (var attempt = 1; attempt <= MaxAttempts; attempt++)
+        lock (_lock)
         {
-            await FetchAsync(digest, cancel).ConfigureAwait(false);
-            // What an earlier attempt wrote is not the blob.
-            destination.SetLength(0);
-            if (await CopyCheckedAsync(digest, destination, cancel).ConfigureAwait(false))
-            {
-                return;
-            }
-
-            Forget(digest);
+            _copying[digest] = _copying.GetValueOrDefault(digest) + 1;
         }
 
-        throw new ActionException(GrpcStatusCode.Internal, $"the worker cannot keep {digest}: what it reads back is something else");
+        try
+        {
+            // Again for one that turned out to be spoilt on the disk.
+            for (var attempt = 1; attempt <= MaxAttempts; attempt++)
+            {
+                await FetchAsync(digest, cancel).ConfigureAwait(false);
+                // What an earlier attempt wrote is not the blob.
+                destination.SetLength(0);
+                if (await CopyCheckedAsync(digest, destination, cancel).ConfigureAwait(false))
+                {
+                    return;
+                }
+
+                Forget(digest);
+            }
+
+            throw new ActionException(GrpcStatusCode.Internal, $"the worker cannot keep {digest}: what it reads back is something else");
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                if (--_copying[digest] == 0)
+                {
+                    _copying.Remove(digest);
+                }
+            }
+
+            Trim();
+        }
     }
 
     // Once for all who want it now; one who gives up does not stop it for the others.
@@ -177,7 +198,7 @@ internal sealed class InputCache : IInputSource, IDisposable
 
             File.Move(partial, PathOf(digest), overwrite: true);
             Add(digest);
-            Trim(keep: digest);
+            Trim();
         }
         finally
         {
@@ -264,13 +285,20 @@ internal sealed class InputCache : IInputSource, IDisposable
         }
     }
 
-    private void Trim(Digest? keep)
+    // The oldest go first, but none that is being copied.
+    private void Trim()
     {
         lock (_lock)
         {
-            while (_bytes > _maxBytes && _byUse.First is { } oldest && oldest.Value != keep)
+            for (var node = _byUse.First; node is not null && _bytes > _maxBytes;)
             {
-                Remove(oldest.Value);
+                var next = node.Next;
+                if (!_copying.ContainsKey(node.Value))
+                {
+                    Remove(node.Value);
+                }
+
+                node = next;
             }
         }
     }

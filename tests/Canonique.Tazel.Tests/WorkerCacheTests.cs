@@ -125,10 +125,22 @@ public sealed class WorkerCacheTests : IDisposable
         Assert.Equal(800, cache.Bytes);
         Assert.Equal(new[] { a.Hash, c.Hash }.Order(), Directory.EnumerateFiles(Kept).Select(Path.GetFileName).Order());
 
-        // One that is larger than all is used all the same.
+        // One that is larger than all is used all the same, and not kept.
         var large = Add(4, 5000);
         Assert.Equal(_ferme[large], await CopyAsync(cache, large));
-        Assert.Equal(5000, cache.Bytes);
+        Assert.True(cache.Bytes <= 1000);
+        Assert.False(File.Exists(Path.Combine(Kept, large.Hash)));
+    }
+
+    [Fact]
+    public async Task ManyCopiesAtOnceDoNotPushEachOtherOut()
+    {
+        var all = Enumerable.Range(1, 40).Select(i => Add((byte)i, 1000)).ToList();
+        using var cache = Open(max: 0);
+        var copies = await Task.WhenAll(all.Concat(all).Select(digest => CopyAsync(cache, digest)));
+        Assert.All(all.Concat(all).Zip(copies), pair => Assert.Equal(_ferme[pair.First], pair.Second));
+        Assert.Equal(0, cache.Bytes);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Kept));
     }
 
     [Fact]

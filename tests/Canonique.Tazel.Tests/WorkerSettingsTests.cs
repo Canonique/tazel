@@ -44,7 +44,7 @@ public sealed class WorkerSettingsTests : IDisposable
     [Fact]
     public void EverythingCanBeGiven()
     {
-        var settings = From("server=grpc+unix:///run/f.sock token-file=/t instance=main name=w.1 slots=3 memory=512 processors=2 properties=gcc=16,pool=large,pool=a=b directory=/d max-size=5G min-free=0");
+        var settings = From("server=grpc+unix:///run/f.sock token-file=/t instance=main name=w.1 slots=3 microvm-memory=512 microvm-cpus=2 properties=gcc=16,pool=large,pool=a=b directory=/d max-size=5G min-free=0");
         Assert.Equal(("main", "w.1", 3, new MicroVMSize(512, 2), "/d", 5L << 30, 0L),
             (settings.Instance, settings.Offer.Name, settings.Offer.Slots, settings.Size, settings.Directory, settings.MaxCacheBytes, settings.MinFreeBytes));
         Assert.Equal([new("gcc", "16"), new("pool", "large"), new KeyValuePair<string, string>("pool", "a=b")], settings.Offer.Properties.Skip(2));
@@ -61,9 +61,9 @@ public sealed class WorkerSettingsTests : IDisposable
     [InlineData(Needed + " name=", "name: '' is not")]
     [InlineData(Needed + " slots=0", "slots: '0' is not a whole number from 1 to 1024")]
     [InlineData(Needed + " slots=two", "slots: 'two'")]
-    [InlineData(Needed + " memory=128", "memory: '128' is not a whole number from 256")]
-    [InlineData(Needed + " memory=32768", "more than this machine has: 16384 MiB and 8 processors")]
-    [InlineData(Needed + " processors=9", "more than this machine has")]
+    [InlineData(Needed + " microvm-memory=128", "microvm-memory: '128' is not a whole number from 256")]
+    [InlineData(Needed + " microvm-memory=32768", "more than this machine has: 16384 MiB and 8 processors")]
+    [InlineData(Needed + " microvm-cpus=9", "more than this machine has")]
     [InlineData(Needed + " properties=gcc", "properties: 'gcc' is not name=value")]
     [InlineData(Needed + " properties==x", "properties: '=x' is not name=value")]
     [InlineData(Needed + " max-size=5X", "max-size: '5X' is not a size")]

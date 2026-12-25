@@ -108,7 +108,12 @@ tazel ferme token create builder1 --scopes worker      # at the Ferme; put the t
 tazel ferme worker --server grpcs://ferme.example.com:8980 --token-file /etc/tazel/worker-token
 ```
 
-A worker needs x86_64 Linux with KVM and virtiofsd. It connects to the Ferme, so it needs no open port.
+A worker needs x86_64 Linux and what [the MicroVM needs](microvm.md#what-it-needs): KVM, virtiofsd and the image of the
+guest. It connects to the Ferme, so it needs no open port.
+
+Tazel sends an action to a Ferme only when its program is one of its inputs; those that run a compiler of this machine
+stay here ([#208](https://github.com/Canonique/tazel/issues/208) is about compilers from archives). Other clients of the
+API decide for themselves.
 
 - **Every action has a MicroVM of its own**, started for it and gone after it. The command has no network. Of the machine
   it sees `/usr`, read-only, and its own directory, at `/tazel-action` on every worker. So the compilers of an action are
@@ -133,7 +138,7 @@ Its settings stand in `$TAZEL_HOME/User/ferme_worker_options.txt`, written like 
 | `instance` | the instance name of the Ferme | none |
 | `name` | what the worker is called; it stands in the results it makes | the name of the machine |
 | `slots` | how many actions run at once | as many as fit, with a quarter of the memory left over |
-| `memory`, `processors` | what each action gets, in MiB and processors | `2048`, `1` |
+| `microvm-memory`, `microvm-cpus` | what each action gets, in MiB and processors | `2048`, `1` |
 | `properties` | what it offers besides `OSFamily=linux` and `ISA=x86-64`, such as `"gcc=16,pool=large"` | none |
 | `directory` | where inputs are kept and actions run | `$TAZEL_HOME/FermeWorker` |
 | `max-size` | how much of the inputs it keeps between actions | `10G` |

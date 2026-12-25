@@ -301,9 +301,16 @@ public sealed class FermeExecutionTests : IAsyncDisposable
         var clock = new Clock();
         await StartAsync(clock: clock);
         var silent = await WorkerAsync("silent", 1);
-        // The server looks at its clock by itself, every second.
-        clock.Advance(TimeSpan.FromSeconds(31));
-        Assert.Equal(StatusCode.DeadlineExceeded, await CodeAsync(silent.NextAsync()));
+        var ended = CodeAsync(silent.NextAsync());
+        // The server looks at its clock by itself, every second. It counts from when it knows the worker, which is after
+        // it welcomed it, so one step may come too early.
+        while (!ended.IsCompleted)
+        {
+            clock.Advance(TimeSpan.FromSeconds(31));
+            await Task.WhenAny(ended, Task.Delay(200, Cancel));
+        }
+
+        Assert.Equal(StatusCode.DeadlineExceeded, await ended);
     }
 
     [Fact]

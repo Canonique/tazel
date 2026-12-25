@@ -42,8 +42,8 @@ internal sealed record WorkerSettings(
     public static WorkerSettings From(IReadOnlyDictionary<string, string> values, string home, string machineName, int processors, long memoryMiB)
     {
         ArgumentNullException.ThrowIfNull(values);
-        var memory = Number("memory", DefaultMemoryMiB, MinMemoryMiB, 1 << 20);
-        var perAction = Number("processors", 1, 1, 256);
+        var memory = Number("microvm-memory", DefaultMemoryMiB, MinMemoryMiB, 1 << 20);
+        var perAction = Number("microvm-cpus", 1, 1, 256);
         if (memory > memoryMiB || perAction > processors)
         {
             throw new CommandLineException(

@@ -94,7 +94,8 @@ public sealed class WorkerTests : IAsyncLifetime
     {
         var settings = new FermeSettings
         {
-            Directory = Path.Combine(_root, "ferme"), Limits = new StoreLimits(1 << 26, 1 << 24, 0),
+            Directory = Path.Combine(_root, "ferme"),
+            Limits = new StoreLimits(1 << 26, 1 << 24, 0),
             Execution = new SchedulerSettings { LeaseTime = TimeSpan.FromSeconds(3), AbandonAfter = TimeSpan.FromSeconds(1) },
         };
         _store = FermeStore.Open(settings.Directory, settings.Limits);
@@ -148,7 +149,8 @@ public sealed class WorkerTests : IAsyncLifetime
         root ??= new Re.Directory { Files = { new Re.FileNode { Name = "in.txt", Digest = input.Digest.ToMessage() } } };
         var action = new Re.Action
         {
-            CommandDigest = Digest.Of(command.ToByteArray()).ToMessage(), InputRootDigest = Digest.Of(root.ToByteArray()).ToMessage(),
+            CommandDigest = Digest.Of(command.ToByteArray()).ToMessage(),
+            InputRootDigest = Digest.Of(root.ToByteArray()).ToMessage(),
             Timeout = timeout?.ToDuration(),
         };
         await client.UploadAsync([input, Blob.Of(command.ToByteArray()), Blob.Of(root.ToByteArray()), Blob.Of(action.ToByteArray())], Cancel);

@@ -571,9 +571,9 @@ internal static class Help
             tazel ferme serve --listen <address> [--certificate <file> --certificate-key <file>] [--directory <directory>]
                               [--anonymous <scopes>] [--instance <name>] [--max-size <size>] [--max-blob-size <size>]
                               [--execution true]
-            tazel ferme worker --server <address> --token-file <file> [--name <name>] [--slots <count>] [--memory <MiB>]
-                               [--processors <count>] [--properties <name=value,...>] [--directory <directory>]
-                               [--instance <name>] [--max-size <size>] [--min-free <size>]
+            tazel ferme worker --server <address> --token-file <file> [--name <name>] [--slots <count>]
+                               [--microvm-memory <MiB>] [--microvm-cpus <count>] [--properties <name=value,...>]
+                               [--directory <directory>] [--instance <name>] [--max-size <size>] [--min-free <size>]
             tazel ferme token create <name> [--scopes <scope>[,<scope>...]]
             tazel ferme token list
             tazel ferme token revoke <name>
@@ -606,7 +606,7 @@ internal static class Help
               --token-file <file>       the file with its token, which only you may read
               --name <name>             what it is called; default: the name of the machine
               --slots <count>           how many actions run at once; default: as many as the machine has room for
-              --memory <MiB>, --processors <count>
+              --microvm-memory <MiB>, --microvm-cpus <count>
                                         what each action gets; default: 2048 and 1
               --properties <name=value,...>
                                         what it offers besides OSFamily=linux and ISA=x86-64; an action runs only where

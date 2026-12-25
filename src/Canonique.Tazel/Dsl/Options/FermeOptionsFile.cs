@@ -30,7 +30,7 @@ internal sealed class FermeOptionsFile
 
     /// <summary>Of a worker. It has a file of its own, since one machine may be both.</summary>
     public static FermeOptionsFile Worker { get; } = new("ferme_worker_options.txt",
-        ["server", "token-file", "instance", "name", "slots", "memory", "processors", "properties", "directory", "max-size", "min-free"],
+        ["server", "token-file", "instance", "name", "slots", "microvm-memory", "microvm-cpus", "properties", "directory", "max-size", "min-free"],
         ["token-file", "directory"]);
 
     /// <summary>The name of the file.</summary>

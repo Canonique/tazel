@@ -18,8 +18,11 @@ when it is in no module) at the same path, writable, and the host's `/usr`, read
 of the host; nothing else of the host is visible. Commands get `PATH`, `HOME=/root`, `TMPDIR=/tmp` and
 `LANG=C.UTF-8`, and none of the host's environment. A shell step, `s("...")`, goes to the guest's `/bin/sh`.
 
-Builds, tests and plugins do not run in the MicroVM, so a sandbox asked for stops them; `microvm-network: true` is
-refused, as the MicroVM has no network.
+A [worker of a Ferme de Compilation](ferme.md#workers) runs every action in a MicroVM of its own, with the action's
+directory at `/tazel-action` in the place of the module.
+
+Builds, tests and plugins on this machine do not run in the MicroVM, so a sandbox asked for stops them;
+`microvm-network: true` is refused, as the MicroVM has no network.
 
 ## What it needs
 
