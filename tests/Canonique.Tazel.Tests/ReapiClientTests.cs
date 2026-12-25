@@ -768,6 +768,109 @@ public sealed class ReapiClientTests : IAsyncLifetime
         await Assert.ThrowsAsync<RemoteRequiredException>(() => Executor([], required: true).RunAsync(workspace.Action(), false, Cancel));
     }
 
+    // An archive of one program, and an action that runs it.
+    private static (BuildAction Action, string Store, Digest Program) WithToolchain(Workspace workspace, string description = "compile a.c")
+    {
+        var store = System.IO.Path.Combine(workspace.Root, "store");
+        var sha256 = new string('c', 64);
+        workspace.Write($"store/{sha256}/tool-1/cc", "#!/bin/sh\n# of an archive\n");
+        workspace.Write($"store/{sha256}/.tazel-complete", "tool-1");
+        var plain = workspace.Action(description);
+        return (new BuildAction
+        {
+            Description = description, Command = [System.IO.Path.Combine(store, sha256, "tool-1", "cc"), "-c", "src/a.c", "-o", "out/a.o"],
+            Directory = plain.Directory, Inputs = ["src/a.c"], Outputs = plain.Outputs, Depfile = plain.Depfile,
+        }, store, Digest.Of("#!/bin/sh\n# of an archive\n"u8));
+    }
+
+    [Fact]
+    public async Task AToolchainIsAskedForOnceAndAgainOnlyWhenARunFails()
+    {
+        using var workspace = new Workspace();
+        var (action, store, program) = WithToolchain(workspace);
+        _server.ExecuteResult = () => ResultWith(Encoding.UTF8.GetBytes("ELF object"));
+        var executor = new RemoteExecution(Client(), new Digests(), _ => { }, true, Platform.LinuxAmd64, toolchainStore: store);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(0, (await executor.RunAsync(action, false, Cancel)).Result!.ExitCode);
+        }
+
+        Assert.Single(_server.Asked, program);
+
+        // The server drops it: the run fails, it is stored again, and the action runs after all.
+        Assert.True(_server.Blobs.Remove(program, out _));
+        _server.ExecuteResult = () => _server.Blobs.ContainsKey(program)
+            ? ResultWith(Encoding.UTF8.GetBytes("ELF object"))
+            : throw new RpcException(new Status(StatusCode.FailedPrecondition, "an input is not here"));
+        Assert.Equal(0, (await executor.RunAsync(action, false, Cancel)).Result!.ExitCode);
+        Assert.Equal(2, _server.Asked.Count(program.Equals));
+        Assert.Equal(5, _server.ExecuteCalls);
+    }
+
+    [Fact]
+    public async Task AServerWithoutAWorkerForItIsNotAskedForTheToolchainWithEveryAction()
+    {
+        using var workspace = new Workspace();
+        var (action, store, program) = WithToolchain(workspace);
+        _server.ExecuteResult = () => throw new RpcException(new Status(StatusCode.FailedPrecondition, "no worker"));
+        var executor = new RemoteExecution(Client(), new Digests(), _ => { }, false, Platform.LinuxAmd64, toolchainStore: store);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Contains("no worker", (await executor.RunAsync(action, false, Cancel)).WhyLocal, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(2, _server.Asked.Count(program.Equals));
+        Assert.Equal(4, _server.ExecuteCalls);
+    }
+
+    [Fact]
+    public async Task AToolchainDroppedLongAfterItWasAskedForInVainIsStoredAgain()
+    {
+        using var workspace = new Workspace();
+        var (action, store, program) = WithToolchain(workspace);
+        _server.ExecuteResult = () => throw new RpcException(new Status(StatusCode.FailedPrecondition, "no worker"));
+        var executor = new RemoteExecution(Client(), new Digests(), _ => { }, false, Platform.LinuxAmd64, toolchainStore: store) { AskAgainAfter = TimeSpan.Zero };
+        Assert.Contains("no worker", (await executor.RunAsync(action, false, Cancel)).WhyLocal, StringComparison.Ordinal);
+
+        Assert.True(_server.Blobs.Remove(program, out _));
+        _server.ExecuteResult = () => _server.Blobs.ContainsKey(program)
+            ? ResultWith(Encoding.UTF8.GetBytes("ELF object"))
+            : throw new RpcException(new Status(StatusCode.FailedPrecondition, "an input is not here"));
+        Assert.Equal(0, (await executor.RunAsync(action, false, Cancel)).Result!.ExitCode);
+        Assert.Equal(3, _server.Asked.Count(program.Equals));
+    }
+
+    [Fact]
+    public async Task AResultThatReadFilesOfTheServerSaysSo()
+    {
+        using var workspace = new Workspace();
+        var depfile = Encoding.UTF8.GetBytes("out/a.o: src/a.c /usr/include/stdio.h\n");
+        _server.ExecuteResult = () =>
+        {
+            var result = ResultWith(Encoding.UTF8.GetBytes("ELF object"));
+            result.OutputFiles[1].Digest = Digest.Of(depfile).ToMessage();
+            result.OutputFiles[1].Contents = ByteString.CopyFrom(depfile);
+            return result;
+        };
+        Assert.True((await Executor([]).RunAsync(workspace.Action(), false, Cancel)).ReadServerFiles);
+        Assert.Equal(["src/a.c"], Depfiles.Inputs(await System.IO.File.ReadAllTextAsync(System.IO.Path.Combine(workspace.Root, "out/a.d"), Cancel)));
+
+        _server.ExecuteResult = () => ResultWith(Encoding.UTF8.GetBytes("ELF object"));
+        Assert.False((await Executor([]).RunAsync(workspace.Action(), false, Cancel)).ReadServerFiles);
+    }
+
+    [Fact]
+    public async Task AToolchainThatCannotBeReadLeavesTheActionHere()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "links need a privilege there");
+        using var workspace = new Workspace();
+        var (action, store, _) = WithToolchain(workspace);
+        System.IO.File.CreateSymbolicLink(System.IO.Path.Combine(store, new string('c', 64), "tool-1", "host"), "/etc/hostname");
+        var executor = new RemoteExecution(Client(), new Digests(), _ => { }, false, Platform.LinuxAmd64, toolchainStore: store);
+        Assert.Contains("only relative links", (await executor.RunAsync(action, false, Cancel)).WhyLocal, StringComparison.Ordinal);
+        Assert.Equal(0, _server.ExecuteCalls);
+    }
+
     [Fact]
     public async Task AServerThatDoesNotExecuteDisablesRemoteRunsOnce()
     {
@@ -1145,6 +1248,9 @@ public sealed class ReapiClientTests : IAsyncLifetime
 
         public int WaitCalls { get; set; }
 
+        /// <summary>Every digest FindMissingBlobs was asked for, as often as it was.</summary>
+        public List<Digest> Asked { get; } = [];
+
         public string LastInstance { get; set; } = "";
 
         public string LastWriteResource { get; set; } = "";
@@ -1231,6 +1337,7 @@ public sealed class ReapiClientTests : IAsyncLifetime
         public override Task<Re.FindMissingBlobsResponse> FindMissingBlobs(Re.FindMissingBlobsRequest request, ServerCallContext context)
         {
             var reply = new Re.FindMissingBlobsResponse();
+            server.Asked.AddRange(request.BlobDigests.Select(Digest.From));
             reply.MissingBlobDigests.AddRange(request.BlobDigests.Where(digest => !server.Blobs.ContainsKey(Digest.From(digest))));
             return Task.FromResult(reply);
         }

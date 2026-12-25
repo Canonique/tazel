@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -18,7 +20,11 @@ namespace Canonique.Tazel.Cache;
 /// <summary>What became of an action given to <see cref="RemoteExecution"/>.</summary>
 /// <param name="Result">The exit status and output of the remote run; null when the action is to run here.</param>
 /// <param name="WhyLocal">Why it runs here, when it does.</param>
-internal sealed record RemoteRun(ProcessResult? Result, string? WhyLocal)
+/// <param name="ReadServerFiles">
+/// Whether it read files of the server's own machine, such as its <c>/usr/include</c>. Nobody who takes the result from a
+/// cache could tell that they are others there, so it is not given to one.
+/// </param>
+internal sealed record RemoteRun(ProcessResult? Result, string? WhyLocal, bool ReadServerFiles = false)
 {
     public static RemoteRun Local(string why) => new(null, why);
 }
@@ -36,6 +42,11 @@ public sealed class RemoteRequiredException(string message) : Exception(message)
 /// <c>FindMissingBlobs</c> says the server lacks them, small ones in batches and large ones with <c>ByteStream</c>.
 /// </para>
 /// <para>
+/// A toolchain archive goes with the actions that use it (<see cref="RemoteToolchains"/>). It has thousands of files, so
+/// the server is asked for them once and not for each action; when it then cannot run an action, they are asked for once
+/// more, since it may have dropped some.
+/// </para>
+/// <para>
 /// Every output path of the result is checked against the action's declared outputs before a byte is written, and
 /// every file against its digest; a result with another path, a directory or a symbolic link is refused (Next.md
 /// §17.1). A remote run that fails for a reason other than the action's own exit status (the server unavailable, a
@@ -51,9 +62,11 @@ public sealed class RemoteRequiredException(string message) : Exception(message)
 /// </remarks>
 internal sealed class RemoteExecution(
     ReapiClient client, Digests digests, Action<string> warn, bool required, Platform platform, RemoteOptions? options = null,
-    Action<string>? say = null)
+    Action<string>? say = null, string? toolchainStore = null)
 {
     private readonly RemoteOptions _options = options ?? RemoteOptions.None;
+    private readonly RemoteToolchains _toolchains = new(digests, toolchainStore ?? ToolchainArchives.Store);
+    private readonly ConcurrentDictionary<string, Held> _held = new(StringComparer.Ordinal);
 
     /// <summary>The most bytes of standard output or error read back from a remote run.</summary>
     private const int MaxOutput = 16 * 1024 * 1024;
@@ -71,6 +84,12 @@ internal sealed class RemoteExecution(
     /// <summary>The waits before the second and third tries; tests make them short.</summary>
     internal TimeSpan[] Backoff { get; init; } = [.. (options ?? RemoteOptions.None).Backoff()];
 
+    /// <summary>
+    /// How long a toolchain is not asked for again after it was asked for in vain: an action no worker takes fails as one
+    /// whose inputs are gone does, and there may be many of them.
+    /// </summary>
+    internal TimeSpan AskAgainAfter { get; init; } = TimeSpan.FromSeconds(30);
+
     /// <summary>The host of the executor, or the path of its socket.</summary>
     public string Host => client.Host;
 
@@ -78,7 +97,7 @@ internal sealed class RemoteExecution(
     public bool Required => required;
 
     /// <summary>Why <paramref name="action"/> runs here whatever the server says; null when it may run remotely.</summary>
-    public string? WhyLocal(BuildAction action) => Volatile.Read(ref _disabled) ?? ReapiActions.WhyLocal(action);
+    public string? WhyLocal(BuildAction action) => Volatile.Read(ref _disabled) ?? ReapiActions.WhyLocal(action, _toolchains);
 
     /// <summary>
     /// Runs <paramref name="action"/> remotely; the result says its exit status and output, or why it is to run here.
@@ -110,7 +129,8 @@ internal sealed class RemoteExecution(
 
         try
         {
-            if (ReapiActions.Build(action, digests, platform, _options.DefaultExecProperties) is not { } remote)
+            var form = await _toolchains.FormOfAsync(action, cancel).ConfigureAwait(false);
+            if (ReapiActions.Build(action, digests, platform, _options.DefaultExecProperties, form) is not { } remote)
             {
                 return Local(action, "one of its inputs cannot be read, or a path leaves the directory it runs in");
             }
@@ -135,18 +155,11 @@ internal sealed class RemoteExecution(
         {
             try
             {
-                var missing = await client.FindMissingAsync(remote.Blobs.Select(blob => blob.Digest), cancel).ConfigureAwait(false);
-                await client.UploadAsync(remote.Blobs.Where(blob => missing.Contains(blob.Digest)), cancel).ConfigureAwait(false);
-                var response = await client.ExecuteAsync(remote.ActionDigest, skipCacheLookup, cancel).ConfigureAwait(false);
-                if (response.Status is { Code: not GrpcStatusCode.Ok } status)
-                {
-                    throw new GrpcException(status.Code, $"the execution failed: {status.Code}: {status.Message}");
-                }
-
+                var response = await UploadAndExecuteAsync(remote, skipCacheLookup, cancel).ConfigureAwait(false);
                 var result = response.Result ?? throw new GrpcException(GrpcStatusCode.Internal, "the execution returned no result");
-                var run = await TakeAsync(action, remote, result, cancel).ConfigureAwait(false);
+                var (run, readServerFiles) = await TakeAsync(action, remote, result, cancel).ConfigureAwait(false);
                 Say(action, response.Message, run.ExitCode == 0);
-                return new RemoteRun(run, null);
+                return new RemoteRun(run, null, readServerFiles);
             }
             catch (GrpcException error) when (error.Code == GrpcStatusCode.FailedPrecondition)
             {
@@ -179,6 +192,70 @@ internal sealed class RemoteExecution(
         throw new System.Diagnostics.UnreachableException("the last try of a remote run returns");
     }
 
+    private async Task<ExecuteResponse> UploadAndExecuteAsync(ReapiAction remote, bool skipCacheLookup, CancellationToken cancel)
+    {
+        var rounds = new int[remote.Toolchains.Count];
+        for (var again = false; ; again = true)
+        {
+            for (var i = 0; i < rounds.Length; i++)
+            {
+                rounds[i] = await HoldAsync(remote.Toolchains[i], rounds[i], cancel).ConfigureAwait(false);
+            }
+
+            await StoreMissingAsync(remote.Blobs, cancel).ConfigureAwait(false);
+            try
+            {
+                var response = await client.ExecuteAsync(remote.ActionDigest, skipCacheLookup, cancel).ConfigureAwait(false);
+                return response.Status is { Code: not GrpcStatusCode.Ok } status
+                    ? throw new GrpcException(status.Code, $"the execution failed: {status.Code}: {status.Message}")
+                    : response;
+            }
+            catch (GrpcException error) when (!again && error.Code is GrpcStatusCode.FailedPrecondition or GrpcStatusCode.NotFound &&
+                remote.Toolchains.Any(toolchain => _held[toolchain.Sha256].MayAskAgain(AskAgainAfter)))
+            {
+                // Either no worker takes the action, or a file of a toolchain has gone since it was asked for.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sees to it that the server has <paramref name="toolchain"/>, once for all actions of the command, and once more for
+    /// all that had it in the round <paramref name="after"/>; returns the round it was in.
+    /// </summary>
+    private async Task<int> HoldAsync(ToolchainTree toolchain, int after, CancellationToken cancel)
+    {
+        var held = _held.GetOrAdd(toolchain.Sha256, _ => new Held());
+        int round;
+        Task<int> work;
+        lock (held)
+        {
+            if (held.Work is null or { IsFaulted: true } or { IsCanceled: true } || (held.Round <= after && held.MayAskAgain(AskAgainAfter)))
+            {
+                held.Round++;
+                held.Work = Task.Run(() => StoreMissingAsync(toolchain.Blobs, cancel), cancel);
+            }
+
+            (round, work) = (held.Round, held.Work);
+        }
+
+        if (await work.ConfigureAwait(false) == 0 && after > 0)
+        {
+            // It was all there, so that was not why; asking for it again for every action would only take time.
+            held.InVain();
+        }
+
+        return round;
+    }
+
+    /// <summary>Stores those of <paramref name="blobs"/> the server lacks, and says how many they were.</summary>
+    private async Task<int> StoreMissingAsync(IEnumerable<Blob> blobs, CancellationToken cancel)
+    {
+        var all = blobs.ToList();
+        var missing = await client.FindMissingAsync(all.Select(blob => blob.Digest), cancel).ConfigureAwait(false);
+        await client.UploadAsync(all.Where(blob => missing.Contains(blob.Digest)), cancel).ConfigureAwait(false);
+        return missing.Count;
+    }
+
     /// <summary>Why the server cannot run actions at all; null when it can.</summary>
     private async Task<string?> UnusableAsync(CancellationToken cancel)
     {
@@ -191,10 +268,11 @@ internal sealed class RemoteExecution(
     }
 
     /// <summary>
-    /// Puts the outputs of <paramref name="result"/> in place and returns its exit status and output; a result that
+    /// Puts the outputs of <paramref name="result"/> in place and returns its exit status and output, and whether the action
+    /// read files of the server's machine; a result that
     /// would write anything but the declared outputs, or a file that is not its digest, is refused.
     /// </summary>
-    private async Task<ProcessResult> TakeAsync(BuildAction action, ReapiAction remote, ExecutedResult result, CancellationToken cancel)
+    private async Task<(ProcessResult Run, bool ReadServerFiles)> TakeAsync(BuildAction action, ReapiAction remote, ExecutedResult result, CancellationToken cancel)
     {
         var declared = new HashSet<string>(remote.OutputPaths, StringComparer.Ordinal);
         if (result.OtherOutputs.Count > 0)
@@ -218,10 +296,20 @@ internal sealed class RemoteExecution(
             await DownloadAsync(action, file, cancel).ConfigureAwait(false);
         }
 
+        var readServerFiles = false;
+        if (action.Depfile is { } depfile && result.Files.Any(file => file.Path == ReapiActions.Portable(depfile)))
+        {
+            var full = action.Full(depfile);
+            var text = await File.ReadAllTextAsync(full, cancel).ConfigureAwait(false);
+            (text, readServerFiles) = _toolchains.TranslateDepfile(text);
+            await File.WriteAllTextAsync(full, text, cancel).ConfigureAwait(false);
+            digests.Forget(full);
+        }
+
         var output = new StringBuilder();
         output.Append(await TextAsync(result.StdoutRaw, result.StdoutDigest, cancel).ConfigureAwait(false));
         output.Append(await TextAsync(result.StderrRaw, result.StderrDigest, cancel).ConfigureAwait(false));
-        return new ProcessResult(result.ExitCode, output.ToString());
+        return (new ProcessResult(result.ExitCode, output.ToString()), readServerFiles);
     }
 
     private async Task DownloadAsync(BuildAction action, ResultFile file, CancellationToken cancel)
@@ -301,6 +389,24 @@ internal sealed class RemoteExecution(
         required
             ? throw new RemoteRequiredException($"\"{action.Description}\" must run remotely under --remote-required, and cannot: {why}")
             : RemoteRun.Local(why);
+
+    /// <summary>What the server is known to have of one toolchain archive.</summary>
+    private sealed class Held
+    {
+        /// <summary>How often it was asked for.</summary>
+        public int Round { get; set; }
+
+        /// <summary>The asking of that round, and the storing of what was missing.</summary>
+        public Task<int>? Work { get; set; }
+
+        // When it was asked for again after a failed run and nothing was missing; 0 for never.
+        private long _inVain;
+
+        public void InVain() => Volatile.Write(ref _inVain, System.Diagnostics.Stopwatch.GetTimestamp());
+
+        public bool MayAskAgain(TimeSpan wait) =>
+            Volatile.Read(ref _inVain) is var at && (at == 0 || System.Diagnostics.Stopwatch.GetElapsedTime(at) >= wait);
+    }
 
     /// <summary>Stops remote execution for the rest of the command, saying why once.</summary>
     private string Disable(string why)

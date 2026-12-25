@@ -52,13 +52,16 @@ public sealed class WorkerMicroVMTests : IDisposable
 
     private static MicroVMRunner Runner(MicroVMFiles files) => new(files, new MicroVMSize(512, 1));
 
-    private async Task<(int Exit, string Output, string Errors)> RunAsync(MicroVMRunner runner, string script, string name = "action", CancellationToken? cancel = null)
+    private Task<(int Exit, string Output, string Errors)> RunAsync(MicroVMRunner runner, string script, string name = "action", CancellationToken? cancel = null) =>
+        RunAsync(runner, ["/bin/sh", "-c", script], name, cancel);
+
+    private async Task<(int Exit, string Output, string Errors)> RunAsync(MicroVMRunner runner, string[] arguments, string name, CancellationToken? cancel = null)
     {
         var directory = Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
         Directory.CreateDirectory(Path.Combine(directory, "sub"));
         using var output = new MemoryStream();
         using var errors = new MemoryStream();
-        var exit = await runner.RunAsync(new ActionCommand(["/bin/sh", "-c", script], new Dictionary<string, string>(GuestDefaults.Environment) { ["MINE"] = "x y" }, directory, "sub"),
+        var exit = await runner.RunAsync(new ActionCommand(arguments, new Dictionary<string, string>(GuestDefaults.Environment) { ["MINE"] = "x y" }, directory, "sub"),
             output, errors, cancel ?? Cancel);
         return (exit, Encoding.UTF8.GetString(output.ToArray()), Encoding.UTF8.GetString(errors.ToArray()));
     }
@@ -81,6 +84,19 @@ public sealed class WorkerMicroVMTests : IDisposable
         Assert.Equal(["/tazel-action/sub", "x y", "no-secret", "no-home", "no-write", "no-network"], output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
         Assert.Equal("wrong\n", errors);
         Assert.Equal("made\n", await File.ReadAllTextAsync(Path.Combine(_root, "action", "sub", "made"), Cancel));
+    }
+
+    [Fact]
+    public async Task AProgramOfTheInputsIsFoundFromTheWorkingDirectory()
+    {
+        var runner = Runner(await FilesAsync());
+        var tool = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "tool", "sub", "bin")).FullName, "cc");
+        await File.WriteAllTextAsync(tool, "#!/bin/sh\necho \"ran $1\"\n", Cancel);
+        File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Assert.Equal((0, "ran it\n", ""), await RunAsync(runner, ["bin/cc", "it"], "tool"));
+        Assert.Equal((0, "ran it\n", ""), await RunAsync(runner, ["../sub/bin/cc", "it"], "tool"));
+        Assert.Equal((0, "ran it\n", ""), await RunAsync(runner, ["/tazel-action/sub/bin/cc", "it"], "tool"));
+        Assert.Equal((0, "found\n", ""), await RunAsync(runner, ["echo", "found"], "tool"));
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -19,13 +20,16 @@ internal sealed record InputFile(string Path, string Full, Digest Digest, bool I
 
 /// <summary>
 /// An action as the Remote Execution API sends it: the <c>Action</c> and its digest, the <c>Command</c>, the
-/// <c>Directory</c> messages of its input root, and the files of that root.
+/// <c>Directory</c> messages of its input root, and the files of that root. The files of its toolchain archives, which
+/// most actions of a build share, are apart in <c>Toolchains</c>.
 /// </summary>
 internal sealed record ReapiAction(
     Digest ActionDigest, byte[] Action, byte[] Command, IReadOnlyList<byte[]> Directories, IReadOnlyList<InputFile> Files,
-    IReadOnlyList<string> OutputPaths)
+    IReadOnlyList<string> OutputPaths, IReadOnlyList<ToolchainTree> Toolchains)
 {
-    /// <summary>Every blob a server needs to run the action: the messages and the input files.</summary>
+    /// <summary>
+    /// Every blob a server needs to run the action beside those of <see cref="Toolchains"/>: the messages and the input files.
+    /// </summary>
     public IEnumerable<Blob> Blobs =>
         new[] { Blob.Of(Action), Blob.Of(Command) }.Concat(Directories.Select(Blob.Of))
             .Concat(Files.Select(file => new Blob(file.Digest, null, file.Full)));
@@ -44,6 +48,10 @@ internal sealed record ReapiAction(
 /// HTTP cache is. Every message is written canonically, so the same action gives the same digest on any machine.
 /// </para>
 /// <para>
+/// An action to be run remotely is built from its <see cref="RemoteForm"/>: its command then names the files of a
+/// toolchain archive below the input root, where they are inputs, so its program is no tool of this host.
+/// </para>
+/// <para>
 /// The Action digest is the key of a result in a REAPI cache; it is built from the same inputs as the HTTP key and the
 /// ActionFingerprint, so they change together.
 /// </para>
@@ -59,12 +67,16 @@ internal static partial class ReapiActions
     /// <summary>
     /// The REAPI form of <paramref name="action"/> for <paramref name="platform"/>; null when a declared input cannot be
     /// read, or a path cannot be part of an input root (absolute, or leaving the directory the action runs in).
+    /// <paramref name="form"/> is the form a remote run takes; without one the action is written as it runs here.
     /// </summary>
     public static ReapiAction? Build(
-        BuildAction action, Digests digests, Platform platform, IReadOnlyList<(string Name, string Value)>? defaults = null)
+        BuildAction action, Digests digests, Platform platform, IReadOnlyList<(string Name, string Value)>? defaults = null,
+        RemoteForm? form = null)
     {
         ArgumentNullException.ThrowIfNull(action);
         ArgumentNullException.ThrowIfNull(digests);
+        var arguments = form?.Command ?? action.Command;
+        var toolchains = form?.Toolchains ?? [];
         var outputs = Wanted(action).Select(Portable).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         if (!outputs.All(IsRelative))
         {
@@ -84,7 +96,7 @@ internal static partial class ReapiActions
         }
 
         var directories = new List<byte[]>();
-        if (Tree(files, directories) is not { } root)
+        if (Tree(files, toolchains, directories) is not { } root)
         {
             return null;
         }
@@ -110,9 +122,9 @@ internal static partial class ReapiActions
 
         properties["ISA"] = IsaOf(platform.Cpu);
         properties["OSFamily"] = OSFamilyOf(platform.GetOS());
-        if (Path.IsPathFullyQualified(action.Command[0]))
+        if (Path.IsPathFullyQualified(arguments[0]))
         {
-            if (digests.Of(action.Command[0]) is not { } tool)
+            if (digests.Of(arguments[0]) is not { } tool)
             {
                 return null;
             }
@@ -125,7 +137,7 @@ internal static partial class ReapiActions
             new Re.Platform.Types.Property { Name = property.Key, Value = property.Value }));
 
         var command = new Re.Command();
-        command.Arguments.AddRange(action.Command);
+        command.Arguments.AddRange(arguments);
         command.EnvironmentVariables.AddRange(action.Environment.Where(entry => !UserDirectories.Contains(entry.Key))
             .OrderBy(entry => entry.Key, StringComparer.Ordinal)
             .Select(entry => new Re.Command.Types.EnvironmentVariable { Name = entry.Key, Value = entry.Value }));
@@ -143,15 +155,16 @@ internal static partial class ReapiActions
             InputRootDigest = root.ToMessage(),
             Platform = platformMessage,
         }.ToByteArray();
-        return new ReapiAction(Digest.Of(actionBytes), actionBytes, commandBytes, directories, files, outputs);
+        return new ReapiAction(Digest.Of(actionBytes), actionBytes, commandBytes, directories, files, outputs, toolchains);
     }
 
     /// <summary>
     /// Why <paramref name="action"/> must run here rather than remotely (Remote.md §4, "What can run remotely"); null
-    /// when it may run remotely. Only a hermetic action may: its program is one of its inputs, sent with them, and
-    /// nothing of its command or environment names this host or carries what looks like a secret.
+    /// when it may run remotely. Only a hermetic action may: its program is one of its inputs or a file of a toolchain
+    /// archive in <paramref name="toolchains"/>, sent with it, and nothing of its command or environment names this host
+    /// or carries what looks like a secret.
     /// </summary>
-    public static string? WhyLocal(BuildAction action)
+    public static string? WhyLocal(BuildAction action, RemoteToolchains? toolchains = null)
     {
         ArgumentNullException.ThrowIfNull(action);
         if (action.Work is not null)
@@ -159,20 +172,27 @@ internal static partial class ReapiActions
             return "it runs inside Tazel";
         }
 
-        var program = action.Command[0];
+        var translated = toolchains?.Translate(action.Command);
+        var command = translated?.Arguments ?? action.Command;
+        var program = command[0];
         if (Path.IsPathFullyQualified(program))
         {
             return $"it runs {program}, a tool of this host";
         }
 
-        if (!action.Inputs.Select(Portable).Contains(Portable(program), StringComparer.Ordinal))
+        if (translated?.HasProgram != true && !action.Inputs.Select(Portable).Contains(Portable(program), StringComparer.Ordinal))
         {
             return $"its program {program} is not one of its inputs";
         }
 
-        if (action.Command.Skip(1).FirstOrDefault(NamesHostPath) is { } absolute)
+        if (command.Skip(1).FirstOrDefault(argument => NamesHostPath(argument) || toolchains?.NamesStore(argument) == true) is { } absolute)
         {
             return $"its command names {absolute}, a path of this host";
+        }
+
+        if (action.Environment.FirstOrDefault(entry => !UserDirectories.Contains(entry.Key) && toolchains?.NamesStore(entry.Value) == true) is { Key: { } variable })
+        {
+            return $"its {variable} names a toolchain archive of this host";
         }
 
         if (action.Environment.Keys.FirstOrDefault(name => !UserDirectories.Contains(name) && SecretName().IsMatch(name)) is { } secret)
@@ -227,10 +247,11 @@ internal static partial class ReapiActions
         !OperatingSystem.IsWindows() && (File.GetUnixFileMode(file) & UnixFileMode.UserExecute) != UnixFileMode.None;
 
     /// <summary>
-    /// The digest of the root <c>Directory</c> of <paramref name="files"/>, with every <c>Directory</c> message of the
-    /// tree added to <paramref name="directories"/>; null when a path is both a file and a directory.
+    /// The digest of the root <c>Directory</c> of <paramref name="files"/> and <paramref name="toolchains"/>, with every
+    /// <c>Directory</c> message of the tree but those of the toolchains added to <paramref name="directories"/>; null when
+    /// a path is both a file and a directory, or both an input and in a toolchain.
     /// </summary>
-    private static Digest? Tree(List<InputFile> files, List<byte[]> directories)
+    private static Digest? Tree(List<InputFile> files, IReadOnlyList<ToolchainTree> toolchains, List<byte[]> directories)
     {
         var root = new Node();
         foreach (var file in files)
@@ -261,6 +282,23 @@ internal static partial class ReapiActions
             node.Files[parts[^1]] = file;
         }
 
+        if (toolchains.Count > 0)
+        {
+            // The name is Tazel's own; a project that has it for something else cannot have its action sent.
+            if (root.Files.ContainsKey(RemoteToolchains.InputDirectory) || root.Directories.ContainsKey(RemoteToolchains.InputDirectory))
+            {
+                return null;
+            }
+
+            var below = new Node();
+            foreach (var toolchain in toolchains)
+            {
+                below.Toolchains[toolchain.Sha256] = toolchain.Root;
+            }
+
+            root.Directories[RemoteToolchains.InputDirectory] = below;
+        }
+
         return Encode(root, directories);
     }
 
@@ -276,6 +314,11 @@ internal static partial class ReapiActions
         foreach (var (name, child) in node.Directories)
         {
             message.Directories.Add(new Re.DirectoryNode { Name = name, Digest = Encode(child, directories).ToMessage() });
+        }
+
+        foreach (var (name, digest) in node.Toolchains)
+        {
+            message.Directories.Add(new Re.DirectoryNode { Name = name, Digest = digest.ToMessage() });
         }
 
         var bytes = message.ToByteArray();
@@ -295,5 +338,8 @@ internal static partial class ReapiActions
         public SortedDictionary<string, InputFile> Files { get; } = new(StringComparer.Ordinal);
 
         public SortedDictionary<string, Node> Directories { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The toolchains below it, already encoded; a directory that has them has nothing else.</summary>
+        public SortedDictionary<string, Digest> Toolchains { get; } = new(StringComparer.Ordinal);
     }
 }

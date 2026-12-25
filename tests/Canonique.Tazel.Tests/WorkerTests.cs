@@ -52,16 +52,20 @@ public sealed class WorkerTests : IAsyncLifetime
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    private sealed class Runner : IActionRunner
+    /// <summary>Runs commands on this machine.</summary>
+    internal sealed class Runner : IActionRunner
     {
         public int Started;
         public int Running;
 
         public async Task<int> RunAsync(ActionCommand command, Stream output, Stream errors, CancellationToken cancel)
         {
-            var start = new ProcessStartInfo(command.Arguments[0], command.Arguments.Skip(1))
+            var working = Path.Combine(command.Directory, command.Working);
+            // .NET takes a relative path from the directory of this process.
+            var program = command.Arguments[0].Contains('/', StringComparison.Ordinal) ? Path.Combine(working, command.Arguments[0]) : command.Arguments[0];
+            var start = new ProcessStartInfo(program, command.Arguments.Skip(1))
             {
-                WorkingDirectory = Path.Combine(command.Directory, command.Working),
+                WorkingDirectory = working,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,

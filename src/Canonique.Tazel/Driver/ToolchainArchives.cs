@@ -38,6 +38,16 @@ internal static class ToolchainArchives
     /// <summary>How long a download may take.</summary>
     public static TimeSpan Timeout { get; set; } = TimeSpan.FromMinutes(30);
 
+    /// <summary>The directory of the unpacked archives: <c>$TAZEL_HOME/Toolchains</c>.</summary>
+    public static string Store => Path.Combine(TazelHome.Directory(), "Toolchains");
+
+    /// <summary>
+    /// The top directory of the archive <paramref name="sha256"/> in <paramref name="store"/>; null when it is not there
+    /// whole. Nothing is fetched.
+    /// </summary>
+    public static string? Unpacked(string store, string sha256) =>
+        ToolchainArchiveReference.IsSha256(sha256) ? TopOf(Path.Combine(store, Path.GetFileName(sha256))) : null;
+
     /// <summary>Whether <paramref name="text"/> names a file or directory of a toolchain archive.</summary>
     public static bool IsReference(string? text) => ToolchainArchiveReference.Parse(text) is not null;
 
@@ -69,7 +79,7 @@ internal static class ToolchainArchives
             throw new ProjectException($"{place}: '{sha256}' is not the SHA-256 of a toolchain archive");
         }
 
-        var store = Path.Combine(TazelHome.Directory(), "Toolchains");
+        var store = Store;
         var destination = Path.Combine(store, Path.GetFileName(sha256));
         if (TopOf(destination) is { } done)
         {
