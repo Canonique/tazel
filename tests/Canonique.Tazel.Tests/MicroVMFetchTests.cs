@@ -84,7 +84,7 @@ public sealed class MicroVMFetchTests : IDisposable
         Assert.Equal(MicroVMFiles.IdentityOf(Cached), found.Identity);
         Assert.Equal([$"fetching the MicroVM image {Archive}"], said);
         Assert.Equal([Release + Archive + ".sha256sums", Release + Archive], _releases.Asked);
-        Assert.False(Directory.Exists(Cached + ".download"));
+        Assert.Equal([Cached], Directory.GetFileSystemEntries(Path.GetDirectoryName(Cached)!));
 
         // Once it is there the network is not asked again.
         Assert.Equal(found.Identity, (await FindAsync(said)).Identity);
@@ -101,7 +101,28 @@ public sealed class MicroVMFetchTests : IDisposable
         var error = await Assert.ThrowsAsync<MicroVMException>(() => FindAsync());
 
         Assert.Equal($"{Release}{Archive} does not match its .sha256sums", error.Message);
-        Assert.False(Directory.Exists(Cached));
+        Assert.Empty(Directory.GetFileSystemEntries(Path.GetDirectoryName(Cached)!));
+    }
+
+    [Fact]
+    public async Task HalfAnImageIsReplaced()
+    {
+        SkipWithoutKvm();
+        Publish("kernel");
+        Directory.CreateDirectory(Cached);
+        await File.WriteAllTextAsync(Path.Combine(Cached, "vmlinux"), "half", Cancel);
+        Assert.Equal("kernel", await File.ReadAllTextAsync((await FindAsync()).Kernel, Cancel));
+        Assert.Equal([Cached], Directory.GetFileSystemEntries(Path.GetDirectoryName(Cached)!));
+    }
+
+    [Fact]
+    public async Task SeveralMayFetchTheImageAtOnce()
+    {
+        SkipWithoutKvm();
+        Publish("kernel");
+        var found = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => FindAsync(), Cancel)));
+        Assert.All(found, one => Assert.Equal("kernel", File.ReadAllText(one.Kernel)));
+        Assert.Equal([Cached], Directory.GetFileSystemEntries(Path.GetDirectoryName(Cached)!));
     }
 
     [Fact]
@@ -143,7 +164,11 @@ public sealed class MicroVMFetchTests : IDisposable
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var url = request.RequestUri!.AbsoluteUri;
-            Asked.Add(url);
+            lock (Asked)
+            {
+                Asked.Add(url);
+            }
+
             return Task.FromResult(Files.TryGetValue(url, out var bytes)
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }
                 : new HttpResponseMessage(HttpStatusCode.NotFound));

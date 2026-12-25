@@ -3,8 +3,9 @@
 
 # Ferme de Compilation
 
-The Ferme de Compilation is Tazel's own remote cache server. It keeps the results of actions for other machines and
-serves them over the Remote Execution API v2, to Tazel and to other clients of that API. It runs no actions yet.
+The Ferme de Compilation is Tazel's own server for remote caching and execution. It keeps the results of actions for
+other machines, and with [workers](#workers) it has actions run. It speaks the Remote Execution API v2, with Tazel and
+with other clients of that API.
 
 ```text
 tazel ferme token create ci --scopes cache-read,cache-write   # prints the token, once
@@ -51,6 +52,7 @@ anonymous: cache-read;
 | `max-blob-size` | the largest file it takes | `4G`, or `max-size` when that is less |
 | `anonymous` | what a client without a token may do: `none`, `cache-read` or `"cache-read,cache-write"` | `none` |
 | `instance` | the instance name clients have to give (`Instance` in `MODULE.csx`) | none |
+| `execution` | `true` has actions run by [workers](#workers) | `false` |
 
 - A value with other signs than letters, digits, `-` and `_` goes in quotes.
 - A `ferme_options.txt` in the directory of a project is not read: a project does not decide how a machine serves.
@@ -58,7 +60,8 @@ anonymous: cache-read;
 
 ## Who may do what
 
-- **Tokens** have the scopes `cache-read` and `cache-write`. One with `cache-write` alone can store, and ask what is
+- **Tokens** have the scopes `cache-read`, `cache-write`, `execute` and `worker`. The last two are for
+  [execution](#workers). One with `cache-write` alone can store, and ask what is
   missing, but reads no file and no result. `tazel ferme token create <name>` prints a new one; the Ferme
   keeps its SHA-256 only. `tazel ferme token list` shows names, scopes and times, and `tazel ferme token revoke <name>`
   stops one at once, while the server runs. These commands take `--directory` and `--options-file`, as `serve` does.
@@ -94,3 +97,53 @@ Ferme keeps every blob as it is, so `max-size` counts uncompressed bytes.
   client sends it again.
 - One server uses a directory at a time.
 - The server logs no addresses of clients.
+
+## Workers
+
+With `execution: true`, clients whose token has the scope `execute` may have actions run. A worker is another machine, or
+the same one, that runs them:
+
+```text
+tazel ferme token create builder1 --scopes worker      # at the Ferme; put the token in a file on the worker
+tazel ferme worker --server grpcs://ferme.example.com:8980 --token-file /etc/tazel/worker-token
+```
+
+A worker needs x86_64 Linux and what [the MicroVM needs](microvm.md#what-it-needs): KVM, virtiofsd and the image of the
+guest. It connects to the Ferme, so it needs no open port.
+
+Tazel sends an action to a Ferme only when its program is one of its inputs; those that run a compiler of this machine
+stay here ([#208](https://github.com/Canonique/tazel/issues/208) is about compilers from archives). Other clients of the
+API decide for themselves.
+
+- **Every action has a MicroVM of its own**, started for it and gone after it. The command has no network. Of the machine
+  it sees `/usr`, read-only, and its own directory, at `/tazel-action` on every worker. So the compilers of an action are
+  those of the worker, unless they are among its inputs: give all workers the same ones, or tell them apart with
+  `properties`.
+- **Its inputs are copies.** Whatever a command does to them, the next action gets them as they were. They are checked
+  against their SHA-256 each time.
+- **Its outputs are read once nothing runs any more**, and no link is followed. A link out of the action's directory, a
+  device or a pipe in the place of an output fails the action.
+- **It has limits**: the memory and processors below, 64 GiB of inputs and of outputs, 64 MiB printed to each of
+  standard output and standard error, and its timeout. Kept inputs go when the disk has less than `min-free` left; when
+  that is not enough, the actions stop, and the Ferme tries another worker.
+
+A worker that is told to stop with SIGTERM, as `systemctl stop` does, takes nothing new and has a minute to finish. After
+Ctrl+C, or when a worker or its connection breaks, the Ferme gives its actions to others.
+
+Its settings stand in `$TAZEL_HOME/User/ferme_worker_options.txt`, written like those of the server:
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `server` | the Ferme: `grpcs://<host>:<port>` or `grpc+unix:///<path>` | none; it has to be given |
+| `token-file` | the file with the token; not one everybody on the machine may read (a group may, for a service of its own) | none; it has to be given |
+| `instance` | the instance name of the Ferme | none |
+| `name` | what the worker is called; it stands in the results it makes | the name of the machine |
+| `slots` | how many actions run at once | as many as fit, with a quarter of the memory left over |
+| `microvm-memory`, `microvm-cpus` | what each action gets, in MiB and processors | `2048`, `1` |
+| `properties` | what it offers besides `OSFamily=linux` and `ISA=x86-64`, such as `"gcc=16,pool=large"` | none |
+| `directory` | where inputs are kept and actions run | `$TAZEL_HOME/FermeWorker` |
+| `max-size` | how much of the inputs it keeps between actions | `10G` |
+| `min-free` | the space actions leave on the disk | `1G` |
+
+Whoever has the scope `execute` may use the workers' processors for anything, and whoever has the scope `worker` decides
+what the results are. Give the second only to machines you run yourself.

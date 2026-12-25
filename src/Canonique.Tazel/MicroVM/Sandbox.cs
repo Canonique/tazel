@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -16,10 +17,14 @@ using Canonique.Tazel.PluginHost;
 
 namespace Canonique.Tazel.MicroVM;
 
-/// <summary>A directory of the host the MicroVM sees at the same path.</summary>
+/// <summary>A directory of the host the MicroVM sees.</summary>
 /// <param name="Path">The directory.</param>
 /// <param name="ReadOnly">Whether the guest may only read it.</param>
-internal sealed record SharedDirectory(string Path, bool ReadOnly);
+internal sealed record SharedDirectory(string Path, bool ReadOnly)
+{
+    /// <summary>Where the guest has it: at the same path, unless something else is said.</summary>
+    public string GuestPath { get; init; } = Path;
+}
 
 /// <summary>How big a MicroVM is.</summary>
 /// <param name="MemoryMiB">Its memory.</param>
@@ -83,7 +88,7 @@ internal sealed class Sandbox : IAsyncDisposable
         try
         {
             // The guest's /usr is the host's, read-only, and its /etc a few files of Tazel's.
-            var all = new List<SharedDirectory>(shares) { new("/usr", ReadOnly: true), new(WriteEtc(runtime), ReadOnly: true) };
+            var all = new List<SharedDirectory>(shares) { new("/usr", ReadOnly: true), new(WriteEtc(runtime), ReadOnly: true) { GuestPath = "/etc" } };
             var command = new StringBuilder("console=hvc0 quiet panic=0 rdinit=/tazel/agent/ld-musl-x86_64.so.1");
             var arguments = new List<string>();
             for (var i = 0; i < all.Count; i++)
@@ -92,9 +97,8 @@ internal sealed class Sandbox : IAsyncDisposable
                 var socket = Path.Combine(runtime, $"{tag}.sock");
                 daemons.Add(StartVirtiofsd(files.Virtiofsd, all[i], socket));
                 arguments.AddRange(["--fs", $"tag={tag},socket={socket},num_queues=1,queue_size=512"]);
-                var guestPath = i == all.Count - 1 ? "/etc" : all[i].Path;
                 command.Append(CultureInfo.InvariantCulture,
-                    $" tazel.share={tag},{(all[i].ReadOnly ? "ro" : "rw")},{MicroVMProtocol.EncodePath(guestPath)}");
+                    $" tazel.share={tag},{(all[i].ReadOnly ? "ro" : "rw")},{MicroVMProtocol.EncodePath(all[i].GuestPath)}");
             }
 
             command.Append(" -- --library-path /tazel/lib /tazel/agent/tazel-guest");

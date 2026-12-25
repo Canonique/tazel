@@ -337,7 +337,7 @@ internal sealed record InitCommand(OutputOptions Output, bool Force) : Command(O
 internal sealed record GitAddCommand(OutputOptions Output) : Command(Output);
 
 /// <summary>
-/// <c>tazel ferme serve|token create|token list|token revoke</c>: the action as <c>tazel-ferme</c> names it, and the settings
+/// <c>tazel ferme serve|worker|token create|token list|token revoke</c>: the action as <c>tazel-ferme</c> names it, and the settings
 /// the command line gives.
 /// </summary>
 internal sealed record FermeCommand(OutputOptions Output, string Action, string? OptionsFile, IReadOnlyDictionary<string, string> Settings)

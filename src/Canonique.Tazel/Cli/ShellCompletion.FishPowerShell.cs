@@ -137,7 +137,7 @@ internal static class FishPowerShellCompletions
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from doc' -l long -d 'The whole document'");
         sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd plugins' -a 'trust untrust trusted'");
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from plugins; and __fish_seen_subcommand_from trust' -l allow-programs -d 'Let its steps run programs'");
-        sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd ferme' -a 'serve token'");
+        sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd ferme' -a 'serve worker token'");
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from ferme; and __fish_seen_subcommand_from token' -a 'create list revoke'");
         const string serve = "__fish_seen_subcommand_from ferme; and __fish_seen_subcommand_from serve";
         AppendFishValueOption(sb, serve, "listen", null, "Address to listen at");
@@ -147,9 +147,21 @@ internal static class FishPowerShellCompletions
         AppendFishValueOption(sb, serve, "instance", null, "Instance name");
         AppendFishValueOption(sb, serve, "max-size", null, "Size of the store");
         AppendFishValueOption(sb, serve, "max-blob-size", null, "Largest file");
+        AppendFishValueOption(sb, serve, "execution", "true false", "Have actions run");
+        const string worker = "__fish_seen_subcommand_from ferme; and __fish_seen_subcommand_from worker";
+        AppendFishValueOption(sb, worker, "server", null, "Address of the Ferme");
+        AppendFishValueOption(sb, worker, "token-file", null, "File with the token", requireFiles: true);
+        AppendFishValueOption(sb, worker, "instance", null, "Instance name");
+        AppendFishValueOption(sb, worker, "name", null, "Name of the worker");
+        AppendFishValueOption(sb, worker, "slots", null, "Actions at once");
+        AppendFishValueOption(sb, worker, "microvm-memory", null, "MiB of an action");
+        AppendFishValueOption(sb, worker, "microvm-cpus", null, "Processors of an action");
+        AppendFishValueOption(sb, worker, "properties", null, "What the worker offers besides");
+        AppendFishValueOption(sb, worker, "max-size", null, "Size of the kept inputs");
+        AppendFishValueOption(sb, worker, "min-free", null, "Space left on the disk");
         AppendFishValueOption(sb, "__fish_seen_subcommand_from ferme", "directory", null, "Directory of the store", requireFiles: true);
         AppendFishValueOption(sb, "__fish_seen_subcommand_from ferme", "options-file", null, "Settings file", requireFiles: true);
-        AppendFishValueOption(sb, "__fish_seen_subcommand_from ferme; and __fish_seen_subcommand_from create", "scopes", "cache-read cache-write cache-read,cache-write", "Scopes of the token");
+        AppendFishValueOption(sb, "__fish_seen_subcommand_from ferme; and __fish_seen_subcommand_from create", "scopes", "cache-read cache-write cache-read,cache-write execute worker", "Scopes of the token");
         sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd toolchain' -a 'list which doctor fetch'");
         AppendFishValueOption(sb, "__fish_seen_subcommand_from toolchain; and __fish_seen_subcommand_from which", "platform", null, "Target platform");
         AppendFishValueOption(sb, "__fish_seen_subcommand_from toolchain; and __fish_seen_subcommand_from which", "mode", "debug release", "Build mode");
@@ -272,7 +284,7 @@ internal static class FishPowerShellCompletions
                         'tool'             { $candidates += @('--output-dir', '-o'); if ($null -eq $subcmd) { $candidates += @('launch', 'create-wrapper') } }
                         'ignore'           { if ($null -eq $subcmd) { $candidates += @('create-from', 'validate', 'add', 'delete', 'del') } }
                         'toolchain'        { if ($null -eq $subcmd) { $candidates += @('list', 'which', 'doctor', 'fetch') } elseif ($subcmd -eq 'which') { $candidates += @('--platform', '--mode') } }
-                        'ferme'            { $candidates += @('--directory', '--options-file'); if ($null -eq $subcmd) { $candidates += @('serve', 'token') } elseif ($subcmd -eq 'serve') { $candidates += @('--listen', '--certificate', '--certificate-key', '--anonymous', '--instance', '--max-size', '--max-blob-size') } else { $candidates += @('create', 'list', 'revoke', '--scopes') } }
+                        'ferme'            { $candidates += @('--directory', '--options-file'); if ($null -eq $subcmd) { $candidates += @('serve', 'worker', 'token') } elseif ($subcmd -eq 'serve') { $candidates += @('--listen', '--certificate', '--certificate-key', '--anonymous', '--instance', '--max-size', '--max-blob-size', '--execution') } elseif ($subcmd -eq 'worker') { $candidates += @('--server', '--token-file', '--instance', '--name', '--slots', '--microvm-memory', '--microvm-cpus', '--properties', '--max-size', '--min-free') } else { $candidates += @('create', 'list', 'revoke', '--scopes') } }
                         'plugins'          { if ($null -eq $subcmd) { $candidates += @('trust', 'untrust', 'trusted') } elseif ($subcmd -eq 'trust') { $candidates += @('--allow-programs') } }
                         'doc'              { $candidates += @('--short', '--long'); if ($null -eq $subcmd) { $candidates += @({{docSubjects}}) } elseif ($subcmd -eq 'cli') { $candidates += @({{psCommands}}) } }
                         'modules'          { $candidates += @('--locked', '--frozen', '--offline', '--all-features', '--duplicates', '-d', '--invert', '-i', '--depth', '--path', '--format'); if ($null -eq $subcmd) { $candidates += @('graph', 'deps', 'explain', 'tidy', 'resolve', 'diff', 'merge', 'export', 'verify') } }

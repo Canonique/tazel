@@ -54,6 +54,9 @@ public sealed class FermeCommandTests : IDisposable
                      ("ferme token revoke a b", "tazel ferme takes serve"),
                      ("ferme serve --scopes cache-read", "--scopes belongs to tazel ferme token create"),
                      ("ferme token list --listen x", "--listen belongs to tazel ferme serve"),
+                     ("ferme worker --listen x", "--listen belongs to tazel ferme serve"),
+                     ("ferme serve --slots 2", "--slots belongs to tazel ferme worker"),
+                     ("ferme token list --instance x", "--instance belongs to tazel ferme serve and tazel ferme worker"),
                      ("build --listen x", "--listen"),
                  })
         {
@@ -75,7 +78,7 @@ public sealed class FermeCommandTests : IDisposable
             """);
         var command = new FermeCommand(CommandLine.Parse(["ferme", "token", "list"]).Output, "serve", Path.Combine("conf", "ferme.txt"),
             new Dictionary<string, string> { ["max-size"] = "5G", ["certificate-key"] = "ferme.key" });
-        var arguments = new FermeCommands(Reporter(), _root).Arguments(command);
+        var arguments = new FermeCommands(Reporter(), _root, new Version(1, 0, 0)).Arguments(command);
         Assert.Equal("serve", arguments[0]);
         Assert.Contains("listen=grpcs://0.0.0.0:8980", arguments);
         Assert.Contains("max-size=5G", arguments);
@@ -89,7 +92,7 @@ public sealed class FermeCommandTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_root, "conf", "tls"));
         File.WriteAllText(Path.Combine(_root, "conf", "tls", "files.txt"), "certificate: 'c.pem';\n");
         File.WriteAllText(file, ".include \"tls/files.txt\"\ncertificate-key: 'k.pem';\n");
-        var settings = FermeOptionsFile.Read(file);
+        var settings = FermeOptionsFile.Server.Read(file);
         Assert.EndsWith(Path.Combine("conf", "tls", "c.pem"), settings["certificate"], StringComparison.Ordinal);
         Assert.Equal(Path.Combine(_root, "conf", "k.pem"), settings["certificate-key"]);
     }
@@ -114,13 +117,15 @@ public sealed class FermeCommandTests : IDisposable
             File.WriteAllText(file, text);
         }
 
-        var error = Assert.Throws<TazelOptionsException>(() => FermeOptionsFile.Read(file));
+        var error = Assert.Throws<TazelOptionsException>(() => FermeOptionsFile.Server.Read(file));
         Assert.Contains(message, error.Message + error.Diagnostic?.Help, StringComparison.Ordinal);
         Assert.Contains("ferme_options.txt", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("", "needs an address")]
+    [InlineData("listen=grpc+unix:///s execution=yes", "execution: 'yes' is not true or false")]
+    [InlineData("listen=grpc://0.0.0.0:80 anonymous=cache-read execution=true", "execution takes one from each")]
     [InlineData("listen=http://0.0.0.0:80", "listen: 'http://0.0.0.0:80' is not")]
     [InlineData("listen=grpc://example.com:80", "is not grpcs://")]
     [InlineData("listen=grpc://0.0.0.0", "is not grpcs://")]
@@ -303,7 +308,7 @@ public sealed class FermeCommandTests : IDisposable
     public async Task TazelStartsTheProgramAndStopsIt()
     {
         var store = Path.Combine(_root, "store");
-        var commands = new FermeCommands(Reporter(), _root);
+        var commands = new FermeCommands(Reporter(), _root, new Version(1, 0, 0));
         FermeCommand Command(params string[] line) => Assert.IsType<FermeCommand>(CommandLine.Parse(["ferme", .. line, "--directory", store]));
         await File.WriteAllTextAsync(Path.Combine(_root, "none.txt"), "", Cancel);
 

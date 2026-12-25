@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -160,7 +161,7 @@ public sealed class ToolchainArchivesAndResolutionPass7BranchCoverageTests : IDi
                 {
                     break;
                 }
-                catch (SocketException)
+                catch (Exception error) when (error is SocketException or ObjectDisposedException)
                 {
                     break;
                 }

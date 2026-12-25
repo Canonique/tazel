@@ -17,9 +17,9 @@ namespace Canonique.Tazel.Cli;
 
 /// <summary>
 /// <c>tazel ferme</c>: reads the settings and starts <c>tazel-ferme</c>, which does the work in a program of its own, since
-/// it needs the ASP.NET Core runtime and Tazel does not.
+/// it needs the ASP.NET Core runtime and Tazel does not. A worker needs none of that and runs here.
 /// </summary>
-internal sealed class FermeCommands(Reporter reporter, string workingDirectory)
+internal sealed class FermeCommands(Reporter reporter, string workingDirectory, Version tazelVersion)
 {
     /// <summary>The program beside Tazel.</summary>
     public const string ProgramFile = "tazel-ferme.dll";
@@ -31,6 +31,11 @@ internal sealed class FermeCommands(Reporter reporter, string workingDirectory)
     public async Task<int> RunAsync(FermeCommand command, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(command);
+        if (command.Action == "worker")
+        {
+            return await new FermeWorkerCommand(reporter, tazelVersion).RunAsync(FermeOptionsFile.Worker.Effective(command, workingDirectory), cancel).ConfigureAwait(false);
+        }
+
         var program = Path.Combine(AppContext.BaseDirectory, ProgramFile);
         if (!File.Exists(program) || DotnetHost.Find() is not { } dotnet)
         {
@@ -71,28 +76,8 @@ internal sealed class FermeCommands(Reporter reporter, string workingDirectory)
     /// <summary>What <c>tazel-ferme</c> is given: the action, then every setting; the command line's win over the file's.</summary>
     internal IReadOnlyList<string> Arguments(FermeCommand command)
     {
-        var settings = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["directory"] = Path.Combine(TazelHome.Directory(), "Ferme"),
-        };
-        var file = command.OptionsFile is { } named
-            ? Path.GetFullPath(named, workingDirectory)
-            : Path.Combine(TazelHome.Directory(), "User", FermeOptionsFile.FileName);
-        // Only a file somebody named has to be there. One in the current directory is not looked for: a project does not
-        // decide how this machine serves.
-        if (command.OptionsFile is not null || File.Exists(file))
-        {
-            foreach (var (name, value) in FermeOptionsFile.Read(file))
-            {
-                settings[name] = value;
-            }
-        }
-
-        foreach (var (name, value) in command.Settings)
-        {
-            settings[name] = FermeOptionsFile.Paths.Contains(name, StringComparer.Ordinal) ? Path.GetFullPath(value, workingDirectory) : value;
-        }
-
+        var settings = FermeOptionsFile.Server.Effective(command, workingDirectory);
+        settings.TryAdd("directory", Path.Combine(TazelHome.Directory(), "Ferme"));
         return [command.Action, .. settings.Select(setting => $"{setting.Key}={setting.Value}")];
     }
 }

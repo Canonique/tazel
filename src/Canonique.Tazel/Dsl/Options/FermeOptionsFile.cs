@@ -13,25 +13,66 @@ using Canonique.Tazel.Output;
 namespace Canonique.Tazel.Dsl.Options;
 
 /// <summary>
-/// Reads <c>ferme_options.txt</c>, the settings of <c>tazel ferme</c>: <c>name: value;</c>, with the comments, strings,
-/// conditions and includes of <c>tazel_options.txt</c>. It knows the names; what the values mean is for
-/// <c>tazel-ferme</c>, which checks those of the command line the same way.
+/// Reads <c>ferme_options.txt</c>, the settings of <c>tazel ferme serve</c>, and <c>ferme_worker_options.txt</c>, those of
+/// <c>tazel ferme worker</c>: <c>name: value;</c>, with the comments, strings, conditions and includes of
+/// <c>tazel_options.txt</c>. It knows the names; what the values mean is for the command, which checks those of the
+/// command line the same way.
 /// </summary>
-internal static class FermeOptionsFile
+internal sealed class FermeOptionsFile
 {
+    private FermeOptionsFile(string fileName, IReadOnlyList<string> names, IReadOnlyList<string> paths) =>
+        (FileName, Names, Paths) = (fileName, names, paths);
+
+    /// <summary>Of a server, and of the commands for its tokens.</summary>
+    public static FermeOptionsFile Server { get; } = new("ferme_options.txt",
+        ["directory", "listen", "certificate", "certificate-key", "anonymous", "instance", "max-size", "max-blob-size", "execution"],
+        ["directory", "certificate", "certificate-key"]);
+
+    /// <summary>Of a worker. It has a file of its own, since one machine may be both.</summary>
+    public static FermeOptionsFile Worker { get; } = new("ferme_worker_options.txt",
+        ["server", "token-file", "instance", "name", "slots", "microvm-memory", "microvm-cpus", "properties", "directory", "max-size", "min-free"],
+        ["token-file", "directory"]);
+
     /// <summary>The name of the file.</summary>
-    public const string FileName = "ferme_options.txt";
+    public string FileName { get; }
 
     /// <summary>The settings, each of them also an option of the command line.</summary>
-    public static IReadOnlyList<string> Names { get; } =
-        ["directory", "listen", "certificate", "certificate-key", "anonymous", "instance", "max-size", "max-blob-size"];
+    public IReadOnlyList<string> Names { get; }
 
     /// <summary>Those that name a file or a directory: in a file relative to it, an included one too, on the command line to the current directory.</summary>
-    public static IReadOnlyList<string> Paths { get; } = ["directory", "certificate", "certificate-key"];
+    public IReadOnlyList<string> Paths { get; }
+
+    /// <summary>
+    /// The settings of <paramref name="command"/> over those of its file, with full paths. The file is the one it names, or
+    /// the user's if that is there. One in the current directory is not looked for: a project does not decide how this
+    /// machine serves.
+    /// </summary>
+    public Dictionary<string, string> Effective(Cli.FermeCommand command, string workingDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        var settings = new Dictionary<string, string>(StringComparer.Ordinal);
+        var file = command.OptionsFile is { } named
+            ? Path.GetFullPath(named, workingDirectory)
+            : Path.Combine(TazelHome.Directory(), "User", FileName);
+        if (command.OptionsFile is not null || File.Exists(file))
+        {
+            foreach (var (name, value) in Read(file))
+            {
+                settings[name] = value;
+            }
+        }
+
+        foreach (var (name, value) in command.Settings)
+        {
+            settings[name] = Paths.Contains(name, StringComparer.Ordinal) ? Path.GetFullPath(value, workingDirectory) : value;
+        }
+
+        return settings;
+    }
 
     /// <summary>The settings <paramref name="file"/> gives, with full paths.</summary>
     /// <exception cref="TazelOptionsException">The file cannot be read, or says something else.</exception>
-    public static IReadOnlyDictionary<string, string> Read(string file)
+    public IReadOnlyDictionary<string, string> Read(string file)
     {
         var full = Path.GetFullPath(file);
         string text;
