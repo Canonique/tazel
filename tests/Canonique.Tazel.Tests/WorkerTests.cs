@@ -126,11 +126,13 @@ public sealed class WorkerTests : IAsyncLifetime
 
     private ReapiClient Client(Scopes scopes = Scopes.Execute) => new(Open(scopes), "");
 
-    private ActionExecutor Executor(ReapiClient client, long cacheBytes = 1 << 24)
+    private static readonly DiskSpace Roomy = new(0, () => long.MaxValue);
+
+    private ActionExecutor Executor(ReapiClient client, long cacheBytes = 1 << 24, DiskSpace? disk = null)
     {
-        var cache = new InputCache(Path.Combine(_root, "cache"), cacheBytes, client.ReadAsync);
+        var cache = new InputCache(Path.Combine(_root, "cache"), cacheBytes, Roomy, client.ReadAsync);
         _open.Add(cache);
-        return new ActionExecutor(cache, client.UploadAsync, _runner, Directory.CreateDirectory(Path.Combine(_root, "scratch")).FullName, Limits, TimeProvider.System);
+        return new ActionExecutor(cache, client.UploadAsync, _runner, Directory.CreateDirectory(Path.Combine(_root, "scratch")).FullName, Limits, disk ?? Roomy, TimeProvider.System);
     }
 
     private WorkerSession Session(int slots = 2)
@@ -227,6 +229,23 @@ public sealed class WorkerTests : IAsyncLifetime
         Assert.Equal("early\n", outcome.Result!.StdoutRaw.ToStringUtf8());
         Assert.Empty(outcome.Result.OutputFiles);
         Assert.Equal(0, _runner.Running);
+    }
+
+    [Fact]
+    public async Task AFullDiskEndsTheActionAndSaysSo()
+    {
+        await StartFermeAsync();
+        using var client = Client();
+        var executor = Executor(client, disk: new DiskSpace(100, () => _runner.Running > 0 ? 99 : 1000));
+        var outcome = await executor.ExecuteAsync(await StoreAsync(client, "sleep 60"), TimeSpan.FromSeconds(50), Cancel);
+        Assert.Null(outcome.Result);
+        Assert.Equal(GrpcStatusCode.ResourceExhausted, outcome.Status.Code);
+        Assert.Contains("less than 100 bytes left", outcome.Status.Message, StringComparison.Ordinal);
+        Assert.Equal((1, 0), (_runner.Started, _runner.Running));
+
+        // One somebody stopped is that, whatever the disk says.
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await Executor(client).ExecuteAsync(await StoreAsync(client, "sleep 61"), TimeSpan.FromSeconds(50), stop.Token));
     }
 
     [Fact]

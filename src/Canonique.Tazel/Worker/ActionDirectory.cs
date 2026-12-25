@@ -55,6 +55,7 @@ internal static partial class ActionDirectory
     // Deeper than any real tree, and shallow enough for the recursion here.
     private const int MaxDepth = 128;
     private const int ParallelCopies = 8;
+    private const int MaxLinksFollowed = 40;
 
     /// <summary>Lays the tree <paramref name="root"/> out below <paramref name="directory"/>, which is empty.</summary>
     /// <exception cref="ActionException">The tree is not one, or is larger than <paramref name="limits"/>.</exception>
@@ -193,11 +194,11 @@ internal static partial class ActionDirectory
     }
 
     /// <summary>
-    /// Takes the outputs the command left; one that is not there is not in the result. Nothing may run in
-    /// <paramref name="working"/> any more.
+    /// Takes the outputs the command left; one that is not there is not in the result. Nothing may run in the action's
+    /// <paramref name="directory"/> any more, and no link among the outputs may lead out of it.
     /// </summary>
     public static async Task<CollectedOutputs> CollectAsync(
-        string working, IReadOnlyList<string> outputs, ActionLimits limits, CancellationToken cancel)
+        string directory, string working, IReadOnlyList<string> outputs, ActionLimits limits, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(outputs);
         ArgumentNullException.ThrowIfNull(limits);
@@ -263,7 +264,7 @@ internal static partial class ActionDirectory
                         message.Directories.Add(new Re.DirectoryNode { Name = name, Digest = Digest.Of(child.ToByteArray()).ToMessage() });
                         break;
                     case Kind.Link:
-                        message.Symlinks.Add(new Re.SymlinkNode { Name = name, Target = TargetOf(full, $"{shown}/{name}") });
+                        message.Symlinks.Add(new Re.SymlinkNode { Name = name, Target = TargetOf(directory, full, $"{shown}/{name}") });
                         break;
                     default:
                         throw Strange($"{shown}/{name}");
@@ -295,7 +296,7 @@ internal static partial class ActionDirectory
                     result.OutputDirectories.Add(new Re.OutputDirectory { Path = output, TreeDigest = blob.Digest.ToMessage() });
                     break;
                 case Kind.Link:
-                    result.OutputSymlinks.Add(new Re.OutputSymlink { Path = output, Target = TargetOf(full, output) });
+                    result.OutputSymlinks.Add(new Re.OutputSymlink { Path = output, Target = TargetOf(directory, full, output) });
                     break;
                 default:
                     throw Strange(output);
@@ -342,13 +343,69 @@ internal static partial class ActionDirectory
 
     private static bool IsBelow(string path) => path.Split('/').All(IsName);
 
-    // A link says where it leads; one that leads out of the directory would name a path of this machine.
-    private static string TargetOf(string path, string shown)
+    // A link says where it leads. One that leads out of the action's directory would name a file of the client's machine.
+    private static string TargetOf(string directory, string path, string shown)
     {
         var target = new FileInfo(path).LinkTarget ?? throw Strange(shown);
         return target.StartsWith('/')
             ? throw new ActionException(GrpcStatusCode.FailedPrecondition, $"the output {shown} is a link to {target}; only relative links can be outputs")
-            : target;
+            : StaysInside(directory, Path.GetRelativePath(directory, Path.GetDirectoryName(path)!), target)
+                ? target
+                : throw new ActionException(GrpcStatusCode.FailedPrecondition, $"the output {shown} is a link to {target}, which leads out of the action's directory");
+    }
+
+    // Step by step and through every link on the way, since a ".." after a link starts where that link leads.
+    private static bool StaysInside(string directory, string from, string target)
+    {
+        var rest = new Stack<string>();
+        void Then(string path)
+        {
+            foreach (var part in path.Split('/').Reverse())
+            {
+                rest.Push(part);
+            }
+        }
+
+        Then(target);
+        Then(from);
+        var reached = new List<string>();
+        var followed = 0;
+        while (rest.TryPop(out var part))
+        {
+            if (part is "" or ".")
+            {
+                continue;
+            }
+
+            if (part == "..")
+            {
+                if (reached.Count == 0)
+                {
+                    return false;
+                }
+
+                reached.RemoveAt(reached.Count - 1);
+                continue;
+            }
+
+            reached.Add(part);
+            var at = Path.Combine([directory, .. reached]);
+            if (KindOf(at) != Kind.Link)
+            {
+                continue;
+            }
+
+            // As Linux, which takes a longer way for a loop.
+            if (++followed > MaxLinksFollowed || new FileInfo(at).LinkTarget is not { } next || next.StartsWith('/'))
+            {
+                return false;
+            }
+
+            reached.RemoveAt(reached.Count - 1);
+            Then(next);
+        }
+
+        return true;
     }
 
     private enum Kind

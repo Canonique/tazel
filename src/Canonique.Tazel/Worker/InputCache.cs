@@ -31,6 +31,7 @@ internal sealed class InputCache : IInputSource, IDisposable
 
     private readonly string _directory;
     private readonly long _maxBytes;
+    private readonly DiskSpace _disk;
     private readonly FetchBlob _fetch;
     private readonly ConcurrentDictionary<Digest, Lazy<Task>> _fetching = new();
     private readonly CancellationTokenSource _closing = new();
@@ -39,17 +40,20 @@ internal sealed class InputCache : IInputSource, IDisposable
     private readonly LinkedList<Digest> _byUse = [];
     private readonly Dictionary<Digest, int> _copying = [];
     private long _bytes;
+    private long _arriving;
     private long _partials;
 
     /// <summary>Opens the cache, with what an earlier worker left in it.</summary>
     /// <param name="directory">Where it is; no other worker may use it at the same time.</param>
     /// <param name="maxBytes">How much it keeps. It holds more only while actions are given what does not fit.</param>
+    /// <param name="disk">What has to stay free; blobs go for that before their time.</param>
     /// <param name="fetch">Where a missing blob comes from.</param>
-    public InputCache(string directory, long maxBytes, FetchBlob fetch)
+    public InputCache(string directory, long maxBytes, DiskSpace disk, FetchBlob fetch)
     {
+        ArgumentNullException.ThrowIfNull(disk);
         ArgumentNullException.ThrowIfNull(fetch);
         ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
-        (_directory, _maxBytes, _fetch) = (Directory.CreateDirectory(directory).FullName, maxBytes, fetch);
+        (_directory, _maxBytes, _disk, _fetch) = (Directory.CreateDirectory(directory).FullName, maxBytes, disk, fetch);
         foreach (var file in new DirectoryInfo(_directory).EnumerateFiles().OrderBy(file => file.LastWriteTimeUtc).ToList())
         {
             if (Digest.IsHash(file.Name))
@@ -172,6 +176,7 @@ internal sealed class InputCache : IInputSource, IDisposable
     private async Task FetchNowAsync(Digest digest, CancellationToken cancel)
     {
         var partial = Path.Combine(_directory, $"{Interlocked.Increment(ref _partials)}{PartialSuffix}");
+        long expected = 0;
         try
         {
             // It may have come between the look and here.
@@ -180,6 +185,8 @@ internal sealed class InputCache : IInputSource, IDisposable
                 return;
             }
 
+            MakeRoom(digest.Size);
+            expected = digest.Size;
             var file = new FileStream(partial, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, BufferSize);
             await using (file.ConfigureAwait(false))
             {
@@ -203,6 +210,11 @@ internal sealed class InputCache : IInputSource, IDisposable
         finally
         {
             File.Delete(partial);
+            lock (_lock)
+            {
+                _arriving -= expected;
+            }
+
             _fetching.TryRemove(digest, out _);
         }
     }
@@ -285,21 +297,40 @@ internal sealed class InputCache : IInputSource, IDisposable
         }
     }
 
-    // The oldest go first, but none that is being copied.
     private void Trim()
     {
         lock (_lock)
         {
-            for (var node = _byUse.First; node is not null && _bytes > _maxBytes;)
-            {
-                var next = node.Next;
-                if (!_copying.ContainsKey(node.Value))
-                {
-                    Remove(node.Value);
-                }
+            RemoveWhile(() => _bytes > _maxBytes);
+        }
+    }
 
-                node = next;
+    // Counts what others are fetching as if none of it had come yet: rather too careful than a full disk.
+    private void MakeRoom(long bytes)
+    {
+        lock (_lock)
+        {
+            RemoveWhile(() => !_disk.HasRoomFor(_arriving + bytes));
+            if (!_disk.HasRoomFor(_arriving + bytes))
+            {
+                throw _disk.Full();
             }
+
+            _arriving += bytes;
+        }
+    }
+
+    // The oldest go first, but none that is being copied.
+    private void RemoveWhile(Func<bool> tooMuch)
+    {
+        foreach (var digest in _byUse.Where(digest => !_copying.ContainsKey(digest)).ToList())
+        {
+            if (!tooMuch())
+            {
+                return;
+            }
+
+            Remove(digest);
         }
     }
 

@@ -137,6 +137,12 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
             }
 
             var root = ModuleArchive.Unpack(archive, Path.Combine(own, "unpacked"), "vmlinux");
+            if (Directory.Exists(directory) && !File.Exists(Path.Combine(directory, "SHA256SUMS")))
+            {
+                // Half an image, which no Tazel leaves today. Out of the way, and gone with the rest below.
+                Directory.Move(directory, Path.Combine(own, "incomplete"));
+            }
+
             try
             {
                 Directory.Move(root, directory);

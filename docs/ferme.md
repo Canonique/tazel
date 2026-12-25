@@ -123,8 +123,9 @@ API decide for themselves.
   against their SHA-256 each time.
 - **Its outputs are read once nothing runs any more**, and no link is followed. A link out of the action's directory, a
   device or a pipe in the place of an output fails the action.
-- **It has limits**: the memory and processors below, 64 GiB of inputs and of outputs, 64 MiB printed, and its timeout.
-  All actions stop when the disk has less than `min-free` left, and the Ferme tries another worker.
+- **It has limits**: the memory and processors below, 64 GiB of inputs and of outputs, 64 MiB printed to each of
+  standard output and standard error, and its timeout. Kept inputs go when the disk has less than `min-free` left; when
+  that is not enough, the actions stop, and the Ferme tries another worker.
 
 A worker that is told to stop with SIGTERM, as `systemctl stop` does, takes nothing new and has a minute to finish. After
 Ctrl+C, or when a worker or its connection breaks, the Ferme gives its actions to others.
@@ -134,7 +135,7 @@ Its settings stand in `$TAZEL_HOME/User/ferme_worker_options.txt`, written like 
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `server` | the Ferme: `grpcs://<host>:<port>` or `grpc+unix:///<path>` | none; it has to be given |
-| `token-file` | the file with the token; not one everybody on the machine may read | none; it has to be given |
+| `token-file` | the file with the token; not one everybody on the machine may read (a group may, for a service of its own) | none; it has to be given |
 | `instance` | the instance name of the Ferme | none |
 | `name` | what the worker is called; it stands in the results it makes | the name of the machine |
 | `slots` | how many actions run at once | as many as fit, with a quarter of the memory left over |

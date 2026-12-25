@@ -22,6 +22,7 @@ public sealed class WorkerCacheTests : IDisposable
     private readonly ConcurrentDictionary<Digest, byte[]> _ferme = new();
     private int _fetched;
     private int _copies;
+    private Func<long> _free = () => long.MaxValue;
 
     public WorkerCacheTests() => Assert.SkipUnless(OperatingSystem.IsLinux(), "a worker runs on Linux");
 
@@ -39,7 +40,7 @@ public sealed class WorkerCacheTests : IDisposable
         return digest;
     }
 
-    private InputCache Open(long max = 1 << 20) => new(Kept, max, async (digest, to, cancel) =>
+    private InputCache Open(long max = 1 << 20) => new(Kept, max, new DiskSpace(100, _free), async (digest, to, cancel) =>
     {
         Interlocked.Increment(ref _fetched);
         await Task.Delay(20, cancel);
@@ -141,6 +142,24 @@ public sealed class WorkerCacheTests : IDisposable
         Assert.All(all.Concat(all).Zip(copies), pair => Assert.Equal(_ferme[pair.First], pair.Second));
         Assert.Equal(0, cache.Bytes);
         Assert.Empty(Directory.EnumerateFileSystemEntries(Kept));
+    }
+
+    [Fact]
+    public async Task KeptBlobsMakeRoomOnAFullDiskAndNothingComesWithoutIt()
+    {
+        var (a, b, large) = (Add(1, 400), Add(2, 400), Add(3, 2000));
+        _free = () => 1000 - Directory.EnumerateFiles(Kept).Sum(file => new FileInfo(file).Length);
+        using var cache = Open();
+        await CopyAsync(cache, a);
+        await CopyAsync(cache, b);
+        Assert.Equal(800, cache.Bytes);
+        // 200 bytes are free, and 100 have to stay: the older one goes.
+        await CopyAsync(cache, Add(4, 300));
+        Assert.Equal(700, cache.Bytes);
+        var error = await Assert.ThrowsAsync<ActionException>(() => CopyAsync(cache, large));
+        Assert.Equal(GrpcStatusCode.ResourceExhausted, error.Code);
+        // What did not come does not count as coming.
+        await CopyAsync(cache, Add(5, 300));
     }
 
     [Fact]

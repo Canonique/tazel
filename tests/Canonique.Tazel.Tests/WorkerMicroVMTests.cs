@@ -21,7 +21,18 @@ public sealed class WorkerMicroVMTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("tazel-worker-vm-").FullName;
 
-    public void Dispose() => Assert.True(DirectoryRemoval.Remove(_root));
+    public void Dispose()
+    {
+        // Nothing ran elsewhere, and the removal is for Linux.
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.True(DirectoryRemoval.Remove(_root));
+        }
+        else
+        {
+            Directory.Delete(_root);
+        }
+    }
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -39,7 +50,7 @@ public sealed class WorkerMicroVMTests : IDisposable
         return await MicroVMFiles.FindAsync(new Version(0, 0, 0), _ => { }, Cancel);
     }
 
-    private static MicroVMRunner Runner(MicroVMFiles files, long minFreeBytes = 0) => new(files, new MicroVMSize(512, 1), minFreeBytes);
+    private static MicroVMRunner Runner(MicroVMFiles files) => new(files, new MicroVMSize(512, 1));
 
     private async Task<(int Exit, string Output, string Errors)> RunAsync(MicroVMRunner runner, string script, string name = "action", CancellationToken? cancel = null)
     {
@@ -83,13 +94,5 @@ public sealed class WorkerMicroVMTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunAsync(runner, "sleep 600", "stopped", stop.Token));
         Assert.DoesNotContain(System.Diagnostics.Process.GetProcessesByName("virtiofsd"),
             process => File.Exists($"/proc/{process.Id}/cmdline") && File.ReadAllText($"/proc/{process.Id}/cmdline").Contains(_root, StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task AFullDiskEndsTheAction()
-    {
-        var runner = Runner(await FilesAsync(), minFreeBytes: long.MaxValue);
-        var error = await Assert.ThrowsAsync<ActionException>(() => RunAsync(runner, "sleep 600"));
-        Assert.Equal(GrpcStatusCode.ResourceExhausted, error.Code);
     }
 }

@@ -105,6 +105,17 @@ public sealed class MicroVMFetchTests : IDisposable
     }
 
     [Fact]
+    public async Task HalfAnImageIsReplaced()
+    {
+        SkipWithoutKvm();
+        Publish("kernel");
+        Directory.CreateDirectory(Cached);
+        await File.WriteAllTextAsync(Path.Combine(Cached, "vmlinux"), "half", Cancel);
+        Assert.Equal("kernel", await File.ReadAllTextAsync((await FindAsync()).Kernel, Cancel));
+        Assert.Equal([Cached], Directory.GetFileSystemEntries(Path.GetDirectoryName(Cached)!));
+    }
+
+    [Fact]
     public async Task SeveralMayFetchTheImageAtOnce()
     {
         SkipWithoutKvm();

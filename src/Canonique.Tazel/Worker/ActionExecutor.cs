@@ -41,9 +41,9 @@ internal delegate Task StoreBlobs(IReadOnlyList<Blob> blobs, CancellationToken c
 /// has a new directory below <c>scratch</c>, which is gone afterwards.
 /// </summary>
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-internal sealed class ActionExecutor(IInputSource inputs, StoreBlobs store, IActionRunner runner, string scratch, ActionLimits limits, TimeProvider clock)
+internal sealed class ActionExecutor(IInputSource inputs, StoreBlobs store, IActionRunner runner, string scratch, ActionLimits limits, DiskSpace disk, TimeProvider clock)
 {
-    /// <summary>What a command may print, of each kind; more ends the action.</summary>
+    /// <summary>What a command may print to each of standard output and standard error; more ends the action.</summary>
     internal const long MaxPrintedBytes = 64 << 20;
 
     // Small enough to stand in the result itself.
@@ -59,7 +59,7 @@ internal sealed class ActionExecutor(IInputSource inputs, StoreBlobs store, IAct
         try
         {
             Directory.CreateDirectory(directory);
-            return await DoAsync(digest, directory, timeout, cancel).ConfigureAwait(false);
+            return await disk.GuardAsync(stop => DoAsync(digest, directory, timeout, stop), cancel).ConfigureAwait(false);
         }
         catch (ActionException error)
         {
@@ -134,7 +134,7 @@ internal sealed class ActionExecutor(IInputSource inputs, StoreBlobs store, IAct
         metadata.OutputUploadStartTimestamp = Now();
         // Of a command that was stopped, only what it printed is worth anything.
         var left = status.Code == GrpcStatusCode.Ok
-            ? await ActionDirectory.CollectAsync(working, outputs, limits, cancel).ConfigureAwait(false)
+            ? await ActionDirectory.CollectAsync(root, working, outputs, limits, cancel).ConfigureAwait(false)
             : new CollectedOutputs(new Re.ActionResult(), []);
         var blobs = left.Blobs.ToList();
         var result = left.Result;

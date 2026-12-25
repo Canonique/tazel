@@ -56,7 +56,7 @@ public sealed class WorkerDirectoryTests : IDisposable
     private Task LayOutAsync(Re.Directory root, ActionLimits? limits = null) =>
         ActionDirectory.LayOutAsync(_source, Digest.From(_source.Add(root)), _root, limits ?? Limits, Cancel);
 
-    private Task<CollectedOutputs> CollectAsync(params string[] outputs) => ActionDirectory.CollectAsync(_root, outputs, Limits, Cancel);
+    private Task<CollectedOutputs> CollectAsync(params string[] outputs) => ActionDirectory.CollectAsync(_root, _root, outputs, Limits, Cancel);
 
     private string At(string path) => Path.Combine(_root, path);
 
@@ -246,6 +246,34 @@ public sealed class WorkerDirectoryTests : IDisposable
         Assert.Equal(At("app"), blobs[Digest.Of("binary"u8)].Path);
     }
 
+    [Theory]
+    [InlineData("tree/link", "../other/file", true)]
+    [InlineData("tree/link", "../../out", false)]
+    [InlineData("tree/link", "./x/../../gone/./y", true)]
+    [InlineData("tree/link", "up/in", true)] // up -> .. is the root, and in is below it
+    [InlineData("tree/link", "up/../out", false)] // inside by its letters alone
+    [InlineData("tree/link", "deep/../../../out", true)] // deep -> a/b/c/d, so this is a/out
+    [InlineData("tree/link", "loop/x", false)]
+    [InlineData("tree/link", "machine/x", false)]
+    public async Task ALinkMayLeadAnywhereInTheDirectoryAndNowhereElse(string path, string target, bool taken)
+    {
+        Directory.CreateDirectory(At("tree"));
+        Directory.CreateDirectory(At("a/b/c/d"));
+        Directory.CreateSymbolicLink(At("tree/up"), "..");
+        Directory.CreateSymbolicLink(At("tree/deep"), "../a/b/c/d");
+        Directory.CreateSymbolicLink(At("tree/loop"), "loop");
+        Directory.CreateSymbolicLink(At("tree/machine"), "/etc");
+        File.CreateSymbolicLink(At(path), target);
+        if (taken)
+        {
+            Assert.Equal(target, Assert.Single((await CollectAsync(path)).Result.OutputSymlinks).Target);
+        }
+        else
+        {
+            await RefusedAsync(() => CollectAsync(path), GrpcStatusCode.FailedPrecondition, "leads out of the action's directory");
+        }
+    }
+
     [Fact]
     public async Task NoOutputLeadsToAFileOfTheMachine()
     {
@@ -262,8 +290,8 @@ public sealed class WorkerDirectoryTests : IDisposable
             await RefusedAsync(() => CollectAsync("absolute"), GrpcStatusCode.FailedPrecondition, "only relative links");
             await RefusedAsync(() => CollectAsync("above/key"), GrpcStatusCode.FailedPrecondition, "in the place of a directory");
             await RefusedAsync(() => CollectAsync("tree"), GrpcStatusCode.FailedPrecondition, "tree/inside is a link");
-            // The link itself may be an output: whoever gets it has no such file behind it.
-            Assert.Empty((await CollectAsync("above")).Blobs);
+            // Whoever gets the link itself would have a file of their own machine behind it.
+            await RefusedAsync(() => CollectAsync("above"), GrpcStatusCode.FailedPrecondition, "leads out of the action's directory");
         }
         finally
         {

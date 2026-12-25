@@ -49,11 +49,12 @@ internal sealed class FermeWorkerCommand(Reporter reporter, Version tazelVersion
         }
 
         Directory.CreateDirectory(scratch);
+        var disk = DiskSpace.Of(settings.Directory, settings.MinFreeBytes);
         using var channel = GrpcChannel.For(settings.Server, token);
         using var client = new ReapiClient(channel, settings.Instance);
-        using var cache = new InputCache(Path.Combine(settings.Directory, "Inputs"), settings.MaxCacheBytes, client.ReadAsync);
-        var executor = new ActionExecutor(cache, client.UploadAsync, new MicroVMRunner(files, settings.Size, settings.MinFreeBytes), scratch,
-            new ActionLimits(MaxEntries, MaxActionBytes, MaxActionBytes), TimeProvider.System);
+        using var cache = new InputCache(Path.Combine(settings.Directory, "Inputs"), settings.MaxCacheBytes, disk, client.ReadAsync);
+        var executor = new ActionExecutor(cache, client.UploadAsync, new MicroVMRunner(files, settings.Size), scratch,
+            new ActionLimits(MaxEntries, MaxActionBytes, MaxActionBytes), disk, TimeProvider.System);
         var session = new WorkerSession(channel, settings.Offer, executor.ExecuteAsync, reporter.Status, TimeProvider.System);
 
         using var drain = CancellationTokenSource.CreateLinkedTokenSource(cancel);
