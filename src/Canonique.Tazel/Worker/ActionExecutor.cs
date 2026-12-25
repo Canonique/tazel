@@ -70,6 +70,11 @@ internal sealed class ActionExecutor(IInputSource inputs, StoreBlobs store, IAct
             // The Ferme did not answer, or not well; the action has no part in it.
             return Failed(GrpcStatusCode.Unavailable, error.Message);
         }
+        catch (PathTooLongException error)
+        {
+            // An input or an output of that name fits on no worker.
+            return Failed(GrpcStatusCode.InvalidArgument, error.Message);
+        }
         catch (Exception error) when (error is MicroVMException or IOException or UnauthorizedAccessException)
         {
             cancel.ThrowIfCancellationRequested();

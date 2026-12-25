@@ -115,6 +115,30 @@ public sealed class WorkerCacheTests : IDisposable
     }
 
     [Fact]
+    public async Task ADiskThatGivesBackSomethingElseEveryTimeEndsTheAction()
+    {
+        var digest = Add(1, 1000);
+        var fetched = 0;
+        using var cache = new InputCache(Kept, 1 << 20, new DiskSpace(0, _free), async (wanted, to, cancel) =>
+        {
+            fetched++;
+            await to.WriteAsync(_ferme[wanted], cancel);
+            // What is checked is the open file; what the cache then keeps under its name is another one.
+            var name = Assert.IsType<FileStream>(to).Name;
+            File.Delete(name);
+            await File.WriteAllTextAsync(name, "something else", cancel);
+            return true;
+        });
+
+        var error = await Assert.ThrowsAsync<ActionException>(() => cache.ReadAsync(digest, Cancel));
+        Assert.Equal(GrpcStatusCode.Internal, error.Code);
+        Assert.Equal($"the worker cannot keep {digest}: what it reads back is something else", error.Message);
+        Assert.Equal(3, fetched);
+        Assert.Equal(0, cache.Bytes);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Kept));
+    }
+
+    [Fact]
     public async Task TheLeastRecentlyUsedGoFirst()
     {
         var (a, b, c) = (Add(1, 400), Add(2, 400), Add(3, 400));
@@ -198,6 +222,29 @@ public sealed class WorkerCacheTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
         Assert.Equal(_ferme[digest], await second);
         Assert.Equal(1, _fetched);
+    }
+
+    [Fact]
+    public void WhatCannotBeRemovedIsSaidAndStaysForTheNextTime()
+    {
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "root may write anywhere");
+        var parent = Path.Combine(_root, "closed");
+        var left = Path.Combine(parent, "left");
+        Directory.CreateDirectory(left);
+        File.WriteAllText(Path.Combine(left, "f"), "");
+        File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            Assert.False(DirectoryRemoval.Remove(left));
+            Assert.True(File.Exists(Path.Combine(left, "f")));
+        }
+        finally
+        {
+            File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        Assert.True(DirectoryRemoval.Remove(left));
+        Assert.False(Directory.Exists(left));
     }
 
     [Fact]

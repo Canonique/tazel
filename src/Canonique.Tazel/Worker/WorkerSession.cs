@@ -98,15 +98,23 @@ internal sealed class WorkerSession(GrpcChannel channel, WorkerOffer offer, DoAc
             var hearing = HearAsync(call.ResponseStream, leases, ending.Token);
             var telling = TellAsync(call.RequestStream, leases, renewal, drain, ending.Token);
             var first = await Task.WhenAny(hearing, telling).ConfigureAwait(false);
+            var leftOpen = false;
             if (first == telling && telling.IsCompletedSuccessfully)
             {
                 // Drained, and all was said. The Ferme ends the call once it has heard it.
                 await call.RequestStream.CompleteAsync().ConfigureAwait(false);
                 await hearing.WaitAsync(WelcomeTime, clock, ending.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                leftOpen = !hearing.IsCompleted;
             }
 
             await ending.CancelAsync().ConfigureAwait(false);
             await Task.WhenAll(hearing, telling).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (leftOpen)
+            {
+                // There was no more to hear, so that the call was cancelled here is nothing to report.
+                return;
+            }
+
             // How the call ended says more than a message that could not be written any more.
             await (hearing.IsFaulted ? hearing : first).ConfigureAwait(false);
         }

@@ -181,6 +181,8 @@ public sealed class WorkerDirectoryTests : IDisposable
         await RefusedAsync(() => ActionDirectory.LayOutAsync(_source, digest, _root, Limits, Cancel), GrpcStatusCode.InvalidArgument, "not what it should be");
         await RefusedAsync(() => LayOutAsync(new Re.Directory { Files = { new Re.FileNode { Name = "a", Digest = new Re.Digest { Hash = "../x", SizeBytes = 1 } } } }),
             GrpcStatusCode.InvalidArgument, "no digest");
+        await RefusedAsync(() => LayOutAsync(new Re.Directory { Directories = { new Re.DirectoryNode { Name = "d" } } }),
+            GrpcStatusCode.InvalidArgument, "no digest");
     }
 
     [Fact]
@@ -255,6 +257,8 @@ public sealed class WorkerDirectoryTests : IDisposable
     [InlineData("tree/link", "deep/../../../out", true)] // deep -> a/b/c/d, so this is a/out
     [InlineData("tree/link", "loop/x", false)]
     [InlineData("tree/link", "machine/x", false)]
+    [InlineData("tree/link", "..//a/", true)]
+    [InlineData("tree/link", "../plain/x", true)] // below a file there is nothing, which leads nowhere else
     public async Task ALinkMayLeadAnywhereInTheDirectoryAndNowhereElse(string path, string target, bool taken)
     {
         Directory.CreateDirectory(At("tree"));
@@ -263,6 +267,7 @@ public sealed class WorkerDirectoryTests : IDisposable
         Directory.CreateSymbolicLink(At("tree/deep"), "../a/b/c/d");
         Directory.CreateSymbolicLink(At("tree/loop"), "loop");
         Directory.CreateSymbolicLink(At("tree/machine"), "/etc");
+        await File.WriteAllTextAsync(At("plain"), "", Cancel);
         File.CreateSymbolicLink(At(path), target);
         if (taken)
         {
@@ -297,6 +302,23 @@ public sealed class WorkerDirectoryTests : IDisposable
         {
             Directory.Delete(secret, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task AnOutputTheWorkerMayNotReadIsSaid()
+    {
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "root may read anything");
+        await File.WriteAllTextAsync(At("secret"), "x", Cancel);
+        File.SetUnixFileMode(At("secret"), UnixFileMode.None);
+        await RefusedAsync(() => CollectAsync("secret"), GrpcStatusCode.FailedPrecondition, "the output secret cannot be read");
+    }
+
+    [Fact]
+    public async Task AnOutputWhoseNameIsTooLongIsNotTakenForMissing()
+    {
+        // Longer than any name of a file may be.
+        var error = await Assert.ThrowsAsync<PathTooLongException>(() => CollectAsync(new string('a', 300)));
+        Assert.Contains("is too long a path", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

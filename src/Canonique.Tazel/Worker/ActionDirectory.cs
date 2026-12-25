@@ -449,13 +449,17 @@ internal static partial class ActionDirectory
         const uint typeMask = 0x1;
         const int noEntry = 2;
         const int notDirectory = 20;
+        const int nameTooLong = 36;
         var status = stackalloc byte[256];
         if (Statx(currentDirectory, path, noFollow, typeMask, status) != 0)
         {
             var error = Marshal.GetLastPInvokeError();
-            return error is noEntry or notDirectory
-                ? Kind.Missing
-                : throw new IOException($"{path} cannot be looked at: {Marshal.GetPInvokeErrorMessage(error)}");
+            return error switch
+            {
+                noEntry or notDirectory => Kind.Missing,
+                nameTooLong => throw new PathTooLongException($"{path} is too long a path"),
+                _ => throw new IOException($"{path} cannot be looked at: {Marshal.GetPInvokeErrorMessage(error)}"),
+            };
         }
 
         return (*(ushort*)(status + 28) & 0xF000) switch
