@@ -430,7 +430,7 @@ public sealed class WorkerSessionTests : IAsyncLifetime
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             var alarm = new Alarm(_set.Writer, () => callback(state));
-            alarm.Change(dueTime, period);
+            alarm.Set(dueTime);
             return alarm;
         }
 
@@ -449,14 +449,18 @@ public sealed class WorkerSessionTests : IAsyncLifetime
 
         public void Ring() => ring();
 
-        public bool Change(TimeSpan dueTime, TimeSpan period)
+        public void Set(TimeSpan dueTime)
         {
             Due = dueTime;
             if (dueTime != Timeout.InfiniteTimeSpan)
             {
                 set.TryWrite(this);
             }
+        }
 
+        bool ITimer.Change(TimeSpan dueTime, TimeSpan period)
+        {
+            Set(dueTime);
             return true;
         }
 
