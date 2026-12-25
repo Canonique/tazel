@@ -6,6 +6,11 @@
 
 ## Unreleased
 
+- `tazel ferme worker` runs the actions of a Ferme de Compilation on another machine, and `execution: true` lets
+  `tazel ferme serve` give them to its workers. Every action runs in a MicroVM of its own, without a network. Tokens have
+  two more scopes: `execute` to have actions run, and `worker` to run them.
+- A call to a REAPI server that is cancelled, as Ctrl+C does, ends as a cancellation and no longer as a failed call.
+
 ## 0.8.3 - 2026-12-24
 
 - `tazel ferme serve` offers zstd: blobs too large for a batch travel compressed (`compressed-blobs/zstd/`) between it and

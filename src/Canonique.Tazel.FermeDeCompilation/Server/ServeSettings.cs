@@ -9,6 +9,7 @@ using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Canonique.Tazel.FermeDeCompilation.Scheduling;
 
 namespace Canonique.Tazel.FermeDeCompilation.Server;
 
@@ -78,8 +79,22 @@ internal sealed record ServeSettings(FermeSettings Ferme, Uri Listen, string? Ce
             throw new SettingException($"instance: '{instance}' is not words of letters, digits, '.', '_' and '-' with '/' between them");
         }
 
+        var execution = values.GetValueOrDefault("execution", "false") switch
+        {
+            "true" => new SchedulerSettings(),
+            "false" => null,
+            var text => throw new SettingException($"execution: '{text}' is not true or false"),
+        };
+        if (execution is not null && listen.Scheme == "grpc")
+        {
+            throw new SettingException($"{listen} has no TLS, so clients and workers send it no token, and execution takes one from each: use grpcs://");
+        }
+
         return new ServeSettings(
-            new FermeSettings { Directory = DirectoryOf(values), Limits = new StoreLimits(most, blob), Instance = instance, Anonymous = anonymous },
+            new FermeSettings
+            {
+                Directory = DirectoryOf(values), Limits = new StoreLimits(most, blob), Instance = instance, Anonymous = anonymous, Execution = execution,
+            },
             listen, certificate, key);
     }
 

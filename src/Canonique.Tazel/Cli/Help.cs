@@ -567,16 +567,23 @@ internal static class Help
             A toolchain matches when every constraint value of its ExecutionPlatform holds for this machine and every
             one of its TargetPlatform holds for the platform. Tazel fetches no GCC, MSVC or Xcode.
             """),
-        ["ferme"] = new("tazel ferme serve|token: the Ferme de Compilation, Tazel's own remote cache server.", """
+        ["ferme"] = new("tazel ferme serve|worker|token: the Ferme de Compilation, Tazel's own server for remote caching and execution.", """
             tazel ferme serve --listen <address> [--certificate <file> --certificate-key <file>] [--directory <directory>]
                               [--anonymous <scopes>] [--instance <name>] [--max-size <size>] [--max-blob-size <size>]
-            tazel ferme token create <name> [--scopes cache-read[,cache-write]]
+                              [--execution true]
+            tazel ferme worker --server <address> --token-file <file> [--name <name>] [--slots <count>] [--memory <MiB>]
+                               [--processors <count>] [--properties <name=value,...>] [--directory <directory>]
+                               [--instance <name>] [--max-size <size>] [--min-free <size>]
+            tazel ferme token create <name> [--scopes <scope>[,<scope>...]]
             tazel ferme token list
             tazel ferme token revoke <name>
 
               serve          keeps the results of actions for other machines, over the Remote Execution API
                              (Remote.From("grpcs://...")), until it is stopped
-              token create   prints a new token, once; the Ferme keeps only its SHA-256. Scopes: cache-read by default
+              worker         runs the actions of a Ferme on this machine, each in a MicroVM of its own without a network;
+                             x86_64 Linux with KVM and virtiofsd
+              token create   prints a new token, once; the Ferme keeps only its SHA-256. Scopes: cache-read (the default),
+                             cache-write, execute to have actions run, worker to run them
               token list     the names, scopes and times of the tokens
               token revoke   a token stops working at once, while the server runs
 
@@ -592,10 +599,27 @@ internal static class Help
               --max-size <size>         the most the directory holds, such as 500M or 1T; default: 10G. What was not used
                                         for longest goes first
               --max-blob-size <size>    the largest file it takes; default: 4G
-              --options-file <file>     settings from this file instead of $TAZEL_HOME/User/ferme_options.txt, where every
-                                        one of them stands as name: value; the command line wins
+              --execution true          clients with the scope execute may have actions run by its workers; default: false
 
-            The server needs the ASP.NET Core runtime 10; the rest of Tazel does not. It runs no actions yet.
+              Of a worker:
+              --server <address>        its Ferme, grpcs://<host>:<port> or grpc+unix:///<path>
+              --token-file <file>       the file with its token, which only you may read
+              --name <name>             what it is called; default: the name of the machine
+              --slots <count>           how many actions run at once; default: as many as the machine has room for
+              --memory <MiB>, --processors <count>
+                                        what each action gets; default: 2048 and 1
+              --properties <name=value,...>
+                                        what it offers besides OSFamily=linux and ISA=x86-64; an action runs only where
+                                        every property it asks for is offered
+              --directory <directory>   where inputs are kept and actions run; default: $TAZEL_HOME/FermeWorker
+              --max-size <size>         how much of the inputs it keeps between actions; default: 10G
+              --min-free <size>         actions stop when the disk has less than this left; default: 1G
+
+              --options-file <file>     settings from this file instead of $TAZEL_HOME/User/ferme_options.txt, or of
+                                        ferme_worker_options.txt there for a worker, where every one of them stands as
+                                        name: value; the command line wins
+
+            The server needs the ASP.NET Core runtime 10; the worker and the rest of Tazel do not.
             """),
         ["trash"] = new("tazel trash list|size|restore|empty: caches moved by tazel clean --expunge.", """
             tazel trash list

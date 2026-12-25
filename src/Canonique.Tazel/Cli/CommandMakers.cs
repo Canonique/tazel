@@ -140,7 +140,7 @@ internal static class CommandMakers
 
     private static readonly string[] TrashActions = ["list", "size", "restore", "empty"];
 
-    private static readonly string[] FermeActions = ["serve", "token create", "token list", "token revoke"];
+    private static readonly string[] FermeActions = ["serve", "worker", "token create", "token list", "token revoke"];
 
     private static FermeCommand MakeFerme(ScannedCommand scanned, OutputOptions output)
     {
@@ -150,7 +150,7 @@ internal static class CommandMakers
         {
             var near = written.Length > 0 ? Suggestions.Nearest(written, FermeActions) : null;
             throw new CommandLineException(
-                $"tazel ferme takes serve, token create <name>, token list, token revoke <name>{(near is null ? "" : $"; did you mean {near}?")}");
+                $"tazel ferme takes serve, worker, token create <name>, token list, token revoke <name>{(near is null ? "" : $"; did you mean {near}?")}");
         }
 
         if (written.StartsWith("token ", StringComparison.Ordinal) && !named && written != "token list")
@@ -158,18 +158,19 @@ internal static class CommandMakers
             throw new CommandLineException($"tazel ferme {written} takes the name of one token, such as tazel ferme {written} ci");
         }
 
-        var settings = FermeOptionsFile.Names.Append("scopes").Where(name => scanned.Has(name))
+        var settings = FermeOptionsFile.Server.Names.Union(FermeOptionsFile.Worker.Names, StringComparer.Ordinal).Append("scopes").Where(name => scanned.Has(name))
             .ToDictionary(name => name, name => scanned.Last(name)!, StringComparer.Ordinal);
-        // Beside serve only the directory matters, and scopes to a new token.
-        var foreign = settings.Keys.FirstOrDefault(name => name switch
+        // The commands for tokens take only the directory, and scopes for a new one.
+        string[] OwnersOf(string name) => name switch
         {
-            "directory" => false,
-            "scopes" => written != "token create",
-            _ => written != "serve",
-        });
-        if (foreign is not null)
+            "directory" => FermeActions,
+            "scopes" => ["token create"],
+            _ => [.. new[] { ("serve", FermeOptionsFile.Server), ("worker", FermeOptionsFile.Worker) }
+                .Where(one => one.Item2.Names.Contains(name, StringComparer.Ordinal)).Select(one => one.Item1)],
+        };
+        if (settings.Keys.FirstOrDefault(name => !OwnersOf(name).Contains(written, StringComparer.Ordinal)) is { } foreign)
         {
-            throw new CommandLineException($"--{foreign} belongs to tazel ferme {(foreign == "scopes" ? "token create" : "serve")}");
+            throw new CommandLineException($"--{foreign} belongs to tazel ferme {string.Join(" and tazel ferme ", OwnersOf(foreign))}");
         }
 
         if (named)

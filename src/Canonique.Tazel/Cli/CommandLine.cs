@@ -59,7 +59,7 @@ internal static class CommandLine
         new("sbom", OptionKind.Value, null, "plugins"),
         new("older-than", OptionKind.Value, null, "trash"),
         new("options-file", OptionKind.Value, null, "ferme"),
-        .. FermeOptionsFile.Names.Select(name => new OptionSpec(name, OptionKind.Value, null, "ferme")),
+        .. FermeOptionsFile.Server.Names.Union(FermeOptionsFile.Worker.Names, StringComparer.Ordinal).Select(name => new OptionSpec(name, OptionKind.Value, null, "ferme")),
         new("scopes", OptionKind.Value, null, "ferme"),
         new("force", OptionKind.Flag, null, "new", "init"),
         new("list", OptionKind.Flag, null, "package"),
