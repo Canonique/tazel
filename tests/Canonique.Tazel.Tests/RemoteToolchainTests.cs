@@ -31,7 +31,7 @@ public sealed class RemoteToolchainTests : IDisposable
     private static readonly string Other = new('b', 64);
 
     // Writes the "object" of a source: the header of the toolchain and the source itself. Its depfile names the header
-    // as compilers do, by the way they found it, and one of the machine it ran on.
+    // as compilers do, by the way they found it, and on a worker one of that machine.
     private const string Compiler = """
         #!/bin/sh
         here=$(dirname "$0")
@@ -47,7 +47,8 @@ public sealed class RemoteToolchainTests : IDisposable
         done
         cat "$here/../lib/tool.h" "$src" > "$out"
         case "$here" in /*) full=$here ;; *) full=$PWD/$here ;; esac
-        printf '%s: %s \\\n  %s/../lib/tool.h %s/../lib/more.h \\\n  /usr/include/of-the-worker.h\n' "$out" "$src" "$here" "$full" > "$dep"
+        case "$PWD" in */scratch/*) theirs=/usr/include/of-the-worker.h ;; *) theirs= ;; esac
+        printf '%s: %s \\\n  %s/../lib/tool.h %s/../lib/more.h \\\n  %s\n' "$out" "$src" "$here" "$full" "$theirs" > "$dep"
         """;
 
     // Short: the path of a Unix socket has at most about a hundred bytes.
@@ -148,6 +149,15 @@ public sealed class RemoteToolchainTests : IDisposable
         // No option of the kind the check knows, and yet a path of the store.
         var hidden = $"-Wl,-rpath,{Path.Combine(_store, "elsewhere")}";
         Assert.Contains(hidden, ReapiActions.WhyLocal(Compile(hidden), toolchains), StringComparison.Ordinal);
+
+        var compile = Compile();
+        BuildAction With(string variable) => new()
+        {
+            Description = compile.Description, Command = compile.Command, Directory = compile.Directory, Inputs = compile.Inputs,
+            Outputs = compile.Outputs, Environment = new Dictionary<string, string> { [variable] = $"/usr/bin:{In("bin")}" },
+        };
+        Assert.Equal("its PATH names a toolchain archive of this host", ReapiActions.WhyLocal(With("PATH"), toolchains));
+        Assert.Null(ReapiActions.WhyLocal(With("HOME"), toolchains));
     }
 
     [Fact]
@@ -222,7 +232,7 @@ public sealed class RemoteToolchainTests : IDisposable
     public void ADepfileNamesTheToolchainWhereItIsHere()
     {
         var there = $".tazel-toolchains/{Sha}";
-        var translated = Toolchains().TranslateDepfile(
+        var (translated, namedServerFiles) = Toolchains().TranslateDepfile(
             $"out/a.o: a.c with\\ space.h pa$$th.h \\\n  {there}/bin/../lib/tool.h /build/7/root/{there}/lib/more.h \\\n" +
             $"  /build/7/root/b.h /usr/include/stdio.h .tazel-toolchains/{Other}/x.h\n");
 
@@ -230,7 +240,9 @@ public sealed class RemoteToolchainTests : IDisposable
         Assert.Equal(
             ["a.c", "with space.h", "pa$th.h", _top + "/bin/../lib/tool.h", _top + "/lib/more.h", "b.h", $".tazel-toolchains/{Other}/x.h"],
             Depfiles.Inputs(translated).Select(input => OperatingSystem.IsWindows() ? input.Replace("\\\\", "\\", StringComparison.Ordinal) : input));
-        Assert.Equal("no depfile", Toolchains().TranslateDepfile("no depfile"));
+        Assert.True(namedServerFiles);
+        Assert.Equal(("no depfile", false), Toolchains().TranslateDepfile("no depfile"));
+        Assert.False(Toolchains().TranslateDepfile($"a.o: a.c /root/{there}/lib/tool.h\n").NamedServerFiles);
     }
 
     /// <summary>A build whose compiler is in an archive, with a Ferme and a worker, here on this machine.</summary>
@@ -281,7 +293,11 @@ public sealed class RemoteToolchainTests : IDisposable
         try
         {
             await connected.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
-            module.Write("MODULE.csx", ModuleFile + $$"""
+            var cached = ModuleFile + $$"""
+
+                cache = Cache.Define(new() { Remote = Remote.From("{{address}}", new() { Write = true, Token = "{{Token(Scopes.CacheRead | Scopes.CacheWrite)}}" }) });
+                """;
+            module.Write("MODULE.csx", cached + $$"""
 
                 execution = Execution.Define(new() { Remote = Remote.From("{{address}}", new() { Token = "{{Token(Scopes.Execute | Scopes.CacheRead)}}" }) });
                 """);
@@ -311,6 +327,14 @@ public sealed class RemoteToolchainTests : IDisposable
             Assert.True(status == 0, output);
             Assert.DoesNotContain("(remote", output, StringComparison.Ordinal);
             Assert.Equal(made, Made());
+
+            // The remote cache got the library, and not the objects: their compilation read a header of the worker.
+            module.Write("MODULE.csx", cached);
+            Directory.Delete(Path.Combine(module.Root, ".tazel"), recursive: true);
+            (status, output) = await module.TazelAsync(".", "build", "//:a");
+            Assert.True(status == 0, output);
+            Assert.DoesNotContain("a.c (remote cache)", output, StringComparison.Ordinal);
+            Assert.Contains("Archiving //:a (remote cache)", output, StringComparison.Ordinal);
         }
         finally
         {

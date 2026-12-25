@@ -190,6 +190,11 @@ internal static partial class ReapiActions
             return $"its command names {absolute}, a path of this host";
         }
 
+        if (action.Environment.FirstOrDefault(entry => !UserDirectories.Contains(entry.Key) && toolchains?.NamesStore(entry.Value) == true) is { Key: { } variable })
+        {
+            return $"its {variable} names a toolchain archive of this host";
+        }
+
         if (action.Environment.Keys.FirstOrDefault(name => !UserDirectories.Contains(name) && SecretName().IsMatch(name)) is { } secret)
         {
             return $"its environment has {secret}, which looks like a secret";

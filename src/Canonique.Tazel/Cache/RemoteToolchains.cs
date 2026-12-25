@@ -102,14 +102,16 @@ internal sealed class RemoteToolchains(Digests digests, string store)
     /// The depfile of a remote run as this machine reads it: a file of a toolchain is named where it is here, and one of
     /// the input root relative to the directory the action runs in, wherever the server had that root. The other absolute
     /// paths are files of the server's machine, such as its <c>/usr/include</c>, and are left out: whatever is here under
-    /// the same name had no part in the result.
+    /// the same name had no part in the result. Files of the project are declared inputs, recorded with or without it.
     /// </summary>
-    public string TranslateDepfile(string text)
+    /// <returns>The depfile, and whether it named files of the server's machine.</returns>
+    public (string Text, bool NamedServerFiles) TranslateDepfile(string text)
     {
         var inputs = Depfiles.Inputs(text);
         var roots = inputs.Select(RootOf).OfType<string>().ToHashSet(StringComparer.Ordinal);
         // Most name nothing but files of the project, and stay byte for byte.
-        return inputs.All(input => Translated(input) == input) ? text : Depfiles.Rewrite(text, Translated);
+        return inputs.All(input => Translated(input) == input) ? (text, false)
+            : (Depfiles.Rewrite(text, Translated), inputs.Any(input => Translated(input) is null));
 
         string? Translated(string input)
         {

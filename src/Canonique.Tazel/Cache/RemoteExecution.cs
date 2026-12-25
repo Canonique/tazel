@@ -20,7 +20,11 @@ namespace Canonique.Tazel.Cache;
 /// <summary>What became of an action given to <see cref="RemoteExecution"/>.</summary>
 /// <param name="Result">The exit status and output of the remote run; null when the action is to run here.</param>
 /// <param name="WhyLocal">Why it runs here, when it does.</param>
-internal sealed record RemoteRun(ProcessResult? Result, string? WhyLocal)
+/// <param name="ReadServerFiles">
+/// Whether it read files of the server's own machine, such as its <c>/usr/include</c>. Nobody who takes the result from a
+/// cache could tell that they are others there, so it is not given to one.
+/// </param>
+internal sealed record RemoteRun(ProcessResult? Result, string? WhyLocal, bool ReadServerFiles = false)
 {
     public static RemoteRun Local(string why) => new(null, why);
 }
@@ -79,6 +83,12 @@ internal sealed class RemoteExecution(
 
     /// <summary>The waits before the second and third tries; tests make them short.</summary>
     internal TimeSpan[] Backoff { get; init; } = [.. (options ?? RemoteOptions.None).Backoff()];
+
+    /// <summary>
+    /// How long a toolchain is not asked for again after it was asked for in vain: an action no worker takes fails as one
+    /// whose inputs are gone does, and there may be many of them.
+    /// </summary>
+    internal TimeSpan AskAgainAfter { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>The host of the executor, or the path of its socket.</summary>
     public string Host => client.Host;
@@ -147,9 +157,9 @@ internal sealed class RemoteExecution(
             {
                 var response = await UploadAndExecuteAsync(remote, skipCacheLookup, cancel).ConfigureAwait(false);
                 var result = response.Result ?? throw new GrpcException(GrpcStatusCode.Internal, "the execution returned no result");
-                var run = await TakeAsync(action, remote, result, cancel).ConfigureAwait(false);
+                var (run, readServerFiles) = await TakeAsync(action, remote, result, cancel).ConfigureAwait(false);
                 Say(action, response.Message, run.ExitCode == 0);
-                return new RemoteRun(run, null);
+                return new RemoteRun(run, null, readServerFiles);
             }
             catch (GrpcException error) when (error.Code == GrpcStatusCode.FailedPrecondition)
             {
@@ -201,7 +211,7 @@ internal sealed class RemoteExecution(
                     : response;
             }
             catch (GrpcException error) when (!again && error.Code is GrpcStatusCode.FailedPrecondition or GrpcStatusCode.NotFound &&
-                remote.Toolchains.Any(toolchain => !_held[toolchain.Sha256].AskedInVain))
+                remote.Toolchains.Any(toolchain => _held[toolchain.Sha256].MayAskAgain(AskAgainAfter)))
             {
                 // Either no worker takes the action, or a file of a toolchain has gone since it was asked for.
             }
@@ -219,7 +229,7 @@ internal sealed class RemoteExecution(
         Task<int> work;
         lock (held)
         {
-            if (held.Work is null or { IsFaulted: true } or { IsCanceled: true } || (held.Round <= after && !held.AskedInVain))
+            if (held.Work is null or { IsFaulted: true } or { IsCanceled: true } || (held.Round <= after && held.MayAskAgain(AskAgainAfter)))
             {
                 held.Round++;
                 held.Work = Task.Run(() => StoreMissingAsync(toolchain.Blobs, cancel), cancel);
@@ -231,7 +241,7 @@ internal sealed class RemoteExecution(
         if (await work.ConfigureAwait(false) == 0 && after > 0)
         {
             // It was all there, so that was not why; asking for it again for every action would only take time.
-            held.AskedInVain = true;
+            held.InVain();
         }
 
         return round;
@@ -258,10 +268,11 @@ internal sealed class RemoteExecution(
     }
 
     /// <summary>
-    /// Puts the outputs of <paramref name="result"/> in place and returns its exit status and output; a result that
+    /// Puts the outputs of <paramref name="result"/> in place and returns its exit status and output, and whether the action
+    /// read files of the server's machine; a result that
     /// would write anything but the declared outputs, or a file that is not its digest, is refused.
     /// </summary>
-    private async Task<ProcessResult> TakeAsync(BuildAction action, ReapiAction remote, ExecutedResult result, CancellationToken cancel)
+    private async Task<(ProcessResult Run, bool ReadServerFiles)> TakeAsync(BuildAction action, ReapiAction remote, ExecutedResult result, CancellationToken cancel)
     {
         var declared = new HashSet<string>(remote.OutputPaths, StringComparer.Ordinal);
         if (result.OtherOutputs.Count > 0)
@@ -285,18 +296,20 @@ internal sealed class RemoteExecution(
             await DownloadAsync(action, file, cancel).ConfigureAwait(false);
         }
 
+        var readServerFiles = false;
         if (action.Depfile is { } depfile && result.Files.Any(file => file.Path == ReapiActions.Portable(depfile)))
         {
             var full = action.Full(depfile);
             var text = await File.ReadAllTextAsync(full, cancel).ConfigureAwait(false);
-            await File.WriteAllTextAsync(full, _toolchains.TranslateDepfile(text), cancel).ConfigureAwait(false);
+            (text, readServerFiles) = _toolchains.TranslateDepfile(text);
+            await File.WriteAllTextAsync(full, text, cancel).ConfigureAwait(false);
             digests.Forget(full);
         }
 
         var output = new StringBuilder();
         output.Append(await TextAsync(result.StdoutRaw, result.StdoutDigest, cancel).ConfigureAwait(false));
         output.Append(await TextAsync(result.StderrRaw, result.StderrDigest, cancel).ConfigureAwait(false));
-        return new ProcessResult(result.ExitCode, output.ToString());
+        return (new ProcessResult(result.ExitCode, output.ToString()), readServerFiles);
     }
 
     private async Task DownloadAsync(BuildAction action, ResultFile file, CancellationToken cancel)
@@ -386,8 +399,13 @@ internal sealed class RemoteExecution(
         /// <summary>The asking of that round, and the storing of what was missing.</summary>
         public Task<int>? Work { get; set; }
 
-        /// <summary>Whether it was asked for again after a failed run and nothing was missing.</summary>
-        public volatile bool AskedInVain;
+        // When it was asked for again after a failed run and nothing was missing; 0 for never.
+        private long _inVain;
+
+        public void InVain() => Volatile.Write(ref _inVain, System.Diagnostics.Stopwatch.GetTimestamp());
+
+        public bool MayAskAgain(TimeSpan wait) =>
+            Volatile.Read(ref _inVain) is var at && (at == 0 || System.Diagnostics.Stopwatch.GetElapsedTime(at) >= wait);
     }
 
     /// <summary>Stops remote execution for the rest of the command, saying why once.</summary>

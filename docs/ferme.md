@@ -120,7 +120,8 @@ A toolchain archive goes with the actions that use it:
 - Its files are inputs below `.tazel-toolchains/<sha256>/`, and the command names them there. It is uploaded once; after
   that a command only asks whether the server still has it.
 - What the archive does not bring, such as the headers and libraries of the C library, comes from the worker's `/usr`. Give
-  the toolchain a `Sysroot` in an archive to have the same ones everywhere.
+  the toolchain a `Sysroot` in an archive to have the same ones everywhere. A compilation that read headers of the worker
+  is kept by the Ferme that ran it, and not given to the module's remote cache.
 - A worker lays the whole archive out anew for each action. With a large one that takes longer than a small compilation,
   so take an archive without the parts a build does not need, and give the worker a `max-size` well above its size.
 

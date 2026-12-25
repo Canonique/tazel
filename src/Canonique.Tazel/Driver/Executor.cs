@@ -201,11 +201,14 @@ internal sealed class Executor(
         }
 
         ProcessResult? result = null;
+        var shareable = true;
         if (remotely)
         {
             try
             {
-                result = (await execution!.RunAsync(action, forced, stop.Token).ConfigureAwait(false)).Result;
+                var run = await execution!.RunAsync(action, forced, stop.Token).ConfigureAwait(false);
+                result = run.Result;
+                shareable = !run.ReadServerFiles;
             }
             catch (Cache.RemoteRequiredException error)
             {
@@ -236,7 +239,7 @@ internal sealed class Executor(
             cache.Record(action);
         }
 
-        if (writes && remote is { Writes: true })
+        if (writes && shareable && remote is { Writes: true })
         {
             await remote.StoreAsync(action, stop.Token).ConfigureAwait(false);
         }

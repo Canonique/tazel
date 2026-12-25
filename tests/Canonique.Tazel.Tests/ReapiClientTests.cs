@@ -824,6 +824,42 @@ public sealed class ReapiClientTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AToolchainDroppedLongAfterItWasAskedForInVainIsStoredAgain()
+    {
+        using var workspace = new Workspace();
+        var (action, store, program) = WithToolchain(workspace);
+        _server.ExecuteResult = () => throw new RpcException(new Status(StatusCode.FailedPrecondition, "no worker"));
+        var executor = new RemoteExecution(Client(), new Digests(), _ => { }, false, Platform.LinuxAmd64, toolchainStore: store) { AskAgainAfter = TimeSpan.Zero };
+        Assert.Contains("no worker", (await executor.RunAsync(action, false, Cancel)).WhyLocal, StringComparison.Ordinal);
+
+        Assert.True(_server.Blobs.Remove(program, out _));
+        _server.ExecuteResult = () => _server.Blobs.ContainsKey(program)
+            ? ResultWith(Encoding.UTF8.GetBytes("ELF object"))
+            : throw new RpcException(new Status(StatusCode.FailedPrecondition, "an input is not here"));
+        Assert.Equal(0, (await executor.RunAsync(action, false, Cancel)).Result!.ExitCode);
+        Assert.Equal(3, _server.Asked.Count(program.Equals));
+    }
+
+    [Fact]
+    public async Task AResultThatReadFilesOfTheServerSaysSo()
+    {
+        using var workspace = new Workspace();
+        var depfile = Encoding.UTF8.GetBytes("out/a.o: src/a.c /usr/include/stdio.h\n");
+        _server.ExecuteResult = () =>
+        {
+            var result = ResultWith(Encoding.UTF8.GetBytes("ELF object"));
+            result.OutputFiles[1].Digest = Digest.Of(depfile).ToMessage();
+            result.OutputFiles[1].Contents = ByteString.CopyFrom(depfile);
+            return result;
+        };
+        Assert.True((await Executor([]).RunAsync(workspace.Action(), false, Cancel)).ReadServerFiles);
+        Assert.Equal(["src/a.c"], Depfiles.Inputs(await System.IO.File.ReadAllTextAsync(System.IO.Path.Combine(workspace.Root, "out/a.d"), Cancel)));
+
+        _server.ExecuteResult = () => ResultWith(Encoding.UTF8.GetBytes("ELF object"));
+        Assert.False((await Executor([]).RunAsync(workspace.Action(), false, Cancel)).ReadServerFiles);
+    }
+
+    [Fact]
     public async Task AToolchainThatCannotBeReadLeavesTheActionHere()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "links need a privilege there");
