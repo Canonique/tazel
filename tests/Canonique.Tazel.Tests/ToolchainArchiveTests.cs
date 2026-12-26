@@ -319,6 +319,20 @@ public sealed class ToolchainArchiveTests : IDisposable
         Assert.Equal("the compiler", File.ReadAllText(Path.Combine(top, "bin", "again")));
     }
 
+    [Fact]
+    public void AHardLinkToAFileNobodyMayReadIsACopyToo()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "files have no mode there");
+        const UnixFileMode mode = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+        var bytes = TarGz(TarFile("a/f", "secret", mode), TarLink(TarEntryType.HardLink, "a/g", "a/f"));
+        var top = ToolchainArchives.Ensure(Sha(bytes), Serve("unreadable.tar.gz", bytes), "cc");
+        Assert.All(new[] { "f", "g" }, name =>
+        {
+            var file = new FileInfo(Path.Combine(top, name));
+            Assert.Equal((6L, mode), (file.Length, file.UnixFileMode));
+        });
+    }
+
     [Theory]
     [InlineData("later", "a/z", "is a hard link to 'a/z', which is no file that comes before it in the archive")]
     [InlineData("itself", "a/hard", "is a hard link to 'a/hard', which is no file that comes before it in the archive")]

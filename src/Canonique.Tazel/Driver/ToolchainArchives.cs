@@ -220,6 +220,8 @@ internal static class ToolchainArchives
         long total = 0;
         var entries = 0;
         var pendingLinks = new List<(string LinkName, string Target, string EntryName)>();
+        // Of every file there is so far, and applied at the end: a hard link may name one nobody may read.
+        var modes = new Dictionary<string, UnixFileMode>(StringComparer.Ordinal);
         while (tar.GetNextEntry() is { } entry)
         {
             var parts = PartsOf(entry.Name, url, place);
@@ -244,13 +246,14 @@ internal static class ToolchainArchives
                 case TarEntryType.RegularFile or TarEntryType.V7RegularFile:
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     total += ExtractTarFileBounded(entry, target, MaxUnpackedBytes - total, tooMuch);
+                    modes[target] = entry.Mode;
                     break;
                 case TarEntryType.HardLink:
                     // Another name of a file of the archive, which comes first. The symbolic links are not made yet, so
                     // the way there goes through none.
                     var named = PartsOf(entry.LinkName, url, place);
                     var file = SafeTarget(work, named, entry.LinkName, url, place);
-                    if (named[0] != top || !File.Exists(file))
+                    if (!modes.TryGetValue(file, out var mode))
                     {
                         throw new ProjectException(
                             $"{place}: {url}: '{entry.Name}' is a hard link to '{entry.LinkName}', which is no file that comes before it in the archive");
@@ -258,6 +261,7 @@ internal static class ToolchainArchives
 
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     total += CopyHardLinkBounded(file, target, MaxUnpackedBytes - total, tooMuch);
+                    modes[target] = mode;
                     break;
                 case TarEntryType.SymbolicLink:
                     pendingLinks.Add((entry.LinkName, target, entry.Name));
@@ -270,6 +274,14 @@ internal static class ToolchainArchives
         if (top is null)
         {
             throw new ProjectException($"{place}: the toolchain archive {url} is empty");
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            foreach (var (path, permissions) in modes.Where(file => file.Value != UnixFileMode.None))
+            {
+                File.SetUnixFileMode(path, permissions);
+            }
         }
 
         var links = pendingLinks
@@ -355,24 +367,12 @@ internal static class ToolchainArchives
 
     private static long ExtractTarFileBounded(TarEntry entry, string target, long maxBytes, string limitMessage)
     {
-        long written;
-        using (var destination = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-        {
-            written = entry.DataStream is null
-                ? 0
-                : CopyBounded(entry.DataStream, destination, maxBytes, limitMessage, null);
-        }
-
-        if (!OperatingSystem.IsWindows() && entry.Mode != UnixFileMode.None)
-        {
-            File.SetUnixFileMode(target, entry.Mode);
-        }
-
-        return written;
+        using var destination = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        return entry.DataStream is null ? 0 : CopyBounded(entry.DataStream, destination, maxBytes, limitMessage, null);
     }
 
-    // A copy, with the mode of the file: what changes one name must not change the other. It counts in full, as a small
-    // archive can name a large file many times.
+    // A copy: what changes one name must not change the other. It counts in full, as a small archive can name a large
+    // file many times.
     internal static long CopyHardLinkBounded(string file, string target, long maxBytes, string limitMessage)
     {
         var length = new FileInfo(file).Length;
