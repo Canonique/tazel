@@ -18,6 +18,11 @@ namespace Canonique.Tazel.Worker;
 internal delegate Task<bool> FetchBlob(Digest digest, Stream destination, CancellationToken cancel);
 
 /// <summary>
+/// Fetches many blobs at once and gives <paramref name="keep"/> those that came; which do not is no error here.
+/// </summary>
+internal delegate Task FetchBlobs(IReadOnlyCollection<Digest> digests, Func<Digest, byte[], CancellationToken, Task> keep, CancellationToken cancel);
+
+/// <summary>
 /// The blobs a worker keeps between actions, so it fetches a compiler or a header once. Each is a file named by its hash
 /// below <c>directory</c>; the least recently used go when there are more than <c>maxBytes</c>. Actions get copies and
 /// never see this directory. A copy is hashed as it is made, so a blob that changed on the disk is fetched again and
@@ -33,6 +38,7 @@ internal sealed class InputCache : IInputSource, IDisposable
     private readonly long _maxBytes;
     private readonly DiskSpace _disk;
     private readonly FetchBlob _fetch;
+    private readonly FetchBlobs? _fetchMany;
     private readonly ConcurrentDictionary<Digest, Lazy<Task>> _fetching = new();
     private readonly CancellationTokenSource _closing = new();
     private readonly System.Threading.Lock _lock = new();
@@ -50,12 +56,13 @@ internal sealed class InputCache : IInputSource, IDisposable
     /// <param name="maxBytes">How much it keeps. It holds more only while actions are given what does not fit.</param>
     /// <param name="disk">What has to stay free; blobs go for that before their time.</param>
     /// <param name="fetch">Where a missing blob comes from.</param>
-    public InputCache(string directory, long maxBytes, DiskSpace disk, FetchBlob fetch)
+    /// <param name="fetchMany">Where many small ones come from; without it each is fetched alone.</param>
+    public InputCache(string directory, long maxBytes, DiskSpace disk, FetchBlob fetch, FetchBlobs? fetchMany = null)
     {
         ArgumentNullException.ThrowIfNull(disk);
         ArgumentNullException.ThrowIfNull(fetch);
         ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
-        (_directory, _maxBytes, _disk, _fetch) = (Directory.CreateDirectory(directory).FullName, maxBytes, disk, fetch);
+        (_directory, _maxBytes, _disk, _fetch, _fetchMany) = (Directory.CreateDirectory(directory).FullName, maxBytes, disk, fetch, fetchMany);
         foreach (var file in new DirectoryInfo(_directory).EnumerateFiles().OrderBy(file => file.LastWriteTimeUtc).ToList())
         {
             if (Digest.IsHash(file.Name))
@@ -113,6 +120,27 @@ internal sealed class InputCache : IInputSource, IDisposable
         await using (file.ConfigureAwait(false))
         {
             await CopyAsync(digest, file, cancel).ConfigureAwait(false);
+        }
+    }
+
+    /// <inheritdoc/>
+    public async Task FetchAheadAsync(IEnumerable<Digest> digests, CancellationToken cancel)
+    {
+        if (_fetchMany is null)
+        {
+            return;
+        }
+
+        List<Digest> missing;
+        lock (_lock)
+        {
+            missing = [.. digests.Where(digest => digest.Size > 0 && !_known.ContainsKey(digest) && !_fetching.ContainsKey(digest)).Distinct()];
+        }
+
+        // One is fetched as fast when it is needed, and of too many the first would be gone before they are.
+        if (missing.Count > 1 && missing.Sum(digest => digest.Size) <= _maxBytes / 2)
+        {
+            await _fetchMany(missing, KeepAsync, cancel).ConfigureAwait(false);
         }
     }
 
@@ -228,6 +256,34 @@ internal sealed class InputCache : IInputSource, IDisposable
 
             _fetching.TryRemove(digest, out _);
         }
+    }
+
+    // What is not the blob is not kept: the copy fetches it again, and says so when that is no better.
+    private async Task KeepAsync(Digest digest, byte[] bytes, CancellationToken cancel)
+    {
+        if (Digest.Of(bytes) != digest)
+        {
+            return;
+        }
+
+        MakeRoom(digest.Size);
+        var partial = Path.Combine(_directory, $"{Interlocked.Increment(ref _partials)}{PartialSuffix}");
+        try
+        {
+            await File.WriteAllBytesAsync(partial, bytes, cancel).ConfigureAwait(false);
+            File.Move(partial, PathOf(digest), overwrite: true);
+            Add(digest);
+        }
+        finally
+        {
+            File.Delete(partial);
+            lock (_lock)
+            {
+                _arriving -= digest.Size;
+            }
+        }
+
+        Trim();
     }
 
     // False when the file is gone or is not the blob. An open file stays readable when it is deleted meanwhile.

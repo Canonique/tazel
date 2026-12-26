@@ -71,6 +71,9 @@ internal interface IInputSource
     /// <summary>The bytes of a message, checked against <paramref name="digest"/>.</summary>
     Task<byte[]> ReadAsync(Digest digest, CancellationToken cancel);
 
+    /// <summary>Says that <paramref name="digests"/> are needed soon, so that they can come together; it need not do anything.</summary>
+    Task FetchAheadAsync(IEnumerable<Digest> digests, CancellationToken cancel) => Task.CompletedTask;
+
     /// <summary>
     /// Makes the new file <paramref name="path"/> with the checked content of <paramref name="digest"/>. The file is the
     /// action's own: nothing it does to it may change what another action gets.
@@ -176,6 +179,7 @@ internal static partial class ActionDirectory
                 File.CreateSymbolicLink(PathOf(link.Name), link.Target);
             }
 
+            await source.FetchAheadAsync(message.Directories.Select(child => DigestOf(child.Digest)), cancel).ConfigureAwait(false);
             foreach (var child in message.Directories)
             {
                 var path = PathOf(child.Name);
@@ -192,6 +196,7 @@ internal static partial class ActionDirectory
         }
 
         await PlaceAsync(root, directory, 0).ConfigureAwait(false);
+        await source.FetchAheadAsync(files.Select(file => file.Digest), cancel).ConfigureAwait(false);
         // Every directory above a file was made here, and no name comes twice, so no copy goes through a link.
         await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = ParallelCopies, CancellationToken = cancel },
             async (file, stop) =>

@@ -282,7 +282,7 @@ public sealed class RemoteToolchainTests : IDisposable
         using var channel = GrpcChannel.For(new Uri(address), Token(Scopes.Worker));
         using var client = new ReapiClient(channel, "");
         var roomy = new DiskSpace(0, () => long.MaxValue);
-        using var inputs = new InputCache(Path.Combine(_root, "inputs"), 1 << 24, roomy, client.ReadAsync);
+        using var inputs = new InputCache(Path.Combine(_root, "inputs"), 1 << 24, roomy, client.ReadAsync, client.ReadSmallAsync);
         var runner = new WorkerTests.Runner();
         var limits = new ActionLimits(1000, 1 << 22, 1 << 22);
         using var trees = new KeptTrees(Path.Combine(_root, "trees"), 1 << 22, limits, roomy, inputs);
