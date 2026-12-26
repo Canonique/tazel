@@ -23,6 +23,9 @@ namespace Canonique.Tazel.Worker;
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
 internal sealed class KeptTrees : IDisposable
 {
+    // As in the Ferme: a file or directory takes room without having a byte.
+    private const long BytesPerEntry = 4096;
+
     private readonly string _directory;
     private readonly long _maxBytes;
     private readonly ActionLimits _limits;
@@ -52,7 +55,10 @@ internal sealed class KeptTrees : IDisposable
         }
     }
 
-    /// <summary>The bytes of the trees that are whole.</summary>
+    /// <summary>Called when there is a tree more, so that what is kept beside can make room.</summary>
+    public Action Grown { get; set; } = () => { };
+
+    /// <summary>The bytes of the trees that are whole, with 4 KiB for each file, directory and link.</summary>
     public long Bytes
     {
         get
@@ -90,7 +96,6 @@ internal sealed class KeptTrees : IDisposable
             // One who gives up does not stop it for the others.
             if (await tree.Laying.WaitAsync(cancel).ConfigureAwait(false) is { } size)
             {
-                Trim();
                 return new KeptTree(tree.Path, size, () => Release(tree));
             }
         }
@@ -109,7 +114,7 @@ internal sealed class KeptTrees : IDisposable
     {
         lock (_lock)
         {
-            if (_trees.Values.Where(tree => tree.Users == 0 && tree.Size is not null).MinBy(tree => tree.Used) is not { } oldest)
+            if (_trees.Values.Where(tree => tree.Users == 0 && tree.Kept > 0).MinBy(tree => tree.Used) is not { } oldest)
             {
                 return false;
             }
@@ -133,16 +138,22 @@ internal sealed class KeptTrees : IDisposable
     {
         try
         {
+            using var stopped = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token, tree.Unwanted.Token);
             Directory.CreateDirectory(tree.Path);
-            var limits = _limits with { MaxInputBytes = Math.Min(_limits.MaxInputBytes, _maxBytes) };
-            var size = await _disk.GuardAsync(stop => ActionDirectory.LayOutAsync(_source, tree.Digest, tree.Path, limits, stop), _closing.Token)
+            var limits = _limits with { MaxInputBytes = Math.Min(_limits.MaxInputBytes, _maxBytes - BytesPerEntry), BytesPerInput = BytesPerEntry };
+            var counted = await _disk.GuardAsync(stop => ActionDirectory.LayOutAsync(_source, tree.Digest, tree.Path, limits, stop), stopped.Token)
                 .ConfigureAwait(false);
             lock (_lock)
             {
-                tree.Size = size;
+                // The last who wanted it may have left just now.
+                tree.Unwanted.Token.ThrowIfCancellationRequested();
+                // Its own directory too, so that no tree counts nothing.
+                tree.Kept = counted.Bytes + BytesPerEntry;
             }
 
-            return size;
+            Trim();
+            Grown();
+            return counted with { Bytes = counted.Bytes - (counted.Entries * BytesPerEntry) };
         }
         catch (InputsTooLargeException)
         {
@@ -153,8 +164,11 @@ internal sealed class KeptTrees : IDisposable
         {
             lock (_lock)
             {
-                // The next action tries again.
-                _trees.Remove(tree.Digest);
+                // The next action tries again; it may have begun to, when nobody wanted this one any more.
+                if (_trees.GetValueOrDefault(tree.Digest) == tree)
+                {
+                    _trees.Remove(tree.Digest);
+                }
             }
 
             DirectoryRemoval.Remove(tree.Path);
@@ -164,10 +178,21 @@ internal sealed class KeptTrees : IDisposable
 
     private void Release(Tree tree)
     {
+        var unwanted = false;
         lock (_lock)
         {
-            tree.Users--;
             tree.Used = ++_made;
+            if (--tree.Users == 0 && tree.Kept == 0 && !tree.Laying.IsCompleted && _trees.GetValueOrDefault(tree.Digest) == tree)
+            {
+                // Nobody waits for it any more, and nothing would limit how many of those there are.
+                unwanted = _trees.Remove(tree.Digest);
+            }
+        }
+
+        if (unwanted)
+        {
+            // Outside the lock: what it stops may go on right here, into the locks of others.
+            tree.Unwanted.Cancel();
         }
 
         Trim();
@@ -181,7 +206,7 @@ internal sealed class KeptTrees : IDisposable
         }
     }
 
-    private long Total() => _trees.Values.Sum(tree => tree.Size?.Bytes ?? 0);
+    private long Total() => _trees.Values.Sum(tree => tree.Kept);
 
     private sealed class Tree(Digest digest, string path)
     {
@@ -191,8 +216,11 @@ internal sealed class KeptTrees : IDisposable
 
         public Task<TreeSize?> Laying { get; set; } = null!;
 
-        // Set when it is whole.
-        public TreeSize? Size { get; set; }
+        // Cancelled when the last who waited for it left. It has no timer and no handle, so nothing disposes it.
+        public CancellationTokenSource Unwanted { get; } = new();
+
+        // What it counts; nothing before it is whole.
+        public long Kept { get; set; }
 
         public int Users { get; set; }
 

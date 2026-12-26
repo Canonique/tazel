@@ -77,6 +77,7 @@ internal sealed class InputCache : IInputSource, IDisposable
     {
         ArgumentNullException.ThrowIfNull(trees);
         (_bytesBeside, _removeBeside) = (() => trees.Bytes, trees.RemoveOldest);
+        trees.Grown = Trim;
     }
 
     /// <summary>The bytes it holds.</summary>

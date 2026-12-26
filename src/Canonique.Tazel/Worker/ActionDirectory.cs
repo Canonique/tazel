@@ -82,7 +82,11 @@ internal interface IInputSource
 /// <param name="MaxEntries">The files, directories and links of its inputs, and as many of its outputs.</param>
 /// <param name="MaxInputBytes">The bytes of its inputs, each counted as often as it is placed.</param>
 /// <param name="MaxOutputBytes">The bytes of its outputs.</param>
-internal sealed record ActionLimits(int MaxEntries, long MaxInputBytes, long MaxOutputBytes);
+internal sealed record ActionLimits(int MaxEntries, long MaxInputBytes, long MaxOutputBytes)
+{
+    /// <summary>What each input counts beside its content.</summary>
+    public long BytesPerInput { get; init; }
+}
 
 /// <summary>What is left of an action: the result without exit status and streams, and the blobs it names.</summary>
 internal sealed record CollectedOutputs(Re.ActionResult Result, IReadOnlyList<Blob> Blobs);
@@ -127,7 +131,7 @@ internal static partial class ActionDirectory
                 throw Invalid($"the inputs are more than {limits.MaxEntries} files and directories");
             }
 
-            bytes = checked(bytes + moreBytes);
+            bytes = checked(bytes + moreBytes + (moreEntries * limits.BytesPerInput));
             if (bytes > limits.MaxInputBytes)
             {
                 throw new InputsTooLargeException(limits.MaxInputBytes);

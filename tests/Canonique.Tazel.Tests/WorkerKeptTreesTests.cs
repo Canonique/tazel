@@ -74,6 +74,9 @@ public sealed class WorkerKeptTreesTests : IDisposable
 
     private KeptTrees Open(long max = 1 << 16) => new(Store, max, Limits, Roomy, _source);
 
+    // Of a toolchain with 100 bytes: its directory, bin, cc and the link to it.
+    private const long Counted = 100 + (4 * 4096);
+
     private static byte[] Bytes(string text, int size) => Encoding.UTF8.GetBytes(text.PadRight(size, '.'));
 
     // bin/cc with the text, and a link to it.
@@ -124,7 +127,7 @@ public sealed class WorkerKeptTreesTests : IDisposable
         Array.ForEach(held, one => one!.Dispose());
 
         using var later = await trees.HoldAsync(tree, Cancel);
-        Assert.Equal((held[0]!.Path, 1, 100L), (later!.Path, _source.Copies[file], trees.Bytes));
+        Assert.Equal((held[0]!.Path, 1, Counted), (later!.Path, _source.Copies[file], trees.Bytes));
     }
 
     [Fact]
@@ -145,9 +148,48 @@ public sealed class WorkerKeptTreesTests : IDisposable
     }
 
     [Fact]
+    public async Task WhatNobodyWaitsForIsNotLaidOut()
+    {
+        using var trees = Open();
+        var (tree, file) = Toolchain("one");
+        _source.Gate = new TaskCompletionSource().Task;
+        using var impatient = new CancellationTokenSource();
+        var only = trees.HoldAsync(tree, impatient.Token);
+        await impatient.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => only);
+
+        // The next begins anew, and what the first had made goes.
+        _source.Gate = Task.CompletedTask;
+        using var held = await trees.HoldAsync(tree, Cancel);
+        Assert.Equal((1, Counted), (_source.Copies[file], trees.Bytes));
+        while (Directory.GetFileSystemEntries(Store).Length != 1)
+        {
+            await Task.Delay(20, Cancel);
+        }
+
+        Assert.True(File.Exists(Path.Combine(held!.Path, "cc")));
+    }
+
+    [Fact]
+    public async Task EmptyFilesAndDirectoriesCountToo()
+    {
+        using var trees = Open(max: 10 * 4096);
+        Digest Empty(int files, string name) => _source.Add(new Re.Directory
+        {
+            Files = { Enumerable.Range(0, files).Select(i => new Re.FileNode { Name = $"{name}{i}", Digest = _source.Add([]).ToMessage() }) },
+        }.ToByteArray());
+
+        (await trees.HoldAsync(Empty(5, "a"), Cancel))!.Dispose();
+        Assert.Equal(6 * 4096, trees.Bytes);
+        (await trees.HoldAsync(Empty(5, "b"), Cancel))!.Dispose();
+        Assert.Equal(6 * 4096, trees.Bytes);
+        Assert.Null(await trees.HoldAsync(Empty(11, "c"), Cancel));
+    }
+
+    [Fact]
     public async Task TheOldestGoesFirstAndNoneInUse()
     {
-        using var trees = Open(max: 250);
+        using var trees = Open(max: (2 * Counted) + 50);
         var (one, two, three) = (Toolchain("one").Tree, Toolchain("two").Tree, Toolchain("three").Tree);
         var used = await trees.HoldAsync(one, Cancel);
         var second = await trees.HoldAsync(two, Cancel);
@@ -155,7 +197,7 @@ public sealed class WorkerKeptTreesTests : IDisposable
         second.Dispose();
 
         using var third = await trees.HoldAsync(three, Cancel);
-        Assert.Equal((true, false, true, 200L), (Directory.Exists(used!.Path), Directory.Exists(second.Path), Directory.Exists(third!.Path), trees.Bytes));
+        Assert.Equal((true, false, true, 2 * Counted), (Directory.Exists(used!.Path), Directory.Exists(second.Path), Directory.Exists(third!.Path), trees.Bytes));
         Assert.False(trees.RemoveOldest());
         used.Dispose();
         Assert.True(trees.RemoveOldest());
@@ -215,7 +257,7 @@ public sealed class WorkerKeptTreesTests : IDisposable
     [InlineData("large")]
     public async Task OthersGetACopyOfTheirOwn(string why)
     {
-        using var trees = Open(max: why == "large" ? 50 : 1 << 16);
+        using var trees = Open(max: why == "large" ? Counted - 1 : 1 << 16);
         var (tree, file) = Toolchain("one");
         var name = why == "name" ? "llvm" : Name;
         for (var i = 0; i < 2; i++)
@@ -266,24 +308,24 @@ public sealed class WorkerKeptTreesTests : IDisposable
             return Digest.Of(bytes);
         }
 
-        using var cache = new InputCache(Path.Combine(_root, "Inputs"), 250, new DiskSpace(100, () => Volatile.Read(ref free)), async (digest, to, cancel) =>
+        using var cache = new InputCache(Path.Combine(_root, "Inputs"), Counted + 150, new DiskSpace(100, () => Volatile.Read(ref free)), async (digest, to, cancel) =>
         {
             await to.WriteAsync(blobs[digest], cancel);
             return true;
         });
-        using var trees = Open(max: 125);
+        using var trees = Open(max: Counted);
         cache.KeepBeside(trees);
         await cache.ReadAsync(Blob("1"), Cancel);
         await cache.ReadAsync(Blob("2"), Cancel);
         Assert.Equal(200, cache.Bytes);
+        // The oldest blob goes as soon as the tree is there.
         var held = await trees.HoldAsync(Toolchain("one").Tree, Cancel);
-        await cache.ReadAsync(Blob("2"), Cancel);
-        Assert.Equal((100L, 100L), (cache.Bytes, trees.Bytes));
+        Assert.Equal((100L, Counted), (cache.Bytes, trees.Bytes));
 
         // The disk is full: the blobs go, but not a tree in use.
         Volatile.Write(ref free, 150);
         var full = await Assert.ThrowsAsync<ActionException>(() => cache.ReadAsync(Blob("3"), Cancel));
-        Assert.Equal((GrpcStatusCode.ResourceExhausted, 0L, 100L), (full.Code, cache.Bytes, trees.Bytes));
+        Assert.Equal((GrpcStatusCode.ResourceExhausted, 0L, Counted), (full.Code, cache.Bytes, trees.Bytes));
         held!.Dispose();
         await Assert.ThrowsAsync<ActionException>(() => cache.ReadAsync(Blob("3"), Cancel));
         Assert.Equal(0, trees.Bytes);

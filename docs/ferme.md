@@ -124,9 +124,10 @@ A toolchain archive goes with the actions that use it:
   is kept by the Ferme that ran it, and not given to the module's remote cache.
 - A worker lays the archive out once and gives it to every action read-only, so only the first action waits for it. An
   action that writes into its toolchain fails.
-- The archives laid out take at most half of the worker's `max-size`; those not used for longest go first. One larger than
-  that is copied for each action, which takes longer than a small compilation. So give the worker a `max-size` of more
-  than twice what the archive has unpacked, and take an archive without the parts a build does not need.
+- The archives laid out take at most half of the worker's `max-size`, with 4 KiB for each of their files; those not used
+  for longest go first. One larger than that is copied for each action, which takes longer than a small compilation. So
+  give the worker a `max-size` of more than twice what the archive has unpacked, and take an archive without the parts a
+  build does not need.
 - A worker that starts lays them out anew, from the files it kept.
 
 - **Every action has a MicroVM of its own**, started for it and gone after it. The command has no network. Of the machine
