@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -154,7 +155,7 @@ internal sealed partial class Planner
         Options = options;
         Toolchains = toolchains;
         Layout = new OutputLayout(workspace.Main.Root, options);
-        ActionEnvironment = Processes.ForActions();
+        ActionEnvironment = Processes.ForActions().AsReadOnly();
         _configurations = configurations;
         _configurations[(options.Platform, options.Mode)] = this;
     }
@@ -167,7 +168,7 @@ internal sealed partial class Planner
 
     public OutputLayout Layout { get; }
 
-    public Dictionary<string, string> ActionEnvironment { get; }
+    public ReadOnlyDictionary<string, string> ActionEnvironment { get; }
 
     /// <summary>All C/C++ toolchains used by this planner and any transitioned sub-planners.</summary>
     public IEnumerable<CCToolchain> AllUsedCCToolchains =>

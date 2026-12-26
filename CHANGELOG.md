@@ -11,6 +11,8 @@
   status are the same, Ctrl+C cancels the command in the daemon, and it sees the environment and directory of its client.
 - The daemon keeps the graph of the modules it built last in memory; before, every command read it from the disk again. With and without
   the daemon, a build in which nothing changed no longer writes the graph.
+- Looking for `tazel_options.txt` and the other configuration files is much cheaper: a place without one no longer costs an
+  exception, of which every command had dozens.
 - A pipe on the output of `tazel dotnet daemon start` ends with that command, no longer with the daemon, and Ctrl+C in the
   terminal that started the daemon does not end it.
 - `tazel ferme worker` runs the actions of a Ferme de Compilation on another machine, and `execution: true` lets

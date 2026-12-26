@@ -59,6 +59,20 @@ public sealed class ConfigurationLayersTests
         return (tree, new Home(Path.Combine(tree.Root, "home")), Path.Combine(tree.Root, "outer", "mod", "sub"));
     }
 
+    [Fact]
+    public void ADriveThatDoesNotExistHasNoFiles()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows has drives");
+        var (tree, home, _) = Tree();
+        using (tree)
+        using (home)
+        {
+            var taken = Directory.GetLogicalDrives().Select(drive => char.ToUpperInvariant(drive[0])).ToHashSet();
+            var free = Enumerable.Range('D', 'Z' - 'D' + 1).Select(letter => (char)letter).First(letter => !taken.Contains(letter));
+            Assert.Empty(ConfigurationLayers.For("tazel_options.txt", $@"{free}:\projects\example"));
+        }
+    }
+
     private static string ProjectFile(string here, string name) => ConfigurationLayers.FileOf(LayerKind.Project, name, here, create: true);
 
     [Fact]

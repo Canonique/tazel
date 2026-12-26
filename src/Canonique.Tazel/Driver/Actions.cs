@@ -99,24 +99,26 @@ internal sealed class BuildAction
     public List<BuildAction> Prerequisites { get; } = [];
 
     /// <summary>The digest of what the action is apart from its files: command, directory and environment.</summary>
-    public string Key
+    public string Key => _key ??= MakeKey();
+
+    // What it is made of is set once and is read-only (Planner.ActionEnvironment); a build asks for it several times.
+    private string? _key;
+
+    private string MakeKey()
     {
-        get
+        var text = new StringBuilder();
+        foreach (var part in Command)
         {
-            var text = new StringBuilder();
-            foreach (var part in Command)
-            {
-                text.Append(part).Append('\0');
-            }
-
-            text.Append('\u0001').Append(Directory).Append('\u0001');
-            foreach (var (name, value) in Environment.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-            {
-                text.Append(name).Append('=').Append(value).Append('\0');
-            }
-
-            return Digests.Sha256(Encoding.UTF8.GetBytes(text.ToString()));
+            text.Append(part).Append('\0');
         }
+
+        text.Append('\u0001').Append(Directory).Append('\u0001');
+        foreach (var (name, value) in Environment.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            text.Append(name).Append('=').Append(value).Append('\0');
+        }
+
+        return Digests.Sha256(Encoding.UTF8.GetBytes(text.ToString()));
     }
 
     public string Full(string path) => Path.GetFullPath(Path.Combine(Directory, path));
