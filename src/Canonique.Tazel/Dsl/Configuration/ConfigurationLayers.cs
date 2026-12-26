@@ -109,16 +109,18 @@ public static class ConfigurationLayers
         return null;
     }
 
+    // What FileInfo.Attributes is for a path where nothing is.
+    private const FileAttributes Missing = (FileAttributes)(-1);
+
     // A file that cannot be looked at is an error, never a file that is not there, so no layer is skipped quietly.
     private static bool IsFile(string file)
     {
         try
         {
-            return (File.GetAttributes(file) & FileAttributes.Directory) == FileAttributes.None;
-        }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return false;
+            // Unlike File.GetAttributes, this says that nothing is there without an exception. Nearly every place looked at
+            // is empty, and the exceptions took a third of the daemon's time in a build with nothing to do.
+            var attributes = new FileInfo(file).Attributes;
+            return attributes != Missing && (attributes & FileAttributes.Directory) == FileAttributes.None;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
