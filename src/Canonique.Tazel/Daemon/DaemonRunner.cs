@@ -5,6 +5,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -38,10 +39,9 @@ internal static class DaemonRunner
 
         if (config.Mode == DaemonMode.Start)
         {
-            var started = await DaemonClient.StartAsync(config, cancel).ConfigureAwait(false);
-            if (!started.Ok)
+            if (await StartProblemAsync(config, cancel).ConfigureAwait(false) is { } problem)
             {
-                Say(errors, $"the daemon did not start, so this command runs without it: {started.Message}");
+                Say(errors, $"the daemon did not start, so this command runs without it: {problem}");
                 return null;
             }
         }
@@ -164,6 +164,22 @@ internal static class DaemonRunner
         }
     }
 
+    /// <summary>Starts the daemon if none runs, and returns why there is none afterwards.</summary>
+    private static async Task<string?> StartProblemAsync(DaemonConfig config, CancellationToken cancel)
+    {
+        try
+        {
+            var started = await DaemonClient.StartAsync(config, cancel).ConfigureAwait(false);
+            return started.Ok ? null : started.Message;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SocketException or Win32Exception
+            or ArgumentException or OperationCanceledException)
+        {
+            // A cancelled command says so itself: it runs here, with the same token.
+            return error.Message;
+        }
+    }
+
     private static async Task<bool> ConnectAsync(Socket socket, string path, CancellationToken cancel)
     {
         using var limited = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -179,7 +195,7 @@ internal static class DaemonRunner
         }
     }
 
-    private static void RequestCancel(NetworkStream stream)
+    internal static void RequestCancel(NetworkStream stream)
     {
         try
         {

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.IO;
 using System.Text;
 using Spectre.Console;
@@ -17,17 +18,21 @@ internal sealed record DaemonTerminal(bool IsTerminal, int Width, int Height)
     private const int FallbackHeight = 24;
 
     /// <summary>The terminal of this process.</summary>
-    public static DaemonTerminal Current()
+    public static DaemonTerminal Current() =>
+        Of(System.Console.IsOutputRedirected, () => (System.Console.WindowWidth, System.Console.WindowHeight));
+
+    /// <summary>A terminal of the size that <paramref name="size"/> gives, or none if the output is redirected.</summary>
+    internal static DaemonTerminal Of(bool redirected, Func<(int Width, int Height)> size)
     {
-        if (System.Console.IsOutputRedirected)
+        if (redirected)
         {
             return new DaemonTerminal(false, FallbackWidth, FallbackHeight);
         }
 
         try
         {
-            return new DaemonTerminal(true, Positive(System.Console.WindowWidth, FallbackWidth),
-                Positive(System.Console.WindowHeight, FallbackHeight));
+            var (width, height) = size();
+            return new DaemonTerminal(true, Positive(width, FallbackWidth), Positive(height, FallbackHeight));
         }
         catch (IOException)
         {

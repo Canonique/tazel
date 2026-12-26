@@ -129,13 +129,16 @@ public sealed class DaemonRunTests : IAsyncLifetime
         Assert.Equal(130, await run);
     }
 
-    [Fact]
-    public async Task AClientThatGoesAwayEndsItsCommand()
+    [Theory]
+    [InlineData("")]
+    [InlineData("it never read this")] // The system then reports a reset instead of an end.
+    public async Task AClientThatGoesAwayEndsItsCommand(string unread)
     {
         var ended = new TaskCompletionSource();
         var begun = new TaskCompletionSource();
-        await StartAsync(async (_, _, _, _, cancel) =>
+        await StartAsync(async (_, _, output, _, cancel) =>
         {
+            await output.WriteAsync(unread);
             begun.SetResult();
             try
             {
@@ -273,6 +276,107 @@ public sealed class DaemonRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WithoutADaemonTheClientRunsTheCommand()
+    {
+        Assert.Null(await RunAsync());
+        // A file is left where the socket was, and nobody listens.
+        await File.WriteAllTextAsync(Config.SocketPath, "", Cancel);
+        Assert.Null(await RunAsync());
+        Assert.Equal(0, _errors.Length);
+    }
+
+    [Fact]
+    public async Task ADaemonThatCannotStartDoesNotStopTheCommand()
+    {
+        var config = Config with { Mode = DaemonMode.Start, ExecutablePath = Path.Combine(_directory, "no-such-program") };
+        Assert.Null(await DaemonRunner.TryRunAsync(Build, _directory, config, _output, _errors, Cancel));
+        Assert.Contains("the daemon did not start, so this command runs without it", Encoding.UTF8.GetString(_errors.ToArray()),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACancelledCommandIsCancelledEvenIfTheDaemonEnds()
+    {
+        using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        listener.Bind(new UnixDomainSocketEndPoint(Config.SocketPath));
+        listener.Listen(1);
+        using var source = new CancellationTokenSource();
+        var run = RunAsync(source.Token);
+        using (var peer = await listener.AcceptAsync(Cancel))
+        {
+            await using var stream = new NetworkStream(peer);
+            await DaemonProtocol.ReadAsync<DaemonRequest>(stream, Cancel);
+            await source.CancelAsync();
+            var asked = new byte[1];
+            await stream.ReadExactlyAsync(asked, Cancel);
+            Assert.Equal(DaemonRunner.CancelByte, asked[0]);
+            // Half a frame: the daemon ended while it wrote.
+            await stream.WriteAsync(new byte[] { 1, 5 }, Cancel);
+        }
+
+        Assert.Equal(130, await run);
+    }
+
+    [Fact]
+    public async Task ACancellationMayComeTogetherWithTheRequest()
+    {
+        await StartAsync(async (_, _, _, _, cancel) =>
+        {
+            await Task.Delay(Timeout.Infinite, cancel);
+            return 0;
+        });
+
+        using var bytes = new MemoryStream();
+        await DaemonProtocol.WriteAsync(bytes, Request("x"), Cancel);
+        bytes.WriteByte(DaemonRunner.CancelByte);
+        using var socket = await ConnectAsync();
+        await using var stream = new NetworkStream(socket);
+        await stream.WriteAsync(bytes.ToArray(), Cancel);
+        DaemonFrame? frame;
+        do
+        {
+            frame = await DaemonFrames.ReadAsync(stream, Cancel);
+        }
+        while (frame is { Kind: not DaemonFrameKind.Exit });
+
+        Assert.Equal(new byte[] { 130, 0, 0, 0 }, frame!.Value.Payload.ToArray());
+    }
+
+    [Fact]
+    public async Task ARequestWithoutItsPartsIsDeclined()
+    {
+        await StartAsync((_, _, _, _, _) => Task.FromResult(0));
+        using var socket = await ConnectAsync();
+        await using var stream = new NetworkStream(socket);
+        await DaemonProtocol.WriteAsync(stream, new DaemonRequest(DaemonProtocol.ProtocolVersion, DaemonRequest.Run), Cancel);
+        Assert.Equal(DaemonFrameKind.Declined, (await DaemonFrames.ReadAsync(stream, Cancel))?.Kind);
+    }
+
+    [Fact]
+    public async Task OutputForAClientThatIsGoneIsDropped()
+    {
+        using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        listener.Bind(new UnixDomainSocketEndPoint(Config.SocketPath));
+        listener.Listen(1);
+        using var socket = await ConnectAsync();
+        (await listener.AcceptAsync(Cancel)).Dispose();
+        await using var client = new NetworkStream(socket);
+        DaemonRunner.RequestCancel(client);
+        await using var stream = new DaemonFrameStream(client, DaemonFrameKind.Output, new System.Threading.Lock());
+        // The first write may still fit into the buffer of the system.
+        stream.Write(new byte[2 * DaemonFrames.MaxPayloadBytes]);
+        stream.Write(new byte[1]);
+
+        Assert.True(stream is { CanWrite: true, CanRead: false, CanSeek: false });
+        Assert.Throws<NotSupportedException>(() => stream.Length);
+        Assert.Throws<NotSupportedException>(() => stream.Position);
+        Assert.Throws<NotSupportedException>(() => stream.Position = 1);
+        Assert.Throws<NotSupportedException>(() => stream.SetLength(1));
+        Assert.Throws<NotSupportedException>(() => stream.Seek(0, SeekOrigin.Begin));
+        Assert.Throws<NotSupportedException>(() => stream.ReadExactly(new byte[1], 0, 1));
+    }
+
+    [Fact]
     public async Task WhatTheDaemonDeclinesIsLeftToTheClient()
     {
         await StartAsync((_, _, _, _, _) => throw new DaemonDeclinedException("no"));
@@ -346,6 +450,20 @@ public sealed class DaemonRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task MistakesOfTheUserAreReportedByTheDaemonToo()
+    {
+        using var output = new StringWriter();
+        var terminal = new DaemonTerminal(false, 80, 24);
+        Assert.NotEqual(0, await Program.RunForClientAsync(["build", "--no-such-option"], _directory, output, terminal, Cancel));
+        Assert.Contains("no-such-option", output.ToString(), StringComparison.Ordinal);
+
+        await File.WriteAllTextAsync(Path.Combine(_directory, "MODULE.csx"), "", Cancel);
+        await File.WriteAllTextAsync(Path.Combine(_directory, "tazel_options.txt"), "no-such-option: 1;\n", Cancel);
+        Assert.NotEqual(0, await Program.RunForClientAsync(Build, _directory, output, terminal, Cancel));
+        Assert.Contains("tazel_options.txt", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AReporterDrawsForTheClientsTerminal()
     {
         using var writer = new StringWriter();
@@ -354,7 +472,13 @@ public sealed class DaemonRunTests : IAsyncLifetime
         var piped = Reporter.CreateConsole(When.Auto, writer, new DaemonTerminal(false, 123, 40));
         Assert.Equal(4096, piped.Profile.Width);
         Assert.False(piped.Profile.Capabilities.Ansi);
-        Assert.Equal(80, new DaemonTerminal(true, 0, 0).For(writer).Width);
+        Assert.Equal(new DaemonTerminal(true, 123, 40), DaemonTerminal.Of(false, () => (123, 40)));
+        Assert.Equal(new DaemonTerminal(true, 80, 24), DaemonTerminal.Of(false, () => throw new IOException("no console")));
+        Assert.False(DaemonTerminal.Of(true, () => (123, 40)).IsTerminal);
+        var unknown = new DaemonTerminal(true, 0, 0).For(writer);
+        unknown.SetEncoding(Encoding.UTF8);
+        Assert.True(unknown is { IsTerminal: true, Width: 80, Height: 24 });
+        Assert.NotNull(new DaemonDeclinedException().Message);
     }
 
     /// <summary>Standard output whose reader has stopped.</summary>
