@@ -396,14 +396,16 @@ internal sealed class InputCache : IInputSource, IDisposable
     // The oldest go first, but none that is being copied.
     private void RemoveWhile(Func<bool> tooMuch)
     {
-        foreach (var digest in _byUse.Where(digest => !_copying.ContainsKey(digest)).ToList())
+        // Asked after every copy, nearly always for nothing: it must not cost more with every blob that is kept.
+        var next = _byUse.First;
+        while (next is not null && tooMuch())
         {
-            if (!tooMuch())
+            var digest = next.Value;
+            next = next.Next;
+            if (!_copying.ContainsKey(digest))
             {
-                return;
+                Remove(digest);
             }
-
-            Remove(digest);
         }
     }
 
