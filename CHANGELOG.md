@@ -15,6 +15,7 @@
   read-only; its `max-size` counts it.
 - The dependency file of a remote run no longer names headers of the server's machine, such as its `/usr/include`. A build
   stopped when this machine did not have them.
+- A toolchain archive may have hard links, as those of installed GCCs do; each becomes a copy of the file it names.
 - Several Tazels may fetch the MicroVM's files at the same time; one used to fail.
 - A call to a REAPI server that is cancelled, as Ctrl+C does, ends as a cancellation and no longer as a failed call.
 
