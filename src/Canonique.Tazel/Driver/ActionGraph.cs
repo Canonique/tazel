@@ -85,10 +85,7 @@ internal sealed class ActionGraph
         {
             try
             {
-                var snapshot = CadreCelesteStore.Load(graph._path);
-                graph._engine.RestoreMetadata(snapshot);
-                graph._loaded = snapshot;
-                graph._commands.AddRange(ParseCommands(snapshot.Extra.GetValueOrDefault(CommandsEntry)));
+                graph.Restore(CadreCelesteStore.Load(graph._path));
             }
             catch (Exception problem) when (problem is InvalidDataException or SqliteException or IOException or FormatException)
             {
@@ -177,7 +174,8 @@ internal sealed class ActionGraph
     public void Save(DateTimeOffset? now = null)
     {
         var seconds = (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
-        var pruned = Pruned(seconds);
+        var whole = _engine.Snapshot();
+        var pruned = Pruned(whole, seconds);
         if (_loaded is null || !File.Exists(_path) || NeedsWriting(pruned, _loaded, seconds))
         {
             _loaded = pruned with { Generation = CadreCelesteStore.Save(_path, pruned, _loaded) };
@@ -193,8 +191,24 @@ internal sealed class ActionGraph
             // Plans hold what the command planned them with, its module and its tools, so each command plans anew.
             _engine.DiscardAnalysisCache();
             _planner.Forget();
-            WarmGraphs.Give(_path, this);
+            WarmGraphs.Give(_path, whole.Nodes.Count == pruned.Nodes.Count ? this : WithoutUnused(pruned));
         }
+    }
+
+    // What the file no longer has must not stay in the memory of a daemon that runs for weeks either.
+    private ActionGraph WithoutUnused(GraphSnapshot pruned)
+    {
+        var graph = new ActionGraph(_path, _digests);
+        graph.Restore(pruned with { Generation = _loaded!.Generation });
+        graph._loaded = _loaded;
+        return graph;
+    }
+
+    private void Restore(GraphSnapshot snapshot)
+    {
+        _engine.RestoreMetadata(snapshot);
+        _loaded = snapshot;
+        _commands.AddRange(ParseCommands(snapshot.Extra.GetValueOrDefault(CommandsEntry)));
     }
 
     private static bool NeedsWriting(GraphSnapshot snapshot, GraphSnapshot stored, long now) =>
@@ -206,10 +220,10 @@ internal sealed class ActionGraph
     // tazel clean removed it.
     private bool IsAsStored() => _loaded is { Generation: not 0 } && CadreCelesteStore.GenerationOf(_path) == _loaded.Generation;
 
-    private GraphSnapshot Pruned(long now)
+    private GraphSnapshot Pruned(GraphSnapshot snapshot, long now)
     {
-        var snapshot = _engine.Snapshot();
-        var recent = _commands.Where(command => now - command.Seconds < (long)UnusedFor.TotalSeconds).ToList();
+        _commands.RemoveAll(command => now - command.Seconds >= (long)UnusedFor.TotalSeconds);
+        var recent = _commands;
         // An action or plan node last verified before the first recent command was not asked for by any of them.
         var cutoff = recent.Count == 0 ? long.MaxValue : recent.Min(command => command.Revision);
         var kept = snapshot.Nodes

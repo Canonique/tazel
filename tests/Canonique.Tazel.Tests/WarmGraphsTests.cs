@@ -32,7 +32,10 @@ public sealed class WarmGraphsTests : IDisposable
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    private string GraphFile => Path.Combine(_state, ActionGraph.RelativePath);
+    private string GraphFile => FileOf(_state);
+
+    // As the graph names it: with the separators of the system.
+    private static string FileOf(string state) => Path.GetFullPath(Path.Combine(state, ActionGraph.RelativePath));
 
     public void Dispose()
     {
@@ -121,6 +124,29 @@ public sealed class WarmGraphsTests : IDisposable
     }
 
     [Fact]
+    public async Task WhatNoCommandAskedForInAMonthLeavesTheMemoryToo()
+    {
+        var other = Path.Combine(_state, "other.txt");
+        Write(other, "another output", TimeSpan.FromHours(1));
+        var now = DateTimeOffset.UtcNow;
+        var graph = ActionGraph.Open(_state, new Digests(), now: now - TimeSpan.FromDays(40));
+        await graph.RecordAsync(Action(), Cancel);
+        await graph.RecordAsync(Action(other), Cancel);
+        graph.Save(now - TimeSpan.FromDays(40));
+
+        graph = Open();
+        Assert.True(await graph.IsCurrentAsync(Action(), Cancel));
+        graph.Save(now);
+
+        graph = Open();
+        var keys = graph.Engine.Snapshot().Nodes.Select(node => node.Key).ToList();
+        Assert.Contains(ActionGraph.NodeOf(Action()), keys);
+        Assert.DoesNotContain(ActionGraph.NodeOf(Action(other)), keys);
+        Assert.True(await graph.IsCurrentAsync(Action(), Cancel));
+        Assert.Equal(CadreCelesteStore.Load(GraphFile).Nodes.Count, keys.Count);
+    }
+
+    [Fact]
     public async Task OnlyTheGraphsUsedLastAreKept()
     {
         var states = Enumerable.Range(0, WarmGraphs.Capacity + 1).Select(i => Path.Combine(_state, $"module{i}")).ToList();
@@ -131,10 +157,10 @@ public sealed class WarmGraphsTests : IDisposable
             graph.Save();
         }
 
-        Assert.Null(WarmGraphs.Take(Path.Combine(states[0], ActionGraph.RelativePath)));
-        Assert.NotNull(WarmGraphs.Take(Path.Combine(states[^1], ActionGraph.RelativePath)));
+        Assert.Null(WarmGraphs.Take(FileOf(states[0])));
+        Assert.NotNull(WarmGraphs.Take(FileOf(states[^1])));
         WarmGraphs.On = false;
-        Assert.Null(WarmGraphs.Take(Path.Combine(states[1], ActionGraph.RelativePath)));
+        Assert.Null(WarmGraphs.Take(FileOf(states[1])));
     }
 
     private static void Write(string file, string text, TimeSpan age)
@@ -145,12 +171,12 @@ public sealed class WarmGraphsTests : IDisposable
 
     private ActionGraph Open() => ActionGraph.Open(_state, new Digests());
 
-    private BuildAction Action() => new()
+    private BuildAction Action(string? output = null) => new()
     {
         Description = "make out.txt",
         Command = ["make", "it"],
         Directory = _state,
         Inputs = [_input],
-        Outputs = [_output],
+        Outputs = [output ?? _output],
     };
 }

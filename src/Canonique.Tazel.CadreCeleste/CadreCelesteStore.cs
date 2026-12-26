@@ -100,7 +100,7 @@ public static class CadreCelesteStore
             VerifySchemaVersion(conn);
             return ReadGeneration(conn);
         }
-        catch (Exception problem) when (problem is SqliteException or InvalidDataException)
+        catch (Exception problem) when (problem is SqliteException or IOException or UnauthorizedAccessException or FormatException)
         {
             return null;
         }
