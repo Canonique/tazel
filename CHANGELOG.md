@@ -9,6 +9,8 @@
 - The .NET daemon runs `build`, `test` and `query`. Until now it started and answered `tazel log daemon`, but ran no command,
   and `TAZEL_DAEMON` did nothing. A build with nothing to do takes less than half the time. The output and the exit
   status are the same, Ctrl+C cancels the command in the daemon, and it sees the environment and directory of its client.
+- The daemon keeps the graph of the modules it built last in memory; before, every command read it from the disk again. With and without
+  the daemon, a build in which nothing changed no longer writes the graph.
 - A pipe on the output of `tazel dotnet daemon start` ends with that command, no longer with the daemon, and Ctrl+C in the
   terminal that started the daemon does not end it.
 - `tazel ferme worker` runs the actions of a Ferme de Compilation on another machine, and `execution: true` lets

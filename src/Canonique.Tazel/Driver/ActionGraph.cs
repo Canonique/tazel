@@ -47,11 +47,17 @@ internal sealed class ActionGraph
 
     private readonly GraphEngine _engine = new();
     private readonly PlanGraph _planner;
-    private readonly Digests _digests;
+    private Digests _digests;
     private readonly string _path;
     private readonly List<(long Revision, long Seconds)> _commands = [];
 
-    // The graph as loaded, so that saving writes only what changed.
+    /// <summary>
+    /// How long a graph in which nothing changed is not written: the file also says when each command ran, for
+    /// <see cref="UnusedFor"/>.
+    /// </summary>
+    private static readonly TimeSpan UnwrittenFor = TimeSpan.FromDays(1);
+
+    // The graph as the file holds it, so that saving writes only what changed.
     private GraphSnapshot? _loaded;
 
     private ActionGraph(string path, Digests digests)
@@ -72,8 +78,10 @@ internal sealed class ActionGraph
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(digests);
-        var graph = new ActionGraph(Path.Combine(state, RelativePath), digests);
-        if (File.Exists(graph._path))
+        var path = Path.GetFullPath(Path.Combine(state, RelativePath));
+        var graph = WarmGraphs.Take(path) is { } kept && kept.IsAsStored() ? kept : new ActionGraph(path, digests);
+        graph._digests = digests;
+        if (graph._loaded is null && File.Exists(path))
         {
             try
             {
@@ -168,11 +176,35 @@ internal sealed class ActionGraph
     /// </summary>
     public void Save(DateTimeOffset? now = null)
     {
-        var pruned = Pruned((now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds());
-        CadreCelesteStore.Save(_path, pruned, _loaded);
-        // A second save in this process is against what was just written, which has a new generation.
-        _loaded = null;
+        var seconds = (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
+        var pruned = Pruned(seconds);
+        if (_loaded is null || !File.Exists(_path) || NeedsWriting(pruned, _loaded, seconds))
+        {
+            _loaded = pruned with { Generation = CadreCelesteStore.Save(_path, pruned, _loaded) };
+        }
+
+        if (pruned.Focus is not null)
+        {
+            // Memory holds a part of the graph and the file all of it, so neither stands for the other.
+            _loaded = null;
+        }
+        else
+        {
+            // Plans hold what the command planned them with, its module and its tools, so each command plans anew.
+            _engine.DiscardAnalysisCache();
+            _planner.Forget();
+            WarmGraphs.Give(_path, this);
+        }
     }
+
+    private static bool NeedsWriting(GraphSnapshot snapshot, GraphSnapshot stored, long now) =>
+        now - ParseCommands(stored.Extra.GetValueOrDefault(CommandsEntry)).Select(command => command.Seconds).DefaultIfEmpty().Max()
+            >= (long)UnwrittenFor.TotalSeconds ||
+        CadreCelesteStore.Differs(snapshot, stored);
+
+    // Whether the file is still what this graph was loaded from or saved to: another Tazel may have written it, or
+    // tazel clean removed it.
+    private bool IsAsStored() => _loaded is { Generation: not 0 } && CadreCelesteStore.GenerationOf(_path) == _loaded.Generation;
 
     private GraphSnapshot Pruned(long now)
     {

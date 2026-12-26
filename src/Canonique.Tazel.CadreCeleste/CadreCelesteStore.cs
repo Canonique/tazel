@@ -29,7 +29,8 @@ public static class CadreCelesteStore
     private const string ExtraPrefix = "x:";
 
     /// <summary>Atomically writes <paramref name="snapshot"/> to <paramref name="path"/>, replacing what is there.</summary>
-    public static void Save(string path, GraphSnapshot snapshot) => Save(path, snapshot, baseline: null);
+    /// <returns>The generation of the file as written, for <see cref="GenerationOf"/> and <see cref="GraphSnapshot.Generation"/>.</returns>
+    public static long Save(string path, GraphSnapshot snapshot) => Save(path, snapshot, baseline: null);
 
     /// <summary>
     /// Writes <paramref name="snapshot"/> to <paramref name="path"/>. When <paramref name="baseline"/> is what the file
@@ -38,14 +39,16 @@ public static class CadreCelesteStore
     /// A focused snapshot (<see cref="GraphSnapshot.Focus"/>) holds a part of the graph: over a baseline the file keeps the
     /// nodes that were dropped from memory, and without one only the nodes that are whole are written.
     /// </summary>
-    public static void Save(string path, GraphSnapshot snapshot, GraphSnapshot? baseline)
+    /// <returns>The generation of the file as written.</returns>
+    public static long Save(string path, GraphSnapshot snapshot, GraphSnapshot? baseline)
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(snapshot);
         var fullPath = Path.GetFullPath(path);
-        if (baseline is { Generation: not 0 } && File.Exists(fullPath) && TrySaveIncrementally(fullPath, snapshot, baseline))
+        var generation = NewGeneration();
+        if (baseline is { Generation: not 0 } && File.Exists(fullPath) && TrySaveIncrementally(fullPath, snapshot, baseline, generation))
         {
-            return;
+            return generation;
         }
 
         var dir = Path.GetDirectoryName(fullPath)!;
@@ -57,7 +60,7 @@ public static class CadreCelesteStore
             {
                 CreateSchema(conn);
                 using var tx = conn.BeginTransaction();
-                WriteMeta(conn, tx, snapshot);
+                WriteMeta(conn, tx, snapshot, generation);
                 foreach (var node in snapshot.Nodes.Where(node => !node.IsFrontier))
                 {
                     UpsertNode(conn, tx, node);
@@ -68,6 +71,7 @@ public static class CadreCelesteStore
             }
 
             File.Move(tempPath, fullPath, overwrite: true);
+            return generation;
         }
         finally
         {
@@ -76,6 +80,48 @@ public static class CadreCelesteStore
                 File.Delete(tempPath);
             }
         }
+    }
+
+    /// <summary>
+    /// The generation of the file at <paramref name="path"/>, or null when there is none that opens. It tells the owner of a
+    /// graph in memory whether the file still is what it was loaded from or saved to.
+    /// </summary>
+    public static long? GenerationOf(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var conn = Open(Path.GetFullPath(path), SqliteOpenMode.ReadOnly);
+            VerifySchemaVersion(conn);
+            return ReadGeneration(conn);
+        }
+        catch (Exception problem) when (problem is SqliteException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="snapshot"/> says something that <paramref name="stored"/> does not. That more was verified since
+    /// is nothing new: whoever loads the graph checks every input again.
+    /// </summary>
+    public static bool Differs(GraphSnapshot snapshot, GraphSnapshot stored)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(stored);
+        if (snapshot.Focus is not null || snapshot.Nodes.Count != stored.Nodes.Count)
+        {
+            return true;
+        }
+
+        var before = stored.Nodes.ToDictionary(node => node.Key);
+        return snapshot.Nodes.Any(node => !before.TryGetValue(node.Key, out var old) ||
+            !SameRow(old with { VerifiedAt = node.VerifiedAt }, node) || !old.Dependencies.SequenceEqual(node.Dependencies));
     }
 
     /// <summary>Loads a persisted <see cref="GraphSnapshot"/> from <paramref name="path"/>.</summary>
@@ -99,7 +145,7 @@ public static class CadreCelesteStore
         return conn;
     }
 
-    private static bool TrySaveIncrementally(string path, GraphSnapshot snapshot, GraphSnapshot baseline)
+    private static bool TrySaveIncrementally(string path, GraphSnapshot snapshot, GraphSnapshot baseline, long generation)
     {
         try
         {
@@ -114,7 +160,7 @@ public static class CadreCelesteStore
 
             var before = baseline.Nodes.ToDictionary(node => node.Key);
             var gone = snapshot.Focus is null ? null : StaleBehindFocus(snapshot, before);
-            WriteMeta(conn, tx, snapshot);
+            WriteMeta(conn, tx, snapshot, generation);
             foreach (var node in snapshot.Nodes.Where(node => !node.IsFrontier))
             {
                 before.Remove(node.Key, out var old);
@@ -179,7 +225,7 @@ public static class CadreCelesteStore
         cmd.ExecuteNonQuery();
     }
 
-    private static void WriteMeta(SqliteConnection conn, SqliteTransaction tx, GraphSnapshot snapshot)
+    private static void WriteMeta(SqliteConnection conn, SqliteTransaction tx, GraphSnapshot snapshot, long generation)
     {
         Run(conn, tx, static cmd => cmd.CommandText = "DELETE FROM meta;");
         var entries = new List<(string Key, string Value)>
@@ -189,7 +235,7 @@ public static class CadreCelesteStore
             ("red_evaluations", snapshot.RedEvaluations.ToString(CultureInfo.InvariantCulture)),
             ("pruned_evaluations", snapshot.PrunedEvaluations.ToString(CultureInfo.InvariantCulture)),
         };
-        entries.Add((GenerationKey, NewGeneration().ToString(CultureInfo.InvariantCulture)));
+        entries.Add((GenerationKey, generation.ToString(CultureInfo.InvariantCulture)));
         entries.AddRange(snapshot.Extra.Select(entry => (ExtraPrefix + entry.Key, entry.Value)));
         foreach (var (key, value) in entries)
         {

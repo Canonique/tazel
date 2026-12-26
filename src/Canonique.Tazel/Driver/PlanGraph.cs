@@ -42,6 +42,9 @@ internal sealed class PlanGraph
         _engine.Register(PlanKind, EvaluatePlanAsync);
     }
 
+    /// <summary>Lets go of the targets and planners of the command that ends.</summary>
+    public void Forget() => _activeTargets.Clear();
+
     /// <summary>The Cadre Celeste planning node for <paramref name="label"/> under <paramref name="layout"/>.</summary>
     public static NodeKey PlanNodeOf(OutputLayout layout, TargetLabel label) =>
         new(PlanKind, $"{layout.ConfigurationName}/{layout.Fingerprint}:{label}");
