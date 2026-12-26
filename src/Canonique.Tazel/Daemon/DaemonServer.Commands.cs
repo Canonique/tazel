@@ -46,7 +46,7 @@ internal sealed partial class DaemonServer
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks",
         Justification = "The watch is awaited in finally, before what it uses is disposed.")]
-    private async Task RunCommandAsync(NetworkStream client, DaemonRequest request, byte[] rest)
+    private async Task RunCommandAsync(NetworkStream client, DaemonRequest request, byte[] rest, CancellationToken ending)
     {
         var gate = new System.Threading.Lock();
         if (command is null || request is not { Arguments: { } arguments, Directory: { } directory, Environment: { } environment, Terminal: { } terminal } ||
@@ -56,7 +56,7 @@ internal sealed partial class DaemonServer
             return;
         }
 
-        // Not the token of the daemon: a graceful end waits for the command.
+        // Not the token of the daemon: a graceful end waits for the command that runs, and only for that one.
         using var cancel = new CancellationTokenSource();
         if (Array.IndexOf(rest, DaemonRunner.CancelByte) >= 0)
         {
@@ -70,11 +70,26 @@ internal sealed partial class DaemonServer
             if (!await _turn.WaitAsync(0, CancellationToken.None).ConfigureAwait(false))
             {
                 Send(client, gate, DaemonFrameKind.Waiting, []);
-                await _turn.WaitAsync(cancel.Token).ConfigureAwait(false);
+                using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token, ending);
+                try
+                {
+                    await _turn.WaitAsync(waiting.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+                {
+                    Send(client, gate, DaemonFrameKind.Declined, []);
+                    return;
+                }
             }
 
             try
             {
+                if (ending.IsCancellationRequested)
+                {
+                    Send(client, gate, DaemonFrameKind.Declined, []);
+                    return;
+                }
+
                 ActiveCommand = "tazel " + string.Join(' ', arguments);
                 await ExecuteAsync(client, gate, arguments, directory, environment, terminal, cancel.Token).ConfigureAwait(false);
             }
@@ -105,6 +120,7 @@ internal sealed partial class DaemonServer
         try
         {
             Become(directory, environment);
+            Send(client, gate, DaemonFrameKind.Accepted, []);
             var frames = new DaemonFrameStream(client, DaemonFrameKind.Output, gate);
             var output = new StreamWriter(frames, new UTF8Encoding(false)) { AutoFlush = true, NewLine = Environment.NewLine };
             int status;

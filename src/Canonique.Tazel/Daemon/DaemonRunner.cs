@@ -21,6 +21,9 @@ internal static class DaemonRunner
 
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2);
 
+    /// <summary>How long output may stay blocked after a cancellation, as by a pager that reads no more.</summary>
+    internal static TimeSpan BlockedOutputLimit { get; set; } = TimeSpan.FromSeconds(3);
+
     /// <summary>
     /// The exit status of the command, or null when the daemon did nothing and the caller has to run it: there is no
     /// daemon, it is of another build, or the command is not for it.
@@ -92,7 +95,7 @@ internal static class DaemonRunner
     private static async Task<int?> RunAsync(
         NetworkStream stream, DaemonRequest request, Stream output, Stream errors, CancellationToken cancel)
     {
-        var begun = false;
+        var accepted = false;
         try
         {
             await DaemonProtocol.WriteAsync(stream, request, cancel).ConfigureAwait(false);
@@ -109,17 +112,19 @@ internal static class DaemonRunner
                     case DaemonFrameKind.Waiting:
                         Say(errors, "waiting for another command in the daemon");
                         break;
-                    case DaemonFrameKind.Output:
-                        begun = true;
-                        await output.WriteAsync(frame.Payload, CancellationToken.None).ConfigureAwait(false);
-                        await output.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                    case DaemonFrameKind.Accepted:
+                        accepted = true;
                         break;
                     default:
-                        begun = true;
-                        await errors.WriteAsync(frame.Payload, CancellationToken.None).ConfigureAwait(false);
+                        await ForwardAsync(frame.Kind == DaemonFrameKind.Output ? output : errors, frame.Payload, cancel).ConfigureAwait(false);
                         break;
                 }
             }
+        }
+        catch (TimeoutException)
+        {
+            // Nobody reads the output any more. Closing the connection cancels the command as well.
+            return 130;
         }
         catch (Exception error) when (error is IOException or SocketException or InvalidDataException or OperationCanceledException)
         {
@@ -129,14 +134,34 @@ internal static class DaemonRunner
             }
         }
 
-        if (!begun)
+        if (!accepted)
         {
-            // It ended before it said anything. Running a build again does no harm, unlike guessing its result.
             return null;
         }
 
         Say(errors, "the daemon ended while it ran this command; run it again");
         return 1;
+    }
+
+    /// <summary>Writes what the daemon sent. A cancellation does not wait for good for a reader that has stopped.</summary>
+    private static async Task ForwardAsync(Stream target, ReadOnlyMemory<byte> bytes, CancellationToken cancel)
+    {
+        // Standard streams block whatever token they get, so the write has a thread of its own.
+        var write = Task.Run(
+            () =>
+            {
+                target.Write(bytes.Span);
+                target.Flush();
+            },
+            CancellationToken.None);
+        try
+        {
+            await write.WaitAsync(cancel).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            await write.WaitAsync(BlockedOutputLimit, CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     private static async Task<bool> ConnectAsync(Socket socket, string path, CancellationToken cancel)

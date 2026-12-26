@@ -167,6 +167,7 @@ internal static class DaemonClient
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
         start.Environment["DOTNET_GCHeapHardLimit"] = config.MaxHeapBytes.ToString("X", CultureInfo.InvariantCulture);
+        DaemonDetach.KeepOwnStreams();
         return Process.Start(start) ?? throw new InvalidOperationException("failed to start Tazel daemon process");
     }
 

@@ -10,6 +10,8 @@ namespace Canonique.Tazel.Daemon;
 internal static partial class DaemonDetach
 {
     private const int ReadWrite = 2;
+    private const uint HandleFlagInherit = 1;
+    private static readonly int[] StandardHandles = [-10, -11, -12];
 
     /// <summary>
     /// Gives this process a session of its own, so that Ctrl+C in the terminal does not reach it, and null streams in
@@ -41,6 +43,35 @@ internal static partial class DaemonDetach
             _ = Close(none);
         }
     }
+
+    /// <summary>
+    /// Keeps this process's own streams from the processes it starts from now on. On Windows a process that gets streams
+    /// of its own inherits every other inheritable handle as well, and a pipe on this command would wait for the daemon.
+    /// Elsewhere .NET hands on nothing but the three streams.
+    /// </summary>
+    public static void KeepOwnStreams()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        foreach (var name in StandardHandles)
+        {
+            var handle = GetStandardHandle(name);
+            if (handle != 0 && handle != -1)
+            {
+                _ = SetHandleInformation(handle, HandleFlagInherit, 0);
+            }
+        }
+    }
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetStdHandle", SetLastError = true)]
+    private static partial nint GetStandardHandle(int name);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "SetHandleInformation", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetHandleInformation(nint handle, uint mask, uint flags);
 
     [LibraryImport("libc", EntryPoint = "setsid", SetLastError = true)]
     private static partial int SetSession();

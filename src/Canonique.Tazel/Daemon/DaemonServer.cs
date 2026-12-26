@@ -120,7 +120,7 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
 
                     if (string.Equals(request.Kind, DaemonRequest.Run, StringComparison.Ordinal))
                     {
-                        await RunCommandAsync(stream, request, rest).ConfigureAwait(false);
+                        await RunCommandAsync(stream, request, rest, stop.Token).ConfigureAwait(false);
                         return;
                     }
 

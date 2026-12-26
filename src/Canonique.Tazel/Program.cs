@@ -100,6 +100,11 @@ internal static class Program
 
         // Before anything reads tazel_options.txt, message-language and dotnet-settings included.
         Dsl.Options.TazelOptionsFile.Skipped = command.SkippedOptions;
+        if (client is not null)
+        {
+            DeclineForDaemon(command, directory);
+        }
+
         var configuredLanguage = TryReadConfiguredLanguage(directory);
         var effectiveLanguage = MessageLanguages.ResolveEffective(command.Output.Language, configuredLanguage, command.Output.Format);
         using var reporter = new Reporter(command.Output.Format, output, command.Output.Color, command.Output.Quiet,
@@ -111,11 +116,6 @@ internal static class Program
 
         try
         {
-            if (client is not null)
-            {
-                DeclineForDaemon(command, directory);
-            }
-
             ApplyDotnetSettings(command, directory);
             return await new Commands(reporter, directory).RunAsync(command, cancel).ConfigureAwait(false);
         }
@@ -205,9 +205,22 @@ internal static class Program
             throw new Daemon.DaemonDeclinedException("the command needs the client's own streams");
         }
 
-        if (command.DotnetSettings.Count > 0 || TazelOptionsFile.Effective(directory).Options.DotnetSettings.Count > 0)
+        if (command.DotnetSettings.Count > 0 || HasRuntimeSettings(directory))
         {
             throw new Daemon.DaemonDeclinedException("settings of the runtime hold for one process and one command");
+        }
+    }
+
+    private static bool HasRuntimeSettings(string directory)
+    {
+        try
+        {
+            return TazelOptionsFile.Effective(directory).Options.DotnetSettings.Count > 0;
+        }
+        catch (TazelOptionsException)
+        {
+            // The command itself reports it, as it does without the daemon.
+            return false;
         }
     }
 

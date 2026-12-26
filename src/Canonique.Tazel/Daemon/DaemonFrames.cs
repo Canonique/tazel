@@ -26,6 +26,9 @@ internal enum DaemonFrameKind : byte
 
     /// <summary>The daemon does not run this command and has done nothing; the client runs it.</summary>
     Declined = 5,
+
+    /// <summary>The daemon begins with the command. From here on the client must not run it a second time.</summary>
+    Accepted = 6,
 }
 
 /// <summary>One frame: a kind and its bytes.</summary>

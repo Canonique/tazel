@@ -27,6 +27,7 @@ public sealed class DaemonRunTests : IAsyncLifetime
     private readonly MemoryStream _errors = new();
     private readonly MemoryStream _secondOutput = new();
     private readonly MemoryStream _secondErrors = new();
+    private readonly BlockedStream _blocked = new();
     private DaemonServer? _server;
     private Task<int>? _running;
 
@@ -65,6 +66,7 @@ public sealed class DaemonRunTests : IAsyncLifetime
         await _errors.DisposeAsync();
         await _secondOutput.DisposeAsync();
         await _secondErrors.DisposeAsync();
+        await _blocked.DisposeAsync();
         Directory.Delete(_directory, recursive: true);
     }
 
@@ -214,6 +216,63 @@ public sealed class DaemonRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ShutdownGivesWaitingCommandsBack()
+    {
+        var release = new TaskCompletionSource();
+        var begun = new TaskCompletionSource();
+        var calls = 0;
+        await StartAsync(async (_, _, _, _, _) =>
+        {
+            calls++;
+            begun.SetResult();
+            await release.Task;
+            return 0;
+        });
+
+        var first = RunAsync();
+        await begun.Task.WaitAsync(Cancel);
+        var second = DaemonRunner.TryRunAsync(Build, _directory, Config, _secondOutput, _secondErrors, Cancel);
+        while (_secondErrors.Length == 0)
+        {
+            await Task.Delay(10, Cancel);
+        }
+
+        await DaemonProtocol.SendAsync(Config.SocketPath, new DaemonRequest(DaemonProtocol.ProtocolVersion, "shutdown"),
+            TimeSpan.FromSeconds(5), Cancel);
+        Assert.Null(await second.WaitAsync(TimeSpan.FromSeconds(10), Cancel));
+        release.SetResult();
+        Assert.Equal(0, await first);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task CancellingDoesNotWaitForAReaderThatStopped()
+    {
+        await StartAsync(async (_, _, output, _, cancel) =>
+        {
+            await output.WriteAsync("nobody reads this");
+            await Task.Delay(Timeout.Infinite, cancel);
+            return 0;
+        });
+
+        var limit = DaemonRunner.BlockedOutputLimit;
+        DaemonRunner.BlockedOutputLimit = TimeSpan.FromMilliseconds(100);
+        try
+        {
+            using var source = new CancellationTokenSource();
+            var run = DaemonRunner.TryRunAsync(Build, _directory, Config, _blocked, _errors, source.Token);
+            await _blocked.Reached.WaitAsync(Cancel);
+            await source.CancelAsync();
+            Assert.Equal(130, await run.WaitAsync(TimeSpan.FromSeconds(10), Cancel));
+        }
+        finally
+        {
+            DaemonRunner.BlockedOutputLimit = limit;
+            _blocked.Release();
+        }
+    }
+
+    [Fact]
     public async Task WhatTheDaemonDeclinesIsLeftToTheClient()
     {
         await StartAsync((_, _, _, _, _) => throw new DaemonDeclinedException("no"));
@@ -239,7 +298,9 @@ public sealed class DaemonRunTests : IAsyncLifetime
     [InlineData(new byte[0], true)] // It closed the connection without a word.
     [InlineData(new byte[] { 99, 0, 0, 0, 0 }, true)] // A kind nobody knows, such as the answer of an older daemon.
     [InlineData(new byte[] { 1, 255, 255, 255, 127 }, true)] // A length beyond the limit.
-    [InlineData(new byte[] { 1, 1, 0, 0, 0, 65, 1, 9 }, false)] // It ended in the middle of its output.
+    [InlineData(new byte[] { 4, 0, 0, 0, 0 }, true)] // It ended while the command waited.
+    [InlineData(new byte[] { 6, 0, 0, 0, 0 }, false)] // It ended before the first output, but after it had begun.
+    [InlineData(new byte[] { 6, 0, 0, 0, 0, 1, 1, 0, 0, 0, 65, 1, 9 }, false)] // It ended in the middle of its output.
     public async Task ABrokenDaemonIsNoticed(byte[] answer, bool clientRunsIt)
     {
         using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
@@ -278,6 +339,9 @@ public sealed class DaemonRunTests : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(_directory, "MODULE.csx"), "", Cancel);
         await File.WriteAllTextAsync(Path.Combine(_directory, "tazel_options.txt"), "dotnet-settings: [ \"GCHeapHardLimit=512M\" ];\n", Cancel);
         await Assert.ThrowsAsync<DaemonDeclinedException>(() => Program.RunForClientAsync(Build, _directory, output, terminal, Cancel));
+        // Not even a warning of the command line: the client says it when it runs the command.
+        await Assert.ThrowsAsync<DaemonDeclinedException>(() =>
+            Program.RunForClientAsync(["build", "//...", "--no-cache"], _directory, output, terminal, Cancel));
         Assert.Equal("", output.ToString());
     }
 
@@ -291,6 +355,23 @@ public sealed class DaemonRunTests : IAsyncLifetime
         Assert.Equal(4096, piped.Profile.Width);
         Assert.False(piped.Profile.Capabilities.Ansi);
         Assert.Equal(80, new DaemonTerminal(true, 0, 0).For(writer).Width);
+    }
+
+    /// <summary>Standard output whose reader has stopped.</summary>
+    private sealed class BlockedStream : MemoryStream
+    {
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new();
+
+        public Task Reached => _reached.Task;
+
+        public void Release() => _release.TrySetResult();
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            _reached.TrySetResult();
+            _release.Task.Wait();
+        }
     }
 
     private async Task StartAsync(DaemonCommandRunner command)
@@ -320,8 +401,8 @@ public sealed class DaemonRunTests : IAsyncLifetime
         using var socket = await ConnectAsync();
         await using var stream = new NetworkStream(socket);
         await DaemonProtocol.WriteAsync(stream, Request(value), Cancel);
-        var frame = await DaemonFrames.ReadAsync(stream, Cancel);
-        Assert.Equal(DaemonFrameKind.Exit, frame?.Kind);
+        Assert.Equal(DaemonFrameKind.Accepted, (await DaemonFrames.ReadAsync(stream, Cancel))?.Kind);
+        Assert.Equal(DaemonFrameKind.Exit, (await DaemonFrames.ReadAsync(stream, Cancel))?.Kind);
     }
 
     private async Task<Socket> ConnectAsync()
