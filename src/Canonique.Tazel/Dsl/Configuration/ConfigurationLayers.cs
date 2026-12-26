@@ -120,12 +120,10 @@ public static class ConfigurationLayers
             // Unlike File.GetAttributes, this says that nothing is there without an exception. Nearly every place looked at
             // is empty, and the exceptions took a third of the daemon's time in a build with nothing to do.
             var attributes = new FileInfo(file).Attributes;
-            if (attributes == Missing && OperatingSystem.IsWindows() && !Directory.Exists(Path.GetPathRoot(file)))
-            {
-                // FileInfo also calls a file missing whose drive is not ready. This tells the two apart.
-                attributes = File.GetAttributes(file);
-            }
 
+            // FileInfo also calls a file missing whose drive is not ready, which File.GetAttributes tells apart.
+            var noDrive = attributes == Missing && OperatingSystem.IsWindows() && !Directory.Exists(Path.GetPathRoot(file));
+            attributes = noDrive ? File.GetAttributes(file) : attributes;
             return attributes != Missing && (attributes & FileAttributes.Directory) == FileAttributes.None;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
