@@ -6,6 +6,11 @@
 
 ## Unreleased
 
+- The .NET daemon runs `build`, `test` and `query`. Until now it started and answered `tazel log daemon`, but ran no command,
+  and `TAZEL_DAEMON` did nothing. A build with nothing to do takes less than half the time. The output and the exit
+  status are the same, Ctrl+C cancels the command in the daemon, and it sees the environment and directory of its client.
+- A pipe on the output of `tazel dotnet daemon start` ends with that command, no longer with the daemon, and Ctrl+C in the
+  terminal that started the daemon does not end it.
 - `tazel ferme worker` runs the actions of a Ferme de Compilation on another machine, and `execution: true` lets
   `tazel ferme serve` give them to its workers. Every action runs in a MicroVM of its own, without a network. Tokens have
   two more scopes: `execute` to have actions run, and `worker` to run them.

@@ -1,0 +1,333 @@
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.IO;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Canonique.Tazel.Daemon;
+using Canonique.Tazel.Output;
+using Xunit;
+
+namespace Canonique.Tazel.Tests;
+
+/// <summary>Commands that run in the daemon, over a real socket but in this process.</summary>
+[Collection("environment")]
+public sealed class DaemonRunTests : IAsyncLifetime
+{
+    private static readonly string[] Build = ["build", "//..."];
+
+    private readonly string _directory = Directory.CreateTempSubdirectory("tzd").FullName;
+    private readonly string _workingDirectory = Directory.GetCurrentDirectory();
+    private readonly System.Collections.IDictionary _environment = Environment.GetEnvironmentVariables();
+    private readonly CancellationTokenSource _stop = new();
+    private readonly MemoryStream _output = new();
+    private readonly MemoryStream _errors = new();
+    private readonly MemoryStream _secondOutput = new();
+    private readonly MemoryStream _secondErrors = new();
+    private DaemonServer? _server;
+    private Task<int>? _running;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private DaemonConfig Config => new(_directory, Path.Combine(_directory, "d.sock"), Path.Combine(_directory, "d.json"),
+        Environment.ProcessPath!, "this-build", DaemonMode.Auto, 0, DaemonConfig.DefaultMaxHeapBytes);
+
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        if (_running is not null)
+        {
+            await _running;
+        }
+
+        _server?.Dispose();
+        Directory.SetCurrentDirectory(_workingDirectory);
+        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        {
+            if (!_environment.Contains(entry.Key))
+            {
+                Environment.SetEnvironmentVariable((string)entry.Key, null);
+            }
+        }
+
+        foreach (System.Collections.DictionaryEntry entry in _environment)
+        {
+            Environment.SetEnvironmentVariable((string)entry.Key, (string?)entry.Value);
+        }
+
+        _stop.Dispose();
+        await _output.DisposeAsync();
+        await _errors.DisposeAsync();
+        await _secondOutput.DisposeAsync();
+        await _secondErrors.DisposeAsync();
+        Directory.Delete(_directory, recursive: true);
+    }
+
+    [Fact]
+    public async Task OutputAndStatusComeBack()
+    {
+        await StartAsync(async (arguments, directory, output, _, _) =>
+        {
+            await output.WriteAsync($"{string.Join(' ', arguments)} in {directory} ş\n");
+            // More than one frame holds.
+            await output.WriteAsync(new string('x', DaemonFrames.MaxPayloadBytes + 10));
+            return 7;
+        });
+
+        Assert.Equal(7, await RunAsync());
+        var text = Encoding.UTF8.GetString(_output.ToArray());
+        Assert.StartsWith($"build //... in {_directory} ş\n", text, StringComparison.Ordinal);
+        Assert.EndsWith(new string('x', DaemonFrames.MaxPayloadBytes + 10), text, StringComparison.Ordinal);
+        Assert.Equal(0, _errors.Length);
+    }
+
+    [Fact]
+    public async Task TheCommandSeesTheClientsEnvironmentAndDirectory()
+    {
+        string? seen = null, leftover = "?", current = null;
+        await StartAsync((_, _, _, _, _) =>
+        {
+            seen = Environment.GetEnvironmentVariable("TAZEL_TEST_CLIENT");
+            leftover = Environment.GetEnvironmentVariable("TAZEL_TEST_LEFTOVER");
+            current = Directory.GetCurrentDirectory();
+            // What a command changes must not reach the next one.
+            Environment.SetEnvironmentVariable("TAZEL_TEST_LEFTOVER", "from the command before");
+            return Task.FromResult(0);
+        });
+
+        await SendAsync("first");
+        Assert.Equal("first", seen);
+        Assert.Null(leftover);
+        Assert.Equal(new DirectoryInfo(_directory).FullName, current);
+        await SendAsync("second");
+        Assert.Equal("second", seen);
+        Assert.Null(leftover);
+    }
+
+    [Fact]
+    public async Task CancellingTheClientCancelsTheCommand()
+    {
+        var begun = new TaskCompletionSource();
+        await StartAsync(async (_, _, _, _, cancel) =>
+        {
+            begun.SetResult();
+            await Task.Delay(Timeout.Infinite, cancel);
+            return 0;
+        });
+
+        using var source = new CancellationTokenSource();
+        var run = RunAsync(source.Token);
+        await begun.Task.WaitAsync(Cancel);
+        await source.CancelAsync();
+        Assert.Equal(130, await run);
+    }
+
+    [Fact]
+    public async Task AClientThatGoesAwayEndsItsCommand()
+    {
+        var ended = new TaskCompletionSource();
+        var begun = new TaskCompletionSource();
+        await StartAsync(async (_, _, _, _, cancel) =>
+        {
+            begun.SetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancel);
+            }
+            finally
+            {
+                ended.SetResult();
+            }
+
+            return 0;
+        });
+
+        using (var socket = await ConnectAsync())
+        {
+            await using var stream = new NetworkStream(socket);
+            await DaemonProtocol.WriteAsync(stream, Request("x"), Cancel);
+            await begun.Task.WaitAsync(Cancel);
+        }
+
+        await ended.Task.WaitAsync(TimeSpan.FromSeconds(10), Cancel);
+    }
+
+    [Fact]
+    public async Task ASecondCommandWaitsAndStatusDoesNot()
+    {
+        var release = new TaskCompletionSource();
+        var begun = new TaskCompletionSource();
+        var at = 0;
+        var most = 0;
+        await StartAsync(async (_, _, _, _, _) =>
+        {
+            most = Math.Max(most, Interlocked.Increment(ref at));
+            begun.TrySetResult();
+            await release.Task;
+            Interlocked.Decrement(ref at);
+            return 0;
+        });
+
+        var first = RunAsync();
+        await begun.Task.WaitAsync(Cancel);
+        var second = DaemonRunner.TryRunAsync(Build, _directory, Config, _secondOutput, _secondErrors, Cancel);
+        var status = await DaemonClient.TryStatusAsync(Config, Cancel);
+        Assert.Equal("tazel build //...", status?.ActiveCommand);
+        while (_secondErrors.Length == 0)
+        {
+            await Task.Delay(10, Cancel);
+        }
+
+        release.SetResult();
+        Assert.Equal(0, await first);
+        Assert.Equal(0, await second);
+        Assert.Equal(1, most);
+        Assert.Contains("waiting for another command", Encoding.UTF8.GetString(_secondErrors.ToArray()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ShutdownLetsTheCommandFinish()
+    {
+        var release = new TaskCompletionSource();
+        var begun = new TaskCompletionSource();
+        await StartAsync(async (_, _, output, _, _) =>
+        {
+            begun.SetResult();
+            await release.Task;
+            await output.WriteAsync("finished");
+            return 3;
+        });
+
+        var run = RunAsync();
+        await begun.Task.WaitAsync(Cancel);
+        await DaemonProtocol.SendAsync(Config.SocketPath, new DaemonRequest(DaemonProtocol.ProtocolVersion, "shutdown"),
+            TimeSpan.FromSeconds(5), Cancel);
+        release.SetResult();
+        Assert.Equal(3, await run);
+        Assert.Equal("finished", Encoding.UTF8.GetString(_output.ToArray()));
+        Assert.Equal(0, await _running!.WaitAsync(TimeSpan.FromSeconds(10), Cancel));
+    }
+
+    [Fact]
+    public async Task WhatTheDaemonDeclinesIsLeftToTheClient()
+    {
+        await StartAsync((_, _, _, _, _) => throw new DaemonDeclinedException("no"));
+        Assert.Null(await RunAsync());
+        Assert.Null(await DaemonRunner.TryRunAsync(Build, _directory, Config with { AssemblyMvid = "another-build" }, _output, _errors, Cancel));
+        Assert.Null(await DaemonRunner.TryRunAsync(Build, _directory, Config with { Mode = DaemonMode.Off }, _output, _errors, Cancel));
+        Assert.Null(await DaemonRunner.TryRunAsync(["version"], _directory, Config, _output, _errors, Cancel));
+        Assert.Null(await DaemonRunner.TryRunAsync(Build, Path.Combine(_directory, "gone"), Config, _output, _errors, Cancel));
+        Assert.Equal(0, _output.Length + _errors.Length);
+    }
+
+    [Fact]
+    public async Task AFaultEndsTheCommandAndNotTheDaemon()
+    {
+        var calls = 0;
+        await StartAsync((_, _, _, _, _) => calls++ == 0 ? throw new InvalidOperationException("broken inside") : Task.FromResult(0));
+        Assert.Equal(1, await RunAsync());
+        Assert.Contains("broken inside", Encoding.UTF8.GetString(_errors.ToArray()), StringComparison.Ordinal);
+        Assert.Equal(0, await RunAsync());
+    }
+
+    [Theory]
+    [InlineData(new byte[0], true)] // It closed the connection without a word.
+    [InlineData(new byte[] { 99, 0, 0, 0, 0 }, true)] // A kind nobody knows, such as the answer of an older daemon.
+    [InlineData(new byte[] { 1, 255, 255, 255, 127 }, true)] // A length beyond the limit.
+    [InlineData(new byte[] { 1, 1, 0, 0, 0, 65, 1, 9 }, false)] // It ended in the middle of its output.
+    public async Task ABrokenDaemonIsNoticed(byte[] answer, bool clientRunsIt)
+    {
+        using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        listener.Bind(new UnixDomainSocketEndPoint(Config.SocketPath));
+        listener.Listen(1);
+        var run = RunAsync();
+        using (var peer = await listener.AcceptAsync(Cancel))
+        {
+            await using var stream = new NetworkStream(peer);
+            await DaemonProtocol.ReadAsync<DaemonRequest>(stream, Cancel);
+            await stream.WriteAsync(answer, Cancel);
+        }
+
+        Assert.Equal(clientRunsIt ? null : 1, await run);
+        Assert.Equal(!clientRunsIt, Encoding.UTF8.GetString(_errors.ToArray()).Contains("the daemon ended", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true, "build")]
+    [InlineData(true, "test", "//...", "--quiet")]
+    [InlineData(true, "query", "//...")]
+    [InlineData(false)]
+    [InlineData(false, "run", "//:app")]
+    [InlineData(false, "--color", "never", "build")]
+    [InlineData(false, "build", "--dotnet-settings", "x=1")]
+    [InlineData(false, "build", "--dotnet-settings=x=1")]
+    public void OnlySomeCommandsAreForTheDaemon(bool expected, params string[] arguments) =>
+        Assert.Equal(expected, DaemonRunner.IsForDaemon(arguments));
+
+    [Fact]
+    public async Task ProgramLeavesOtherCommandsAndRuntimeSettingsToTheClient()
+    {
+        using var output = new StringWriter();
+        var terminal = new DaemonTerminal(false, 80, 24);
+        await Assert.ThrowsAsync<DaemonDeclinedException>(() => Program.RunForClientAsync(["version"], _directory, output, terminal, Cancel));
+        await File.WriteAllTextAsync(Path.Combine(_directory, "MODULE.csx"), "", Cancel);
+        await File.WriteAllTextAsync(Path.Combine(_directory, "tazel_options.txt"), "dotnet-settings: [ \"GCHeapHardLimit=512M\" ];\n", Cancel);
+        await Assert.ThrowsAsync<DaemonDeclinedException>(() => Program.RunForClientAsync(Build, _directory, output, terminal, Cancel));
+        Assert.Equal("", output.ToString());
+    }
+
+    [Fact]
+    public void AReporterDrawsForTheClientsTerminal()
+    {
+        using var writer = new StringWriter();
+        var wide = Reporter.CreateConsole(When.Always, writer, new DaemonTerminal(true, 123, 40));
+        Assert.Equal(123, wide.Profile.Width);
+        var piped = Reporter.CreateConsole(When.Auto, writer, new DaemonTerminal(false, 123, 40));
+        Assert.Equal(4096, piped.Profile.Width);
+        Assert.False(piped.Profile.Capabilities.Ansi);
+        Assert.Equal(80, new DaemonTerminal(true, 0, 0).For(writer).Width);
+    }
+
+    private async Task StartAsync(DaemonCommandRunner command)
+    {
+        _server = new DaemonServer(Config, new Version(1, 2, 3), command);
+        _running = _server.RunAsync(_stop.Token);
+        while (await DaemonClient.TryStatusAsync(Config, Cancel) is null)
+        {
+            await Task.Delay(10, Cancel);
+        }
+    }
+
+    private Task<int?> RunAsync(CancellationToken? cancel = null) =>
+        DaemonRunner.TryRunAsync(Build, _directory, Config, _output, _errors, cancel ?? Cancel);
+
+    private DaemonRequest Request(string value) => new(DaemonProtocol.ProtocolVersion, DaemonRequest.Run)
+    {
+        AssemblyMvid = Config.AssemblyMvid,
+        Arguments = Build,
+        Directory = _directory,
+        Environment = new() { ["TAZEL_TEST_CLIENT"] = value },
+        Terminal = new DaemonTerminal(false, 80, 24),
+    };
+
+    private async Task SendAsync(string value)
+    {
+        using var socket = await ConnectAsync();
+        await using var stream = new NetworkStream(socket);
+        await DaemonProtocol.WriteAsync(stream, Request(value), Cancel);
+        var frame = await DaemonFrames.ReadAsync(stream, Cancel);
+        Assert.Equal(DaemonFrameKind.Exit, frame?.Kind);
+    }
+
+    private async Task<Socket> ConnectAsync()
+    {
+        var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        await socket.ConnectAsync(new UnixDomainSocketEndPoint(Config.SocketPath), Cancel);
+        return socket;
+    }
+}

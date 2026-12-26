@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -26,28 +27,62 @@ internal static class Program
 
     private static async Task<int> Main(string[] arguments)
     {
+        var serves = arguments is ["--internal-daemon-serve", _];
+        if (serves)
+        {
+            // Before anything touches the console and learns of streams that are about to go.
+            Daemon.DaemonDetach.FromStarter();
+        }
+
         using var cancel = new CancellationTokenSource();
         Console.CancelKeyPress += (_, press) =>
         {
             press.Cancel = true;
             cancel.Cancel();
         };
-        if (arguments is ["--internal-daemon-serve", var socketPath])
+        if (serves)
         {
+            var socketPath = arguments[1];
             var config = Daemon.DaemonConfig.FromEnvironment() with
             {
                 SocketPath = socketPath,
                 DirectoryPath = Path.GetDirectoryName(socketPath) ?? Daemon.DaemonConfig.FromEnvironment().DirectoryPath,
                 MetadataPath = Path.ChangeExtension(socketPath, ".json"),
             };
-            return await new Daemon.DaemonServer(config, Commands.TazelVersion).RunAsync(cancel.Token).ConfigureAwait(false);
+            using var server = new Daemon.DaemonServer(config, Commands.TazelVersion, RunForClientAsync);
+            return await server.RunAsync(cancel.Token).ConfigureAwait(false);
         }
 
-        return await RunAsync(arguments, Directory.GetCurrentDirectory(), null, cancel.Token).ConfigureAwait(false);
+        var directory = Directory.GetCurrentDirectory();
+        return await RunInDaemonAsync(arguments, directory, cancel.Token).ConfigureAwait(false) ??
+            await RunAsync(arguments, directory, null, cancel.Token).ConfigureAwait(false);
     }
 
+    private static async Task<int?> RunInDaemonAsync(string[] arguments, string directory, CancellationToken cancel)
+    {
+        if (!Daemon.DaemonRunner.IsForDaemon(arguments))
+        {
+            return null;
+        }
+
+        var output = Console.OpenStandardOutput();
+        var errors = Console.OpenStandardError();
+        await using (output.ConfigureAwait(false))
+        await using (errors.ConfigureAwait(false))
+        {
+            return await Daemon.DaemonRunner.TryRunAsync(arguments, directory, Daemon.DaemonConfig.FromEnvironment(), output, errors, cancel)
+                .ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Runs a command line of a client in the daemon; <see cref="Daemon.DaemonCommandRunner"/>.</summary>
+    internal static Task<int> RunForClientAsync(
+        string[] arguments, string directory, TextWriter output, Daemon.DaemonTerminal terminal, CancellationToken cancel) =>
+        RunAsync(arguments, directory, output, cancel, terminal);
+
     /// <summary>Runs one command line in <paramref name="directory"/>; tests give <paramref name="output"/>.</summary>
-    public static async Task<int> RunAsync(string[] arguments, string directory, TextWriter? output, CancellationToken cancel)
+    public static async Task<int> RunAsync(
+        string[] arguments, string directory, TextWriter? output, CancellationToken cancel, Daemon.DaemonTerminal? client = null)
     {
         Command command;
         try
@@ -58,7 +93,7 @@ internal static class Program
         {
             var earlyFormat = CommandLine.FormatOf(arguments);
             var earlyLanguage = MessageLanguages.ResolveEffective(CommandLine.LanguageOf(arguments), null, earlyFormat);
-            using var early = new Reporter(earlyFormat, output, When.Auto, quiet: false, When.Never, earlyLanguage);
+            using var early = new Reporter(earlyFormat, output, When.Auto, quiet: false, When.Never, earlyLanguage, client);
             early.Error(ErrorCodes.CommandLine, error.Message, HelpFor(arguments), Jokes.ForCommandLine(error.Message));
             return UsageError;
         }
@@ -68,7 +103,7 @@ internal static class Program
         var configuredLanguage = TryReadConfiguredLanguage(directory);
         var effectiveLanguage = MessageLanguages.ResolveEffective(command.Output.Language, configuredLanguage, command.Output.Format);
         using var reporter = new Reporter(command.Output.Format, output, command.Output.Color, command.Output.Quiet,
-            command.Output.Progress, effectiveLanguage);
+            command.Output.Progress, effectiveLanguage, client);
         foreach (var warning in command.Warnings)
         {
             reporter.Warning(warning);
@@ -76,6 +111,11 @@ internal static class Program
 
         try
         {
+            if (client is not null)
+            {
+                DeclineForDaemon(command, directory);
+            }
+
             ApplyDotnetSettings(command, directory);
             return await new Commands(reporter, directory).RunAsync(command, cancel).ConfigureAwait(false);
         }
@@ -154,6 +194,20 @@ internal static class Program
         {
             reporter.Error(ErrorCodes.Stopped, "stopped", null, "Tazel put its tools down mid-sentence.");
             return 130;
+        }
+    }
+
+    /// <summary>Leaves to the client what must not run in the daemon, before anything is done or said.</summary>
+    private static void DeclineForDaemon(Command command, string directory)
+    {
+        if (command is not (BuildCommand or TestCommand or QueryCommand))
+        {
+            throw new Daemon.DaemonDeclinedException("the command needs the client's own streams");
+        }
+
+        if (command.DotnetSettings.Count > 0 || TazelOptionsFile.Effective(directory).Options.DotnetSettings.Count > 0)
+        {
+            throw new Daemon.DaemonDeclinedException("settings of the runtime hold for one process and one command");
         }
     }
 

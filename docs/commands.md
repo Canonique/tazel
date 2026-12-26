@@ -402,9 +402,21 @@ tazel dotnet what-is CLI
   and for heap limits the memory available to the GC. `tazel dotnet what-is <term>` explains GCHeapHardLimit, RyuJIT,
   .NET, CLI (the Common Language Infrastructure), CIL, CLR, C++/CLI, C#, WorkstationGC, BackgroundGC, daemon, CTS,
   VES and ECMA-335, offline.
-- `tazel dotnet daemon start|restart|terminate|kill` manages the persistent .NET daemon for the current installation
-  and user (`TAZEL_DAEMON=auto|start|off`, `TAZEL_DAEMON_IDLE_MINUTES=180`, `TAZEL_DAEMON_MAX_HEAP=2g`,
-  `TAZEL_DAEMON_DIR`). `terminate` stops gracefully (waiting up to 60 seconds); `kill` stops immediately.
+- `tazel dotnet daemon start|restart|terminate|kill` manages the persistent .NET daemon of this installation and user.
+  `terminate` lets the running command finish (waiting up to 60 seconds); `kill` stops immediately.
+
+  A running daemon takes over `build`, `test` and `query`, which then start much faster. Their output and exit status
+  are the same, Ctrl+C cancels them, and they see the environment and the directory of the terminal they are typed in. The
+  daemon runs one command at a time; a second one says that it waits. Commands with `--dotnet-settings`, and modules
+  whose `tazel_options.txt` has `dotnet-settings`, run without it, and so does everything else. Tools started by the
+  daemon have its limits (`ulimit`, control group), not those of the terminal.
+
+  | Variable | Default | |
+  | --- | --- | --- |
+  | `TAZEL_DAEMON` | `auto` | `auto` uses a daemon that runs, `start` starts one when there is none, `off` never uses one |
+  | `TAZEL_DAEMON_IDLE_MINUTES` | `180` | when an idle daemon ends; `0` is never |
+  | `TAZEL_DAEMON_MAX_HEAP` | `2g` | its limit for managed memory |
+  | `TAZEL_DAEMON_DIR` | `$TAZEL_HOME/Daemon` | where its socket is; only the user may enter it |
 
 ## .tazelignore
 

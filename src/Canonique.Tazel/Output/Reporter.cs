@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -74,8 +75,9 @@ internal sealed class Reporter : IDisposable
         When color,
         bool quiet,
         When progress,
-        MessageLanguage language = MessageLanguage.EnUs)
-        : this(CreateConsole(format == MessageFormat.RichStdio ? color : When.Never, output), quiet,
+        MessageLanguage language = MessageLanguage.EnUs,
+        Daemon.DaemonTerminal? terminal = null)
+        : this(CreateConsole(format == MessageFormat.RichStdio ? color : When.Never, output, terminal), quiet,
             format == MessageFormat.RichStdio ? progress : When.Never, language)
     {
         _writer = MessageWriter.For(format, output ?? System.Console.Out);
@@ -117,29 +119,34 @@ internal sealed class Reporter : IDisposable
 
     private static string? Some(string? text) => string.IsNullOrEmpty(text) ? null : text;
 
-    /// <summary>A console with the colors that <paramref name="color"/> asks for.</summary>
-    public static IAnsiConsole CreateConsole(When color, System.IO.TextWriter? output = null)
+    /// <summary>
+    /// A console with the colors that <paramref name="color"/> asks for; <paramref name="terminal"/> is what
+    /// <paramref name="output"/> leads to when that is the client of the daemon.
+    /// </summary>
+    public static IAnsiConsole CreateConsole(When color, System.IO.TextWriter? output = null, Daemon.DaemonTerminal? terminal = null)
     {
+        // Spectre.Console looks at the environment alone when the output is not this process's own.
+        var plain = color == When.Never || (color == When.Auto && terminal is { IsTerminal: false });
         var console = AnsiConsole.Create(new AnsiConsoleSettings
         {
             Ansi = color switch
             {
+                _ when plain => AnsiSupport.No,
                 When.Always => AnsiSupport.Yes,
-                When.Never => AnsiSupport.No,
                 _ => AnsiSupport.Detect,
             },
-            ColorSystem = color == When.Never ? ColorSystemSupport.NoColors : ColorSystemSupport.Detect,
-            Out = output is null ? null : new AnsiConsoleOutput(output),
+            ColorSystem = plain ? ColorSystemSupport.NoColors : ColorSystemSupport.Detect,
+            Out = output is null ? null : terminal?.For(output) ?? new AnsiConsoleOutput(output),
             // The enrichers of CI services turn ANSI on by themselves; --color decides here, and auto detects alone.
             Enrichment = new ProfileEnrichment { UseDefaultEnrichers = color == When.Auto },
         });
-        if (color != When.Auto)
+        if (plain || color == When.Always)
         {
-            console.Profile.Capabilities.Ansi = color == When.Always;
+            console.Profile.Capabilities.Ansi = !plain;
         }
 
         // Lines that go to a file or a pipe are not wrapped: a command line stays one line.
-        if (output is not null || System.Console.IsOutputRedirected)
+        if (output is null ? System.Console.IsOutputRedirected : terminal is not { IsTerminal: true })
         {
             console.Profile.Width = 4096;
         }
