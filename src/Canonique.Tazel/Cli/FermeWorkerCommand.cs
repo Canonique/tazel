@@ -52,7 +52,7 @@ internal sealed class FermeWorkerCommand(Reporter reporter, Version tazelVersion
         var disk = DiskSpace.Of(settings.Directory, settings.MinFreeBytes);
         using var channel = GrpcChannel.For(settings.Server, token);
         using var client = new ReapiClient(channel, settings.Instance);
-        using var cache = new InputCache(Path.Combine(settings.Directory, "Inputs"), settings.MaxCacheBytes, disk, client.ReadAsync);
+        using var cache = new InputCache(Path.Combine(settings.Directory, "Inputs"), settings.MaxCacheBytes, disk, client.ReadAsync, client.ReadSmallAsync);
         var limits = new ActionLimits(MaxEntries, MaxActionBytes, MaxActionBytes);
         // Half at most, as the blobs of a tree are kept too while it is made.
         using var trees = new KeptTrees(Path.Combine(settings.Directory, "Toolchains"), settings.MaxCacheBytes / 2, limits, disk, cache);

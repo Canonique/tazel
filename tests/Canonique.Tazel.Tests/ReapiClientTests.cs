@@ -1164,6 +1164,51 @@ public sealed class ReapiClientTests : IAsyncLifetime
         Assert.Empty(_server.Blobs);
     }
 
+    [Fact]
+    public async Task SmallBlobsAreReadInBatchesAndWhatDoesNotComeIsLeftOut()
+    {
+        static Digest Of(int i, int size) => Digest.Of(Enumerable.Repeat((byte)i, size).ToArray());
+        var limit = (int)_server.BatchLimit;
+        var size = (limit / 4) - 256;
+        var wanted = Enumerable.Range(1, 9).Select(i => Of(i, size)).ToList();
+        var large = Of(10, limit);
+        var asked = new ConcurrentQueue<int>();
+        _server.BatchRead = request =>
+        {
+            asked.Enqueue(request.Digests.Count);
+            var reply = new Re.BatchReadBlobsResponse();
+            foreach (var digest in request.Digests.Select(Digest.From))
+            {
+                var i = wanted.IndexOf(digest) + 1;
+                var response = new Re.BatchReadBlobsResponse.Types.Response
+                {
+                    Digest = digest.ToMessage(),
+                    Data = ByteString.CopyFrom(Enumerable.Repeat((byte)i, i == 2 ? 5 : size).ToArray()),
+                    Status = i switch { 1 => new Google.Rpc.Status { Code = (int)StatusCode.NotFound }, 3 => null, _ => new Google.Rpc.Status() },
+                };
+                reply.Responses.Add(response);
+                // Twice, and one nobody asked for.
+                reply.Responses.Add(response);
+                reply.Responses.Add(new Re.BatchReadBlobsResponse.Types.Response { Digest = Digest.Of("another"u8).ToMessage(), Data = ByteString.CopyFromUtf8("another") });
+            }
+
+            return reply;
+        };
+        using var client = Client();
+        var got = new ConcurrentQueue<(Digest Digest, byte[] Bytes)>();
+
+        await client.ReadSmallAsync([.. wanted, large, Digest.Empty, .. wanted], (digest, bytes, _) =>
+        {
+            got.Enqueue((digest, bytes));
+            return Task.CompletedTask;
+        }, Cancel);
+
+        Assert.Equal([1, 4, 4], asked.Order());
+        // The first is not there, and the second came short.
+        Assert.Equal(wanted.Skip(2).Select(digest => digest.Hash).Order(), got.Select(one => one.Digest.Hash).Order());
+        Assert.All(got, one => Assert.Equal(one.Digest, Digest.Of(one.Bytes)));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -56,6 +56,7 @@ internal sealed class ReapiClient : IDisposable
     private const long DefaultBatchLimit = 4L * 1024 * 1024;
     private const int PerBlobOverhead = 256;
     private const int MaxDigestsPerCall = 4096;
+    private const int ParallelBatches = 4;
     private const int MaxReconnects = 3;
 
     // The binary logarithms of the least and the most window a compressed blob may ask for, whatever its size: 8 MiB,
@@ -186,6 +187,42 @@ internal sealed class ReapiClient : IDisposable
     {
         using var bytes = new MemoryStream();
         return await ReadAsync(digest, bytes, cancel).ConfigureAwait(false) ? bytes.ToArray() : null;
+    }
+
+    /// <summary>
+    /// Gives <paramref name="take"/> those of <paramref name="digests"/> that fit into batches, several at once. What the
+    /// server lacks or refuses is left out, as are large blobs: whoever needs one asks for it alone and is told why.
+    /// </summary>
+    public async Task ReadSmallAsync(IEnumerable<Digest> digests, Func<Digest, byte[], CancellationToken, Task> take, CancellationToken cancel)
+    {
+        ArgumentNullException.ThrowIfNull(digests);
+        ArgumentNullException.ThrowIfNull(take);
+        var limit = await BatchLimitAsync(cancel).ConfigureAwait(false);
+        var batches = new List<HashSet<Digest>>();
+        var total = limit;
+        foreach (var digest in digests.Where(digest => digest.Size > 0 && digest.Size + PerBlobOverhead <= limit).Distinct())
+        {
+            if (total + digest.Size + PerBlobOverhead > limit)
+            {
+                batches.Add([]);
+                total = 0;
+            }
+
+            batches[^1].Add(digest);
+            total += digest.Size + PerBlobOverhead;
+        }
+
+        await Parallel.ForEachAsync(batches, new ParallelOptions { MaxDegreeOfParallelism = ParallelBatches, CancellationToken = cancel }, async (batch, stop) =>
+        {
+            foreach (var response in (await BatchReadAsync(batch, stop).ConfigureAwait(false)).Responses)
+            {
+                if (response.Digest is not null && response.Status is null or { Code: 0 } && Digest.From(response.Digest) is var digest &&
+                    batch.Remove(digest) && response.Data.Length == digest.Size)
+                {
+                    await take(digest, response.Data.ToByteArray(), stop).ConfigureAwait(false);
+                }
+            }
+        }).ConfigureAwait(false);
     }
 
     /// <summary>Writes the bytes of <paramref name="digest"/> to <paramref name="destination"/>; false when the CAS lacks it.</summary>
@@ -375,12 +412,16 @@ internal sealed class ReapiClient : IDisposable
         }
     }
 
-    private async Task<byte[]?> BatchReadAsync(Digest digest, CancellationToken cancel)
+    private Task<Re.BatchReadBlobsResponse> BatchReadAsync(IEnumerable<Digest> digests, CancellationToken cancel)
     {
         var request = new Re.BatchReadBlobsRequest { InstanceName = Instance };
-        request.Digests.Add(digest.ToMessage());
-        var reply = await GrpcChannel.CallAsync("BatchReadBlobs",
-            () => _cas.BatchReadBlobsAsync(request, Unary(cancel)).ResponseAsync, cancel).ConfigureAwait(false);
+        request.Digests.AddRange(digests.Select(digest => digest.ToMessage()));
+        return GrpcChannel.CallAsync("BatchReadBlobs", () => _cas.BatchReadBlobsAsync(request, Unary(cancel)).ResponseAsync, cancel);
+    }
+
+    private async Task<byte[]?> BatchReadAsync(Digest digest, CancellationToken cancel)
+    {
+        var reply = await BatchReadAsync([digest], cancel).ConfigureAwait(false);
         foreach (var response in reply.Responses)
         {
             if (response.Digest is null || Digest.From(response.Digest) != digest)

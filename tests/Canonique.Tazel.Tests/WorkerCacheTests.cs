@@ -10,7 +10,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Reapi;
 using Canonique.Tazel.Worker;
+using Google.Protobuf;
 using Xunit;
+using Re = Build.Bazel.Remote.Execution.V2;
 
 namespace Canonique.Tazel.Tests;
 
@@ -76,6 +78,147 @@ public sealed class WorkerCacheTests : IDisposable
         Assert.Equal(_ferme[digest], await next.ReadAsync(digest, Cancel));
         Assert.Equal(1, _fetched);
         Assert.Equal([digest.Hash], Directory.EnumerateFiles(Kept).Select(Path.GetFileName));
+    }
+
+    private readonly ConcurrentQueue<int> _batches = new();
+    private Task _batchGate = Task.CompletedTask;
+
+    private InputCache OpenWithBatches(long max = 1 << 20, long minFree = 0) => new(Kept, max, new DiskSpace(minFree, _free), async (digest, to, cancel) =>
+    {
+        Interlocked.Increment(ref _fetched);
+        await to.WriteAsync(_ferme[digest], cancel);
+        return true;
+    }, async (digests, keep, cancel) =>
+    {
+        _batches.Enqueue(digests.Count);
+        await _batchGate.WaitAsync(cancel);
+        await Parallel.ForEachAsync(digests, cancel, async (digest, stop) => await keep(digest, _ferme[digest], stop));
+    });
+
+    [Fact]
+    public async Task ManyBlobsAreFetchedTogether()
+    {
+        var all = Enumerable.Range(1, 30).Select(i => Add((byte)i, 1000)).ToList();
+        using var cache = OpenWithBatches();
+        await CopyAsync(cache, all[0]);
+        await cache.FetchAheadAsync([.. all, .. all, Digest.Empty], Cancel);
+        // One alone, or none, is no batch.
+        await cache.FetchAheadAsync(all, Cancel);
+        await cache.FetchAheadAsync([Add(200, 10)], Cancel);
+        Assert.Equal((30_000, 1), (cache.Bytes, _fetched));
+        Assert.Equal([29], _batches);
+
+        Assert.All(await Task.WhenAll(all.Select(digest => CopyAsync(cache, digest))), copy => Assert.Equal(1000, copy.Length));
+        Assert.Equal(1, _fetched);
+        Assert.Equal(all.Select(digest => digest.Hash).Order(), Directory.EnumerateFiles(Kept).Select(Path.GetFileName).Order());
+    }
+
+    [Fact]
+    public async Task WhatWouldPushItselfOutIsNotFetchedAhead()
+    {
+        using var cache = OpenWithBatches(max: 3000);
+        await cache.FetchAheadAsync([Add(1, 1000), Add(2, 1000)], Cancel);
+        Assert.Empty(_batches);
+        await cache.FetchAheadAsync([Add(1, 1000), Add(3, 500)], Cancel);
+        Assert.Equal(1500, cache.Bytes);
+        Assert.Equal([2], _batches);
+    }
+
+    [Fact]
+    public async Task LargeBlobsDoNotKeepSmallOnesFromComingTogether()
+    {
+        using var cache = OpenWithBatches(max: 16 << 20);
+        var (large, one, two) = (Add(1, 5 << 20), Add(2, 10), Add(3, 10));
+        // A size no file has, as a client may write it.
+        await cache.FetchAheadAsync([new Digest(large.Hash, long.MaxValue), large, new Digest(one.Hash, long.MaxValue), one, two], Cancel);
+        Assert.Equal([2], _batches);
+        Assert.Equal(20, cache.Bytes);
+    }
+
+    [Fact]
+    public async Task WhatIsComingInABatchIsNotFetchedAgain()
+    {
+        // Every task that uses it has ended before it is disposed.
+        var cache = OpenWithBatches();
+        var all = Enumerable.Range(1, 10).Select(i => Add((byte)i, 1000)).ToList();
+        var open = new TaskCompletionSource();
+        _batchGate = open.Task;
+        var first = cache.FetchAheadAsync(all, Cancel);
+        var second = cache.FetchAheadAsync(all, Cancel);
+        var copy = CopyAsync(cache, all[3]);
+        open.SetResult();
+        await Task.WhenAll(first, second, copy);
+        Assert.Equal(_ferme[all[3]], await copy);
+        Assert.Equal((10_000, 0), (cache.Bytes, _fetched));
+        Assert.Equal(10, _batches.Sum());
+        cache.Dispose();
+    }
+
+    [Fact]
+    public async Task WhoWaitsForABatchThatBreaksOffFetchesAlone()
+    {
+        // Every task that uses it has ended before it is disposed.
+        var cache = OpenWithBatches();
+        var all = Enumerable.Range(1, 3).Select(i => Add((byte)i, 1000)).ToList();
+        _batchGate = new TaskCompletionSource().Task;
+        using var stop = new CancellationTokenSource();
+        var batch = cache.FetchAheadAsync(all, stop.Token);
+        var copy = CopyAsync(cache, all[0]);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => batch);
+        Assert.Equal(_ferme[all[0]], await copy);
+        Assert.Equal((1000, 1), (cache.Bytes, _fetched));
+        cache.Dispose();
+    }
+
+    [Fact]
+    public async Task ABatchThatBringsSomethingElseIsNotKept()
+    {
+        var (good, bad) = (Add(1, 1000), Add(2, 1000));
+        var right = _ferme[bad];
+        _ferme[bad] = new byte[1000];
+        using var cache = OpenWithBatches();
+        await cache.FetchAheadAsync([good, bad], Cancel);
+        Assert.Equal([good.Hash], Directory.EnumerateFiles(Kept).Select(Path.GetFileName));
+        _ferme[bad] = right;
+        Assert.Equal(right, await CopyAsync(cache, bad));
+        Assert.Equal(1, _fetched);
+    }
+
+    [Fact]
+    public async Task ABatchDoesNotFillTheDisk()
+    {
+        _free = () => 1000;
+        using var cache = OpenWithBatches(minFree: 500);
+        var error = await Assert.ThrowsAsync<ActionException>(() => cache.FetchAheadAsync([Add(1, 600), Add(2, 600)], Cancel));
+        Assert.Equal(GrpcStatusCode.ResourceExhausted, error.Code);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Kept));
+    }
+
+    [Fact]
+    public async Task ATreeComesInFewCalls()
+    {
+        Digest Store(Google.Protobuf.IMessage message)
+        {
+            var bytes = message.ToByteArray();
+            _ferme[Digest.Of(bytes)] = bytes;
+            return Digest.Of(bytes);
+        }
+
+        var root = new Re.Directory();
+        for (var i = 0; i < 20; i++)
+        {
+            var directory = new Re.Directory { Files = { new Re.FileNode { Name = "f", Digest = Add((byte)(i + 1), 100 + i).ToMessage() } } };
+            root.Directories.Add(new Re.DirectoryNode { Name = $"d{i:00}", Digest = Store(directory).ToMessage() });
+        }
+
+        using var cache = OpenWithBatches();
+        var to = Directory.CreateDirectory(Path.Combine(_root, "tree")).FullName;
+        await ActionDirectory.LayOutAsync(cache, Store(root), to, new ActionLimits(100, 1 << 20, 0), Cancel);
+        Assert.Equal(119, (await File.ReadAllBytesAsync(Path.Combine(to, "d19", "f"), Cancel)).Length);
+        // The root alone, then its directories, then the files.
+        Assert.Equal(1, _fetched);
+        Assert.Equal([20, 20], _batches);
     }
 
     [Fact]
