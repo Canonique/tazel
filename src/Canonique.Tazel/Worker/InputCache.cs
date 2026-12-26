@@ -42,6 +42,8 @@ internal sealed class InputCache : IInputSource, IDisposable
     private long _bytes;
     private long _arriving;
     private long _partials;
+    private Func<long> _bytesBeside = () => 0;
+    private Func<bool> _removeBeside = () => false;
 
     /// <summary>Opens the cache, with what an earlier worker left in it.</summary>
     /// <param name="directory">Where it is; no other worker may use it at the same time.</param>
@@ -67,6 +69,14 @@ internal sealed class InputCache : IInputSource, IDisposable
         }
 
         Trim();
+    }
+
+    /// <summary>What is kept beside the blobs, and counts towards the same bytes and the same disk.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    public void KeepBeside(KeptTrees trees)
+    {
+        ArgumentNullException.ThrowIfNull(trees);
+        (_bytesBeside, _removeBeside) = (() => trees.Bytes, trees.RemoveOldest);
     }
 
     /// <summary>The bytes it holds.</summary>
@@ -301,7 +311,9 @@ internal sealed class InputCache : IInputSource, IDisposable
     {
         lock (_lock)
         {
-            RemoveWhile(() => _bytes > _maxBytes);
+            // Asked once: removing blobs does not change it.
+            var beside = _bytesBeside();
+            RemoveWhile(() => _bytes + beside > _maxBytes);
         }
     }
 
@@ -311,9 +323,13 @@ internal sealed class InputCache : IInputSource, IDisposable
         lock (_lock)
         {
             RemoveWhile(() => !_disk.HasRoomFor(_arriving + bytes));
-            if (!_disk.HasRoomFor(_arriving + bytes))
+            while (!_disk.HasRoomFor(_arriving + bytes))
             {
-                throw _disk.Full();
+                // Toolchains last: each saves more time than any blob.
+                if (!_removeBeside())
+                {
+                    throw _disk.Full();
+                }
             }
 
             _arriving += bytes;

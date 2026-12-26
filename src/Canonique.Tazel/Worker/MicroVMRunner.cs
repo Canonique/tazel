@@ -27,8 +27,13 @@ internal sealed class MicroVMRunner(MicroVMFiles files, MicroVMSize size) : IAct
     {
         ArgumentNullException.ThrowIfNull(command);
         var working = command.Working.Length == 0 ? GuestDirectory : $"{GuestDirectory}/{command.Working}";
-        var sandbox = await Sandbox.StartAsync(files, [new(command.Directory, ReadOnly: false) { GuestPath = GuestDirectory }], size, cancel)
-            .ConfigureAwait(false);
+        // The guest mounts them in this order, so what is kept comes to lie in the directory of the action.
+        SharedDirectory[] shares =
+        [
+            new(command.Directory, ReadOnly: false) { GuestPath = GuestDirectory },
+            .. command.Kept.Select(kept => new SharedDirectory(kept.Tree.Path, ReadOnly: true) { GuestPath = $"{GuestDirectory}/{kept.At}" }),
+        ];
+        var sandbox = await Sandbox.StartAsync(files, shares, size, cancel).ConfigureAwait(false);
         await using (sandbox.ConfigureAwait(false))
         {
             return await sandbox.RunAsync([ProgramOf(command.Arguments[0], working), .. command.Arguments.Skip(1)], command.Environment, working, output, errors, cancel).ConfigureAwait(false);

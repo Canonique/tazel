@@ -284,8 +284,10 @@ public sealed class RemoteToolchainTests : IDisposable
         var roomy = new DiskSpace(0, () => long.MaxValue);
         using var inputs = new InputCache(Path.Combine(_root, "inputs"), 1 << 24, roomy, client.ReadAsync);
         var runner = new WorkerTests.Runner();
+        var limits = new ActionLimits(1000, 1 << 22, 1 << 22);
+        using var trees = new KeptTrees(Path.Combine(_root, "trees"), 1 << 22, limits, roomy, inputs);
         var executor = new ActionExecutor(inputs, client.UploadAsync, runner, Directory.CreateDirectory(Path.Combine(_root, "scratch")).FullName,
-            new ActionLimits(1000, 1 << 22, 1 << 22), roomy, TimeProvider.System);
+            limits, roomy, TimeProvider.System, trees);
         var connected = new TaskCompletionSource();
         using var stop = new CancellationTokenSource();
         var worker = new WorkerSession(channel, new WorkerOffer("w1", 2, [new("OSFamily", "linux"), new("ISA", Host.Platform.Cpu == Cpu.Amd64 ? "x86-64" : "aarch64")]),
@@ -306,6 +308,7 @@ public sealed class RemoteToolchainTests : IDisposable
             Assert.True(status == 0, output);
             Assert.Contains("Compiling //:a a.c (remote", output, StringComparison.Ordinal);
             Assert.Equal(3, runner.Started);
+            Assert.Single(Directory.GetDirectories(Path.Combine(_root, "trees")));
             // The library is in the directory of its package and in that of its action.
             string Made() => Assert.Single(Directory.GetFiles(module.Root, "liba.a", SearchOption.AllDirectories).Select(File.ReadAllText).Distinct());
             var made = Made();

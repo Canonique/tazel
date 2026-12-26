@@ -53,7 +53,7 @@ public sealed class WorkerDirectoryTests : IDisposable
     private Re.FileNode FileNode(string name, string content, bool executable = false) =>
         new() { Name = name, Digest = _source.Add(Encoding.UTF8.GetBytes(content)), IsExecutable = executable };
 
-    private Task LayOutAsync(Re.Directory root, ActionLimits? limits = null) =>
+    private Task<TreeSize> LayOutAsync(Re.Directory root, ActionLimits? limits = null) =>
         ActionDirectory.LayOutAsync(_source, Digest.From(_source.Add(root)), _root, limits ?? Limits, Cancel);
 
     private Task<CollectedOutputs> CollectAsync(params string[] outputs) => ActionDirectory.CollectAsync(_root, _root, outputs, Limits, Cancel);
@@ -62,7 +62,7 @@ public sealed class WorkerDirectoryTests : IDisposable
 
     private static async Task<ActionException> RefusedAsync(Func<Task> action, GrpcStatusCode code, string said)
     {
-        var error = await Assert.ThrowsAsync<ActionException>(action);
+        var error = await Assert.ThrowsAnyAsync<ActionException>(action);
         Assert.Equal(code, error.Code);
         Assert.Contains(said, error.Message, StringComparison.Ordinal);
         return error;
