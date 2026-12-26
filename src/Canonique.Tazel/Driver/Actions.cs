@@ -101,7 +101,7 @@ internal sealed class BuildAction
     /// <summary>The digest of what the action is apart from its files: command, directory and environment.</summary>
     public string Key => _key ??= MakeKey();
 
-    // What it is made of is set once; a build asks for it several times.
+    // What it is made of is set once and is read-only (Planner.ActionEnvironment); a build asks for it several times.
     private string? _key;
 
     private string MakeKey()
