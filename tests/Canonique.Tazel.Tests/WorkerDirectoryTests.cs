@@ -171,6 +171,9 @@ public sealed class WorkerDirectoryTests : IDisposable
         var twice = new Re.FileNode { Name = "b", Digest = file.Digest };
         await RefusedAsync(() => LayOutAsync(new Re.Directory { Files = { file, twice } }, Limits with { MaxInputBytes = 1000 }),
             GrpcStatusCode.InvalidArgument, "more than 1000 bytes");
+        // A size a client made up, which no sum can hold.
+        var endless = new Re.FileNode { Name = "b", Digest = new Re.Digest { Hash = file.Digest.Hash, SizeBytes = long.MaxValue } };
+        await RefusedAsync(() => LayOutAsync(new Re.Directory { Files = { file, endless } }), GrpcStatusCode.InvalidArgument, "bytes");
         Assert.Empty(Directory.GetFileSystemEntries(_root));
     }
 

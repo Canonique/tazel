@@ -81,6 +81,7 @@ public sealed class WorkerCacheTests : IDisposable
     }
 
     private readonly ConcurrentQueue<int> _batches = new();
+    private Task _batchGate = Task.CompletedTask;
 
     private InputCache OpenWithBatches(long max = 1 << 20, long minFree = 0) => new(Kept, max, new DiskSpace(minFree, _free), async (digest, to, cancel) =>
     {
@@ -90,6 +91,7 @@ public sealed class WorkerCacheTests : IDisposable
     }, async (digests, keep, cancel) =>
     {
         _batches.Enqueue(digests.Count);
+        await _batchGate.WaitAsync(cancel);
         await Parallel.ForEachAsync(digests, cancel, async (digest, stop) => await keep(digest, _ferme[digest], stop));
     });
 
@@ -120,6 +122,53 @@ public sealed class WorkerCacheTests : IDisposable
         await cache.FetchAheadAsync([Add(1, 1000), Add(3, 500)], Cancel);
         Assert.Equal(1500, cache.Bytes);
         Assert.Equal([2], _batches);
+    }
+
+    [Fact]
+    public async Task LargeBlobsDoNotKeepSmallOnesFromComingTogether()
+    {
+        using var cache = OpenWithBatches(max: 16 << 20);
+        var (large, one, two) = (Add(1, 5 << 20), Add(2, 10), Add(3, 10));
+        // A size no file has, as a client may write it.
+        await cache.FetchAheadAsync([new Digest(large.Hash, long.MaxValue), large, new Digest(one.Hash, long.MaxValue), one, two], Cancel);
+        Assert.Equal([2], _batches);
+        Assert.Equal(20, cache.Bytes);
+    }
+
+    [Fact]
+    public async Task WhatIsComingInABatchIsNotFetchedAgain()
+    {
+        // Every task that uses it has ended before it is disposed.
+        var cache = OpenWithBatches();
+        var all = Enumerable.Range(1, 10).Select(i => Add((byte)i, 1000)).ToList();
+        var open = new TaskCompletionSource();
+        _batchGate = open.Task;
+        var first = cache.FetchAheadAsync(all, Cancel);
+        var second = cache.FetchAheadAsync(all, Cancel);
+        var copy = CopyAsync(cache, all[3]);
+        open.SetResult();
+        await Task.WhenAll(first, second, copy);
+        Assert.Equal(_ferme[all[3]], await copy);
+        Assert.Equal((10_000, 0), (cache.Bytes, _fetched));
+        Assert.Equal(10, _batches.Sum());
+        cache.Dispose();
+    }
+
+    [Fact]
+    public async Task WhoWaitsForABatchThatBreaksOffFetchesAlone()
+    {
+        // Every task that uses it has ended before it is disposed.
+        var cache = OpenWithBatches();
+        var all = Enumerable.Range(1, 3).Select(i => Add((byte)i, 1000)).ToList();
+        _batchGate = new TaskCompletionSource().Task;
+        using var stop = new CancellationTokenSource();
+        var batch = cache.FetchAheadAsync(all, stop.Token);
+        var copy = CopyAsync(cache, all[0]);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => batch);
+        Assert.Equal(_ferme[all[0]], await copy);
+        Assert.Equal((1000, 1), (cache.Bytes, _fetched));
+        cache.Dispose();
     }
 
     [Fact]

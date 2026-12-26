@@ -33,6 +33,8 @@ internal sealed class InputCache : IInputSource, IDisposable
     private const int BufferSize = 128 * 1024;
     private const string PartialSuffix = ".partial";
     private const int MaxAttempts = 3;
+    // Larger ones travel alone in any case.
+    private const long MaxSmallBytes = 4 << 20;
 
     private readonly string _directory;
     private readonly long _maxBytes;
@@ -131,16 +133,69 @@ internal sealed class InputCache : IInputSource, IDisposable
             return;
         }
 
-        List<Digest> missing;
-        lock (_lock)
+        // As many as fit into half of what is kept: of more, the first would be gone before they are needed.
+        var missing = new List<Digest>();
+        long bytes = 0;
+        foreach (var digest in digests.Where(digest => digest.Size is > 0 and <= MaxSmallBytes).Distinct())
         {
-            missing = [.. digests.Where(digest => digest.Size > 0 && !_known.ContainsKey(digest) && !_fetching.ContainsKey(digest)).Distinct()];
+            if (bytes + digest.Size > _maxBytes / 2)
+            {
+                break;
+            }
+
+            lock (_lock)
+            {
+                if (_known.ContainsKey(digest))
+                {
+                    continue;
+                }
+            }
+
+            missing.Add(digest);
+            bytes += digest.Size;
         }
 
-        // One is fetched as fast when it is needed, and of too many the first would be gone before they are.
-        if (missing.Count > 1 && missing.Sum(digest => digest.Size) <= _maxBytes / 2)
+        // One is fetched as fast when it is needed.
+        if (missing.Count < 2)
         {
-            await _fetchMany(missing, KeepAsync, cancel).ConfigureAwait(false);
+            return;
+        }
+
+        // Whoever needs one of them meanwhile waits for it here, and does not fetch it too.
+        var coming = new ConcurrentDictionary<Digest, TaskCompletionSource>();
+        try
+        {
+            foreach (var digest in missing)
+            {
+                var came = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (_fetching.TryAdd(digest, new Lazy<Task>(came.Task)))
+                {
+                    coming[digest] = came;
+                }
+            }
+
+            await _fetchMany([.. coming.Keys], async (digest, blob, stop) =>
+            {
+                await KeepAsync(digest, blob, stop).ConfigureAwait(false);
+                Done(digest);
+            }, cancel).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Those that did not come: who waits finds no file, and asks for it alone.
+            foreach (var digest in coming.Keys)
+            {
+                Done(digest);
+            }
+        }
+
+        void Done(Digest digest)
+        {
+            if (coming.TryRemove(digest, out var came))
+            {
+                _fetching.TryRemove(digest, out _);
+                came.SetResult();
+            }
         }
     }
 

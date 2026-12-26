@@ -52,7 +52,15 @@ public sealed class WorkerKeptTreesTests : IDisposable
 
         public void Lose(Digest digest) => _blobs.TryRemove(digest, out _);
 
+        public Action Ahead = () => { };
+
         public Task<byte[]> ReadAsync(Digest digest, CancellationToken cancel) => Task.FromResult(_blobs[digest]);
+
+        public Task FetchAheadAsync(IEnumerable<Digest> digests, CancellationToken cancel)
+        {
+            Ahead();
+            return Task.CompletedTask;
+        }
 
         public async Task CopyToAsync(Digest digest, string path, CancellationToken cancel)
         {
@@ -248,6 +256,19 @@ public sealed class WorkerKeptTreesTests : IDisposable
         Assert.All(_ran, ran => Assert.Equal($".tazel-toolchains/{Name}", Assert.Single(ran.Kept).At));
         // Let go of after the action.
         Assert.True(trees.RemoveOldest());
+    }
+
+    [Fact]
+    public async Task ATreeIsHeldBeforeOtherInputsAreFetched()
+    {
+        using var trees = Open();
+        var (tree, file) = Toolchain("one");
+        Assert.Equal(GrpcStatusCode.Ok, (await ExecuteAsync(trees, [(Name, tree)])).Status.Code);
+        // As on a short disk, where what is fetched ahead takes the room of trees.
+        var removed = 0;
+        _source.Ahead = () => removed += trees.RemoveOldest() ? 1 : 0;
+        Assert.Equal(GrpcStatusCode.Ok, (await ExecuteAsync(trees, [(Name, tree)])).Status.Code);
+        Assert.Equal((0, 1), (removed, _source.Copies[file]));
     }
 
     [Theory]

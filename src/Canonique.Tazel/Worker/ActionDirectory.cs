@@ -128,17 +128,20 @@ internal static partial class ActionDirectory
         // Counted before anything is made: a few small messages can name one another into a tree without end.
         void Count(int moreEntries, long moreBytes)
         {
-            entries = checked(entries + moreEntries);
-            if (entries > limits.MaxEntries)
+            if (moreEntries > limits.MaxEntries - entries)
             {
                 throw Invalid($"the inputs are more than {limits.MaxEntries} files and directories");
             }
 
-            bytes = checked(bytes + moreBytes + (moreEntries * limits.BytesPerInput));
-            if (bytes > limits.MaxInputBytes)
+            entries += moreEntries;
+            // By what is left: a client may name any size, and a sum of two could be too large for a number.
+            if (moreEntries * limits.BytesPerInput > limits.MaxInputBytes - bytes ||
+                moreBytes > limits.MaxInputBytes - bytes - (moreEntries * limits.BytesPerInput))
             {
                 throw new InputsTooLargeException(limits.MaxInputBytes);
             }
+
+            bytes += moreBytes + (moreEntries * limits.BytesPerInput);
         }
 
         async Task PlaceAsync(Digest digest, string at, int depth, bool toolchains = false)
@@ -179,8 +182,25 @@ internal static partial class ActionDirectory
                 File.CreateSymbolicLink(PathOf(link.Name), link.Target);
             }
 
-            await source.FetchAheadAsync(message.Directories.Select(child => DigestOf(child.Digest)), cancel).ConfigureAwait(false);
-            foreach (var child in message.Directories)
+            // The kept trees first: what is fetched ahead may push out one that nobody holds yet.
+            var holds = kept is not null && depth == 0;
+            foreach (var child in message.Directories.Where(child => holds && child.Name == KeptInputs.Directory))
+            {
+                await PlaceChildAsync(child).ConfigureAwait(false);
+            }
+
+            var others = message.Directories.Where(child => !holds || child.Name != KeptInputs.Directory).ToList();
+            if (!toolchains)
+            {
+                await source.FetchAheadAsync(others.Select(child => DigestOf(child.Digest)), cancel).ConfigureAwait(false);
+            }
+
+            foreach (var child in others)
+            {
+                await PlaceChildAsync(child).ConfigureAwait(false);
+            }
+
+            async Task PlaceChildAsync(Re.DirectoryNode child)
             {
                 var path = PathOf(child.Name);
                 Directory.CreateDirectory(path);
@@ -188,10 +208,10 @@ internal static partial class ActionDirectory
                 if (toolchains && await kept!.TakeAsync(child.Name, tree, cancel).ConfigureAwait(false) is { } laidOut)
                 {
                     Count(laidOut.Size.Entries, laidOut.Size.Bytes);
-                    continue;
+                    return;
                 }
 
-                await PlaceAsync(tree, path, depth + 1, kept is not null && depth == 0 && child.Name == KeptInputs.Directory).ConfigureAwait(false);
+                await PlaceAsync(tree, path, depth + 1, holds && child.Name == KeptInputs.Directory).ConfigureAwait(false);
             }
         }
 
