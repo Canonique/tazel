@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -11,12 +13,15 @@ using System.Threading.Tasks;
 namespace Canonique.Tazel.Daemon;
 
 /// <summary>Persistent .NET background daemon listening on a user-private Unix domain socket.</summary>
-internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
+internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVersion, DaemonCommandRunner? command = null) : IDisposable
 {
     private readonly DateTimeOffset _startedUtc = DateTimeOffset.UtcNow;
     private DateTimeOffset _lastActivityUtc = DateTimeOffset.UtcNow;
 
     internal string? ActiveCommand { get; set; }
+
+    /// <inheritdoc/>
+    public void Dispose() => _turn.Dispose();
 
     /// <summary>Runs the daemon listener until shutdown, idle timeout, cancellation, or executable removal.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks", Justification = "monitor is awaited in finally before stop is disposed.")]
@@ -37,6 +42,7 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
 
         var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         Task? monitor = null;
+        var clients = new List<Task>();
         try
         {
             monitor = MonitorLifetimeAsync(stop);
@@ -52,11 +58,15 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
                     break;
                 }
 
-                await HandleClientAsync(client, stop).ConfigureAwait(false);
+                // Each client on its own: status and shutdown have to work while a command runs.
+                clients.RemoveAll(task => task.IsCompleted);
+                clients.Add(HandleClientAsync(client, stop));
             }
         }
         finally
         {
+            // A graceful end lets the running command finish; the client's limit for that is a minute.
+            await Task.WhenAll(clients).ConfigureAwait(false);
             await stop.CancelAsync().ConfigureAwait(false);
             if (monitor is not null)
             {
@@ -92,7 +102,7 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
                 var stream = new NetworkStream(client, ownsSocket: false);
                 await using (stream.ConfigureAwait(false))
                 {
-                    var request = await DaemonProtocol.ReadAsync<DaemonRequest>(stream, cancel).ConfigureAwait(false);
+                    var (request, rest) = await DaemonProtocol.ReadWithRestAsync<DaemonRequest>(stream, cancel).ConfigureAwait(false);
                     _lastActivityUtc = DateTimeOffset.UtcNow;
                     if (request is null || request.Version != DaemonProtocol.ProtocolVersion)
                     {
@@ -105,6 +115,12 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
                     {
                         await DaemonProtocol.WriteAsync(stream, BuildReply(ok: true, "shutting down"), cancel).ConfigureAwait(false);
                         await stop.CancelAsync().ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (string.Equals(request.Kind, DaemonRequest.Run, StringComparison.Ordinal))
+                    {
+                        await RunCommandAsync(stream, request, rest, stop.Token).ConfigureAwait(false);
                         return;
                     }
 
@@ -146,7 +162,7 @@ internal sealed class DaemonServer(DaemonConfig config, Version tazelVersion)
                 return;
             }
 
-            if (config.IdleMinutes > 0 && DateTimeOffset.UtcNow - _lastActivityUtc >= TimeSpan.FromMinutes(config.IdleMinutes))
+            if (ActiveCommand is null && config.IdleMinutes > 0 && DateTimeOffset.UtcNow - _lastActivityUtc >= TimeSpan.FromMinutes(config.IdleMinutes))
             {
                 await stop.CancelAsync().ConfigureAwait(false);
                 return;

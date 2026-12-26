@@ -1,0 +1,227 @@
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Buffers.Binary;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Canonique.Tazel.Daemon;
+
+/// <summary>Runs one command line in this process and returns its exit status.</summary>
+/// <exception cref="DaemonDeclinedException">The command has to run in the client, and nothing was done.</exception>
+internal delegate Task<int> DaemonCommandRunner(
+    string[] arguments, string directory, TextWriter output, DaemonTerminal terminal, CancellationToken cancel);
+
+/// <summary>The daemon does not run a command; the client does.</summary>
+internal sealed class DaemonDeclinedException : Exception
+{
+    /// <summary>Creates it without a reason.</summary>
+    public DaemonDeclinedException()
+    {
+    }
+
+    /// <summary>Creates it with the reason, for the log.</summary>
+    public DaemonDeclinedException(string message)
+        : base(message)
+    {
+    }
+
+    /// <summary>Creates it with the reason and its cause.</summary>
+    public DaemonDeclinedException(string message, Exception inner)
+        : base(message, inner)
+    {
+    }
+}
+
+/// <content>Commands: one at a time, each with the environment and the directory of its client.</content>
+internal sealed partial class DaemonServer
+{
+    private readonly SemaphoreSlim _turn = new(1, 1);
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks",
+        Justification = "The watch is awaited in finally, before what it uses is disposed.")]
+    private async Task RunCommandAsync(NetworkStream client, DaemonRequest request, byte[] rest, CancellationToken ending)
+    {
+        var gate = new System.Threading.Lock();
+        if (command is null || request is not { Arguments: { } arguments, Directory: { } directory, Environment: { } environment, Terminal: { } terminal } ||
+            !string.Equals(request.AssemblyMvid, config.AssemblyMvid, StringComparison.Ordinal))
+        {
+            Send(client, gate, DaemonFrameKind.Declined, []);
+            return;
+        }
+
+        // Not the token of the daemon: a graceful end waits for the command that runs, and only for that one.
+        using var cancel = new CancellationTokenSource();
+        if (Array.IndexOf(rest, DaemonRunner.CancelByte) >= 0)
+        {
+            await cancel.CancelAsync().ConfigureAwait(false);
+        }
+
+        using var ended = new CancellationTokenSource();
+        var watch = WatchClientAsync(client, cancel, ended.Token);
+        try
+        {
+            if (!await _turn.WaitAsync(0, CancellationToken.None).ConfigureAwait(false))
+            {
+                Send(client, gate, DaemonFrameKind.Waiting, []);
+                using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token, ending);
+                try
+                {
+                    await _turn.WaitAsync(waiting.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+                {
+                    Send(client, gate, DaemonFrameKind.Declined, []);
+                    return;
+                }
+            }
+
+            try
+            {
+                if (ending.IsCancellationRequested)
+                {
+                    Send(client, gate, DaemonFrameKind.Declined, []);
+                    return;
+                }
+
+                ActiveCommand = "tazel " + string.Join(' ', arguments);
+                await ExecuteAsync(client, gate, arguments, directory, environment, terminal, cancel.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                ActiveCommand = null;
+                _lastActivityUtc = DateTimeOffset.UtcNow;
+                _turn.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            SendExit(client, gate, 130);
+        }
+        finally
+        {
+            await ended.CancelAsync().ConfigureAwait(false);
+            await watch.ConfigureAwait(false);
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A fault in one command ends that command, as it would end its process, and not the daemon.")]
+    private async Task ExecuteAsync(
+        NetworkStream client, System.Threading.Lock gate, string[] arguments, string directory, Dictionary<string, string> environment,
+        DaemonTerminal terminal, CancellationToken cancel)
+    {
+        try
+        {
+            Become(directory, environment);
+            Send(client, gate, DaemonFrameKind.Accepted, []);
+            var frames = new DaemonFrameStream(client, DaemonFrameKind.Output, gate);
+            var output = new StreamWriter(frames, new UTF8Encoding(false)) { AutoFlush = true, NewLine = Environment.NewLine };
+            int status;
+            await using (output.ConfigureAwait(false))
+            {
+                status = await command!(arguments, directory, output, terminal, cancel).ConfigureAwait(false);
+            }
+
+            SendExit(client, gate, status);
+        }
+        catch (DaemonDeclinedException)
+        {
+            Send(client, gate, DaemonFrameKind.Declined, []);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Send(client, gate, DaemonFrameKind.Error, Encoding.UTF8.GetBytes($"Unhandled exception. {error}\n"));
+            SendExit(client, gate, 1);
+        }
+        finally
+        {
+            // So that the daemon does not keep a directory from being removed.
+            Directory.SetCurrentDirectory(config.DirectoryPath);
+        }
+    }
+
+    /// <summary>
+    /// Takes the client's directory and environment as this process's own: project files, tools and Tazel itself then
+    /// see what they would see in the client.
+    /// </summary>
+    private static void Become(string directory, Dictionary<string, string> environment)
+    {
+        try
+        {
+            Directory.SetCurrentDirectory(directory);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            throw new DaemonDeclinedException("the daemon cannot enter the directory", error);
+        }
+
+        foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        {
+            var name = (string)entry.Key;
+            if (!environment.ContainsKey(name))
+            {
+                Environment.SetEnvironmentVariable(name, null);
+            }
+        }
+
+        foreach (var (name, value) in environment)
+        {
+            Environment.SetEnvironmentVariable(name, value);
+        }
+    }
+
+    /// <summary>Cancels the command when the client asks for it or goes away.</summary>
+    private static async Task WatchClientAsync(NetworkStream client, CancellationTokenSource cancel, CancellationToken ended)
+    {
+        var buffer = new byte[1];
+        try
+        {
+            while (await client.ReadAsync(buffer, ended).ConfigureAwait(false) > 0)
+            {
+                if (buffer[0] == DaemonRunner.CancelByte)
+                {
+                    await cancel.CancelAsync().ConfigureAwait(false);
+                }
+            }
+
+            await cancel.CancelAsync().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // The command ended first.
+        }
+        catch (Exception error) when (error is IOException or SocketException)
+        {
+            await cancel.CancelAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static void SendExit(NetworkStream client, System.Threading.Lock gate, int status)
+    {
+        var bytes = new byte[sizeof(int)];
+        BinaryPrimitives.WriteInt32LittleEndian(bytes, status);
+        Send(client, gate, DaemonFrameKind.Exit, bytes);
+    }
+
+    private static void Send(NetworkStream client, System.Threading.Lock gate, DaemonFrameKind kind, ReadOnlySpan<byte> payload)
+    {
+        try
+        {
+            lock (gate)
+            {
+                DaemonFrames.Write(client, kind, payload);
+            }
+        }
+        catch (IOException)
+        {
+            // The client is gone.
+        }
+    }
+}

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -160,10 +161,13 @@ internal static class DaemonClient
         var start = BuildStartInfo(config);
         start.UseShellExecute = false;
         start.CreateNoWindow = true;
-        start.RedirectStandardInput = false;
-        start.RedirectStandardOutput = false;
-        start.RedirectStandardError = false;
+        // Pipes that end with this process, not its own streams: the .NET runtime keeps copies of what it was started
+        // with before any code of the daemon runs, and a reader of this command's output would wait for the daemon.
+        start.RedirectStandardInput = true;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
         start.Environment["DOTNET_GCHeapHardLimit"] = config.MaxHeapBytes.ToString("X", CultureInfo.InvariantCulture);
+        DaemonDetach.KeepOwnStreams();
         return Process.Start(start) ?? throw new InvalidOperationException("failed to start Tazel daemon process");
     }
 
