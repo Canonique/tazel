@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.CadreCeleste;
+using Canonique.Tazel.CadreCeleste.FocusCeleste;
 using Canonique.Tazel.Driver;
 using Xunit;
 
@@ -27,7 +28,7 @@ public sealed class WarmGraphsTests : IDisposable
         // Old enough for their stamps to be trusted.
         Write(_input, "one", TimeSpan.FromHours(1));
         Write(_output, "made of one", TimeSpan.FromHours(1));
-        WarmGraphs.On = true;
+        WarmGraphs.Turn(on: true);
     }
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -39,7 +40,7 @@ public sealed class WarmGraphsTests : IDisposable
 
     public void Dispose()
     {
-        WarmGraphs.On = false;
+        WarmGraphs.Turn(on: false);
         Directory.Delete(_state, recursive: true);
     }
 
@@ -71,7 +72,7 @@ public sealed class WarmGraphsTests : IDisposable
         Assert.NotNull(written);
 
         // Also without the daemon.
-        WarmGraphs.On = false;
+        WarmGraphs.Turn(on: false);
         graph = Open();
         Assert.True(await graph.IsCurrentAsync(Action(), Cancel));
         graph.Save();
@@ -111,6 +112,23 @@ public sealed class WarmGraphsTests : IDisposable
 
         await File.WriteAllTextAsync(GraphFile, "no graph at all", Cancel);
         Assert.Null(CadreCelesteStore.GenerationOf(GraphFile));
+    }
+
+    [Fact]
+    public async Task AGraphThatHoldsOnlyAWorkingSetIsNotKept()
+    {
+        var graph = Open();
+        await graph.RecordAsync(Action(), Cancel);
+        graph.Save();
+
+        var focused = Open();
+        Assert.Same(graph, focused);
+        focused.Engine.ApplyFocus(WorkingSet.Parse(["elsewhere"]), _state);
+        focused.Save();
+
+        var next = Open();
+        Assert.NotSame(focused, next);
+        Assert.True(await next.IsCurrentAsync(Action(), Cancel));
     }
 
     [Fact]
@@ -159,7 +177,7 @@ public sealed class WarmGraphsTests : IDisposable
 
         Assert.Null(WarmGraphs.Take(FileOf(states[0])));
         Assert.NotNull(WarmGraphs.Take(FileOf(states[^1])));
-        WarmGraphs.On = false;
+        WarmGraphs.Turn(on: false);
         Assert.Null(WarmGraphs.Take(FileOf(states[1])));
     }
 

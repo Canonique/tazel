@@ -49,7 +49,7 @@ internal static class Program
                 DirectoryPath = Path.GetDirectoryName(socketPath) ?? Daemon.DaemonConfig.FromEnvironment().DirectoryPath,
                 MetadataPath = Path.ChangeExtension(socketPath, ".json"),
             };
-            Driver.WarmGraphs.On = true;
+            Driver.WarmGraphs.Turn(on: true);
             using var server = new Daemon.DaemonServer(config, Commands.TazelVersion, RunForClientAsync);
             return await server.RunAsync(cancel.Token).ConfigureAwait(false);
         }

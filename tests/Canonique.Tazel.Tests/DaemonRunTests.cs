@@ -428,7 +428,12 @@ public sealed class DaemonRunTests : IAsyncLifetime
     [InlineData(true, "query", "//...")]
     [InlineData(false)]
     [InlineData(false, "run", "//:app")]
-    [InlineData(false, "--color", "never", "build")]
+    [InlineData(true, "--color", "never", "build")]
+    [InlineData(true, "--quiet", "test", "//...")]
+    [InlineData(false, "--color", "never", "run", "//:app")]
+    [InlineData(false, "run", "//:app", "--", "build")]
+    [InlineData(false, "--color", "never", "run", "//:app", "--", "build")]
+    [InlineData(false, "run", "//:app", "build")]
     [InlineData(false, "build", "--dotnet-settings", "x=1")]
     [InlineData(false, "build", "--dotnet-settings=x=1")]
     public void OnlySomeCommandsAreForTheDaemon(bool expected, params string[] arguments) =>

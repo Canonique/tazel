@@ -7,6 +7,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
@@ -71,26 +72,18 @@ internal static class DaemonRunner
         }
     }
 
-    /// <summary>Whether the first word is a command that the daemon runs. Everything else is decided there.</summary>
-    /// <remarks>It reads as little as it can: this runs before every command, daemon or not.</remarks>
+    /// <summary>
+    /// Whether the daemon may take a command line. Only the daemon parses it, and declines what it does not run, so this
+    /// need not know which options take a value: <c>--color never build</c> has an option before the command.
+    /// </summary>
     internal static bool IsForDaemon(string[] arguments)
     {
-        if (arguments.Length == 0 || arguments[0] is not ("build" or "test" or "query"))
-        {
-            return false;
-        }
-
-        foreach (var argument in arguments)
-        {
-            // Settings of the runtime hold for one process and one command.
-            if (argument.StartsWith("--dotnet-settings", StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
+        var words = arguments.TakeWhile(argument => argument != "--").ToList();
+        return words.Count > 0 && (IsCommand(words[0]) || (words[0].StartsWith('-') && words.Any(IsCommand))) &&
+            !words.Any(word => word.StartsWith("--dotnet-settings", StringComparison.Ordinal));
     }
+
+    private static bool IsCommand(string word) => word is "build" or "test" or "query";
 
     private static async Task<int?> RunAsync(
         NetworkStream stream, DaemonRequest request, Stream output, Stream errors, CancellationToken cancel)

@@ -22,24 +22,13 @@ internal static class WarmGraphs
     private static readonly List<(string Path, ActionGraph Graph)> Kept = [];
     private static bool _on;
 
-    /// <summary>Whether graphs are kept; turning it off forgets them.</summary>
-    public static bool On
+    /// <summary>Turns keeping graphs on or off, and forgets those that are kept.</summary>
+    public static void Turn(bool on)
     {
-        get
+        lock (Gate)
         {
-            lock (Gate)
-            {
-                return _on;
-            }
-        }
-
-        set
-        {
-            lock (Gate)
-            {
-                _on = value;
-                Kept.Clear();
-            }
+            _on = on;
+            Kept.Clear();
         }
     }
 
