@@ -21,7 +21,11 @@ namespace Canonique.Tazel.Worker;
 /// <param name="Directory">The directory of the action on this machine: all it may write to.</param>
 /// <param name="Working">Where it starts, relative to that; empty for the directory itself.</param>
 internal sealed record ActionCommand(
-    IReadOnlyList<string> Arguments, IReadOnlyDictionary<string, string> Environment, string Directory, string Working);
+    IReadOnlyList<string> Arguments, IReadOnlyDictionary<string, string> Environment, string Directory, string Working)
+{
+    /// <summary>What the command finds in empty directories of its own, and may only read.</summary>
+    public IReadOnlyList<KeptInput> Kept { get; init; } = [];
+}
 
 /// <summary>Runs the command of an action, away from the machine and from other actions.</summary>
 internal interface IActionRunner
@@ -41,7 +45,8 @@ internal delegate Task StoreBlobs(IReadOnlyList<Blob> blobs, CancellationToken c
 /// has a new directory below <c>scratch</c>, which is gone afterwards.
 /// </summary>
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-internal sealed class ActionExecutor(IInputSource inputs, StoreBlobs store, IActionRunner runner, string scratch, ActionLimits limits, DiskSpace disk, TimeProvider clock)
+internal sealed class ActionExecutor(
+    IInputSource inputs, StoreBlobs store, IActionRunner runner, string scratch, ActionLimits limits, DiskSpace disk, TimeProvider clock, KeptTrees? trees = null)
 {
     /// <summary>What a command may print to each of standard output and standard error; more ends the action.</summary>
     internal const long MaxPrintedBytes = 64 << 20;
@@ -101,9 +106,11 @@ internal sealed class ActionExecutor(IInputSource inputs, StoreBlobs store, IAct
 
         var root = Path.Combine(directory, "root");
         Directory.CreateDirectory(root);
-        await ActionDirectory.LayOutAsync(inputs, DigestOf(action.InputRootDigest, "input root"), root, limits, cancel).ConfigureAwait(false);
-        var working = ActionDirectory.WorkingDirectoryOf(command, root);
         var outputs = ActionDirectory.OutputsOf(command);
+        // One that works or writes among the toolchains needs its own.
+        using var kept = trees is null || outputs.Append(command.WorkingDirectory).Any(IsAmongToolchains) ? null : new KeptInputs(trees);
+        await ActionDirectory.LayOutAsync(inputs, DigestOf(action.InputRootDigest, "input root"), root, limits, cancel, kept).ConfigureAwait(false);
+        var working = ActionDirectory.WorkingDirectoryOf(command, root);
         ActionDirectory.MakeParents(working, outputs);
         metadata.InputFetchCompletedTimestamp = Now();
 
@@ -126,7 +133,7 @@ internal sealed class ActionExecutor(IInputSource inputs, StoreBlobs store, IAct
         {
             try
             {
-                exit = await runner.RunAsync(new ActionCommand([.. command.Arguments], environment, root, command.WorkingDirectory),
+                exit = await runner.RunAsync(new ActionCommand([.. command.Arguments], environment, root, command.WorkingDirectory) { Kept = kept?.Used ?? [] },
                     output, errors, either.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (limit.IsCancellationRequested && !cancel.IsCancellationRequested)
@@ -152,6 +159,9 @@ internal sealed class ActionExecutor(IInputSource inputs, StoreBlobs store, IAct
         result.ExecutionMetadata = metadata;
         return new ActionOutcome(result, status);
     }
+
+    private static bool IsAmongToolchains(string path) =>
+        path == KeptInputs.Directory || path.StartsWith(KeptInputs.Directory + "/", StringComparison.Ordinal);
 
     private static async Task<(ByteString Raw, Re.Digest? Digest)> PrintedAsync(LimitedFile file, List<Blob> blobs, CancellationToken cancel)
     {

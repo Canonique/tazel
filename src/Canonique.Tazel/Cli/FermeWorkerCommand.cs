@@ -53,8 +53,11 @@ internal sealed class FermeWorkerCommand(Reporter reporter, Version tazelVersion
         using var channel = GrpcChannel.For(settings.Server, token);
         using var client = new ReapiClient(channel, settings.Instance);
         using var cache = new InputCache(Path.Combine(settings.Directory, "Inputs"), settings.MaxCacheBytes, disk, client.ReadAsync);
-        var executor = new ActionExecutor(cache, client.UploadAsync, new MicroVMRunner(files, settings.Size), scratch,
-            new ActionLimits(MaxEntries, MaxActionBytes, MaxActionBytes), disk, TimeProvider.System);
+        var limits = new ActionLimits(MaxEntries, MaxActionBytes, MaxActionBytes);
+        // Half at most, as the blobs of a tree are kept too while it is made.
+        using var trees = new KeptTrees(Path.Combine(settings.Directory, "Toolchains"), settings.MaxCacheBytes / 2, limits, disk, cache);
+        cache.KeepBeside(trees);
+        var executor = new ActionExecutor(cache, client.UploadAsync, new MicroVMRunner(files, settings.Size), scratch, limits, disk, TimeProvider.System, trees);
         var session = new WorkerSession(channel, settings.Offer, executor.ExecuteAsync, reporter.Status, TimeProvider.System);
 
         using var drain = CancellationTokenSource.CreateLinkedTokenSource(cancel);

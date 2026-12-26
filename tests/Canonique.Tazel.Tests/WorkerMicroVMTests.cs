@@ -87,6 +87,35 @@ public sealed class WorkerMicroVMTests : IDisposable
     }
 
     [Fact]
+    public async Task AKeptTreeIsInTheDirectoryOfTheActionAndReadOnly()
+    {
+        var runner = Runner(await FilesAsync());
+        var at = $".tazel-toolchains/{new string('a', 64)}";
+        var tree = Directory.CreateDirectory(Path.Combine(_root, "kept", "bin")).Parent!.FullName;
+        var tool = Path.Combine(tree, "bin", "cc");
+        await File.WriteAllTextAsync(tool, "#!/bin/sh\necho \"ran $1\"\n", Cancel);
+        File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        using var kept = new KeptTree(tree, new TreeSize(2, 1), () => { });
+        foreach (var name in new[] { "first", "second" })
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
+            Directory.CreateDirectory(Path.Combine(directory, at));
+            using var output = new MemoryStream();
+            using var errors = new MemoryStream();
+            var exit = await runner.RunAsync(new ActionCommand(["/bin/sh", "-c", $"""
+                {at}/bin/cc {name}; echo x 2>/dev/null >> {at}/bin/cc || echo no-write
+                rm -rf {at}/bin 2>/dev/null; test -x {at}/bin/cc && echo still-there; echo made > made
+                """], GuestDefaults.Environment, directory, "") { Kept = [new KeptInput(kept, at)] }, output, errors, Cancel);
+            Assert.True(exit == 0, Encoding.UTF8.GetString(errors.ToArray()));
+            Assert.Equal($"ran {name}\nno-write\nstill-there\n", Encoding.UTF8.GetString(output.ToArray()));
+            Assert.Equal("made\n", await File.ReadAllTextAsync(Path.Combine(directory, "made"), Cancel));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(directory, at)));
+        }
+
+        Assert.Equal("#!/bin/sh\necho \"ran $1\"\n", await File.ReadAllTextAsync(tool, Cancel));
+    }
+
+    [Fact]
     public async Task AProgramOfTheInputsIsFoundFromTheWorkingDirectory()
     {
         var runner = Runner(await FilesAsync());

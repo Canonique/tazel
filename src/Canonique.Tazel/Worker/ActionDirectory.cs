@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Canonique.Tazel.Cache;
 using Canonique.Tazel.Reapi;
 using Google.Protobuf;
 using Microsoft.Win32.SafeHandles;
@@ -17,10 +18,51 @@ using Re = Build.Bazel.Remote.Execution.V2;
 namespace Canonique.Tazel.Worker;
 
 /// <summary>Why an action cannot be run or its outputs not be taken; the code decides whether another worker may try.</summary>
-internal sealed class ActionException(GrpcStatusCode code, string message, Exception? inner = null) : Exception(message, inner)
+internal class ActionException(GrpcStatusCode code, string message, Exception? inner = null) : Exception(message, inner)
 {
     /// <summary>What the Ferme is told.</summary>
     public GrpcStatusCode Code { get; } = code;
+}
+
+/// <summary>The inputs have more bytes than they may.</summary>
+internal sealed class InputsTooLargeException(long limit)
+    : ActionException(GrpcStatusCode.InvalidArgument, $"the inputs are more than {limit} bytes");
+
+/// <summary>A tree the worker keeps, in the place of a directory of the inputs.</summary>
+/// <param name="Tree">The tree.</param>
+/// <param name="At">Where the action has it, relative to its directory; on this machine that directory is empty.</param>
+internal sealed record KeptInput(KeptTree Tree, string At);
+
+/// <summary>The trees an action uses of those the worker keeps, until it is done.</summary>
+/// <param name="trees">Where they are kept.</param>
+[System.Runtime.Versioning.SupportedOSPlatform("linux")]
+internal sealed class KeptInputs(KeptTrees trees) : IDisposable
+{
+    // Each is a process beside the MicroVM and a word on its kernel's command line, which has 2048 characters.
+    private const int Max = 4;
+
+    private readonly List<KeptInput> _used = [];
+
+    /// <summary>The trees in use.</summary>
+    public IReadOnlyList<KeptInput> Used => _used;
+
+    /// <summary>The directory whose directories may be kept, each named by a hash.</summary>
+    public const string Directory = RemoteToolchains.InputDirectory;
+
+    /// <summary>Takes the tree for the directory <paramref name="name"/>; null when the action needs its own copy.</summary>
+    public async Task<KeptTree?> TakeAsync(string name, Digest digest, CancellationToken cancel)
+    {
+        if (_used.Count == Max || !Digest.IsHash(name) || await trees.HoldAsync(digest, cancel).ConfigureAwait(false) is not { } tree)
+        {
+            return null;
+        }
+
+        _used.Add(new KeptInput(tree, $"{Directory}/{name}"));
+        return tree;
+    }
+
+    /// <summary>Lets go of all.</summary>
+    public void Dispose() => _used.ForEach(input => input.Tree.Dispose());
 }
 
 /// <summary>Where a worker gets the inputs of an action.</summary>
@@ -40,7 +82,11 @@ internal interface IInputSource
 /// <param name="MaxEntries">The files, directories and links of its inputs, and as many of its outputs.</param>
 /// <param name="MaxInputBytes">The bytes of its inputs, each counted as often as it is placed.</param>
 /// <param name="MaxOutputBytes">The bytes of its outputs.</param>
-internal sealed record ActionLimits(int MaxEntries, long MaxInputBytes, long MaxOutputBytes);
+internal sealed record ActionLimits(int MaxEntries, long MaxInputBytes, long MaxOutputBytes)
+{
+    /// <summary>What each input counts beside its content.</summary>
+    public long BytesPerInput { get; init; }
+}
 
 /// <summary>What is left of an action: the result without exit status and streams, and the blobs it names.</summary>
 internal sealed record CollectedOutputs(Re.ActionResult Result, IReadOnlyList<Blob> Blobs);
@@ -58,8 +104,16 @@ internal static partial class ActionDirectory
     private const int MaxLinksFollowed = 40;
 
     /// <summary>Lays the tree <paramref name="root"/> out below <paramref name="directory"/>, which is empty.</summary>
+    /// <returns>What the tree has, with what <paramref name="kept"/> gave.</returns>
+    /// <param name="source">Where its files come from.</param>
+    /// <param name="root">Its digest.</param>
+    /// <param name="directory">Where it goes.</param>
+    /// <param name="limits">How large it may be.</param>
+    /// <param name="cancel">Stops it.</param>
+    /// <param name="kept">Gives toolchains the worker has laid out already; their directories stay empty here.</param>
     /// <exception cref="ActionException">The tree is not one, or is larger than <paramref name="limits"/>.</exception>
-    public static async Task LayOutAsync(IInputSource source, Digest root, string directory, ActionLimits limits, CancellationToken cancel)
+    public static async Task<TreeSize> LayOutAsync(
+        IInputSource source, Digest root, string directory, ActionLimits limits, CancellationToken cancel, KeptInputs? kept = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(limits);
@@ -68,7 +122,23 @@ internal static partial class ActionDirectory
         var entries = 0;
         long bytes = 0;
 
-        async Task PlaceAsync(Digest digest, string at, int depth)
+        // Counted before anything is made: a few small messages can name one another into a tree without end.
+        void Count(int moreEntries, long moreBytes)
+        {
+            entries = checked(entries + moreEntries);
+            if (entries > limits.MaxEntries)
+            {
+                throw Invalid($"the inputs are more than {limits.MaxEntries} files and directories");
+            }
+
+            bytes = checked(bytes + moreBytes + (moreEntries * limits.BytesPerInput));
+            if (bytes > limits.MaxInputBytes)
+            {
+                throw new InputsTooLargeException(limits.MaxInputBytes);
+            }
+        }
+
+        async Task PlaceAsync(Digest digest, string at, int depth, bool toolchains = false)
         {
             if (depth > MaxDepth)
             {
@@ -81,13 +151,7 @@ internal static partial class ActionDirectory
                 messages[digest] = message;
             }
 
-            // Counted before anything is made: a few small messages can name one another into a tree without end.
-            entries += message.Files.Count + message.Directories.Count + message.Symlinks.Count;
-            if (entries > limits.MaxEntries)
-            {
-                throw Invalid($"the inputs are more than {limits.MaxEntries} files and directories");
-            }
-
+            Count(message.Files.Count + message.Directories.Count + message.Symlinks.Count, 0);
             var names = new HashSet<string>(StringComparer.Ordinal);
             string PathOf(string name) =>
                 !IsName(name) ? throw Invalid($"'{name}' cannot be the name of an input")
@@ -97,12 +161,7 @@ internal static partial class ActionDirectory
             foreach (var file in message.Files)
             {
                 var content = DigestOf(file.Digest);
-                bytes = checked(bytes + content.Size);
-                if (bytes > limits.MaxInputBytes)
-                {
-                    throw Invalid($"the inputs are more than {limits.MaxInputBytes} bytes");
-                }
-
+                Count(0, content.Size);
                 files.Add((content, PathOf(file.Name), file.IsExecutable));
             }
 
@@ -121,7 +180,14 @@ internal static partial class ActionDirectory
             {
                 var path = PathOf(child.Name);
                 Directory.CreateDirectory(path);
-                await PlaceAsync(DigestOf(child.Digest), path, depth + 1).ConfigureAwait(false);
+                var tree = DigestOf(child.Digest);
+                if (toolchains && await kept!.TakeAsync(child.Name, tree, cancel).ConfigureAwait(false) is { } laidOut)
+                {
+                    Count(laidOut.Size.Entries, laidOut.Size.Bytes);
+                    continue;
+                }
+
+                await PlaceAsync(tree, path, depth + 1, kept is not null && depth == 0 && child.Name == KeptInputs.Directory).ConfigureAwait(false);
             }
         }
 
@@ -134,6 +200,7 @@ internal static partial class ActionDirectory
                 File.SetUnixFileMode(file.Path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead |
                     (file.Executable ? UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute : UnixFileMode.None));
             }).ConfigureAwait(false);
+        return new TreeSize(entries, bytes);
     }
 
     /// <summary>The directory <paramref name="command"/> runs in; it has to be one of the inputs.</summary>

@@ -60,6 +60,14 @@ public sealed class WorkerTests : IAsyncLifetime
 
         public async Task<int> RunAsync(ActionCommand command, Stream output, Stream errors, CancellationToken cancel)
         {
+            foreach (var kept in command.Kept)
+            {
+                // The MicroVM mounts it there.
+                var at = Path.Combine(command.Directory, kept.At);
+                Directory.Delete(at);
+                Directory.CreateSymbolicLink(at, kept.Tree.Path);
+            }
+
             var working = Path.Combine(command.Directory, command.Working);
             // .NET takes a relative path from the directory of this process.
             var program = command.Arguments[0].Contains('/', StringComparison.Ordinal) ? Path.Combine(working, command.Arguments[0]) : command.Arguments[0];

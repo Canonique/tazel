@@ -11,7 +11,8 @@
   two more scopes: `execute` to have actions run, and `worker` to run them.
 - Actions whose compiler comes from a `Toolchain.Archive` run remotely, on a Ferme de Compilation or another REAPI
   executor. The archive goes with them as inputs, so its paths on this machine are not sent. Only actions that brought
-  their own program did before, and so no compilation.
+  their own program did before, and so no compilation. A worker lays an archive out once and gives it to every action
+  read-only; its `max-size` counts it.
 - The dependency file of a remote run no longer names headers of the server's machine, such as its `/usr/include`. A build
   stopped when this machine did not have them.
 - Several Tazels may fetch the MicroVM's files at the same time; one used to fail.

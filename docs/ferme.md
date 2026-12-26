@@ -122,15 +122,21 @@ A toolchain archive goes with the actions that use it:
 - What the archive does not bring, such as the headers and libraries of the C library, comes from the worker's `/usr`. Give
   the toolchain a `Sysroot` in an archive to have the same ones everywhere. A compilation that read headers of the worker
   is kept by the Ferme that ran it, and not given to the module's remote cache.
-- A worker lays the whole archive out anew for each action. With a large one that takes longer than a small compilation,
-  so take an archive without the parts a build does not need, and give the worker a `max-size` well above its size.
+- A worker lays the archive out once and gives it to every action read-only, so only the first action waits for it. An
+  action that writes into its toolchain fails.
+- The archives laid out take at most half of the worker's `max-size`, with 4 KiB for each of their files; those not used
+  for longest go first. One larger than that is copied for each action, which takes longer than a small compilation. So
+  give the worker a `max-size` of more than twice what the archive has unpacked, and take an archive without the parts a
+  build does not need.
+- A worker that starts lays them out anew, from the files it kept.
 
 - **Every action has a MicroVM of its own**, started for it and gone after it. The command has no network. Of the machine
   it sees `/usr`, read-only, and its own directory, at `/tazel-action` on every worker. So the compilers of an action are
   those of the worker, unless they are among its inputs: give all workers the same ones, or tell them apart with
   `properties`.
-- **Its inputs are copies.** Whatever a command does to them, the next action gets them as they were. They are checked
-  against their SHA-256 each time.
+- **Its inputs are copies**, checked against their SHA-256 each time. Whatever a command does to them, the next action
+  gets them as they were. Toolchain archives are the exception: their files are checked when they are laid out, and the
+  MicroVM can only read them.
 - **Its outputs are read once nothing runs any more**, and no link is followed. A link out of the action's directory, a
   device or a pipe in the place of an output fails the action.
 - **It has limits**: the memory and processors below, 64 GiB of inputs and of outputs, 64 MiB printed to each of
@@ -152,7 +158,7 @@ Its settings stand in `$TAZEL_HOME/User/ferme_worker_options.txt`, written like 
 | `microvm-memory`, `microvm-cpus` | what each action gets, in MiB and processors | `2048`, `1` |
 | `properties` | what it offers besides `OSFamily=linux` and `ISA=x86-64`, such as `"gcc=16,pool=large"` | none |
 | `directory` | where inputs are kept and actions run | `$TAZEL_HOME/FermeWorker` |
-| `max-size` | how much of the inputs it keeps between actions | `10G` |
+| `max-size` | how much of the inputs it keeps between actions, toolchains that are laid out included | `10G` |
 | `min-free` | the space actions leave on the disk | `1G` |
 
 Whoever has the scope `execute` may use the workers' processors for anything, and whoever has the scope `worker` decides
