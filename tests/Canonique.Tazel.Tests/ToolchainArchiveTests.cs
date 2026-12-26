@@ -272,6 +272,84 @@ public sealed class ToolchainArchiveTests : IDisposable
         return buffer.ToArray();
     }
 
+    private static byte[] TarGz(params PaxTarEntry[] entries)
+    {
+        using var buffer = new MemoryStream();
+        using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
+        using (var tar = new TarWriter(gzip, TarEntryFormat.Pax, leaveOpen: false))
+        {
+            Array.ForEach(entries, tar.WriteEntry);
+        }
+
+        return buffer.ToArray();
+    }
+
+    private static PaxTarEntry TarFile(string name, string text, UnixFileMode mode = UnixFileMode.UserRead) =>
+        new(TarEntryType.RegularFile, name) { Mode = mode, DataStream = new MemoryStream(Encoding.UTF8.GetBytes(text)) };
+
+    private static PaxTarEntry TarLink(TarEntryType type, string name, string target) => new(type, name) { LinkName = target };
+
+    [Fact]
+    public void AHardLinkIsACopyOfTheFileItNames()
+    {
+        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserExecute;
+        var bytes = TarGz(TarFile("gcc/bin/gcc", "the compiler", mode), TarLink(TarEntryType.HardLink, "gcc/other/bin/gcc-15", "gcc/bin/gcc"),
+            TarLink(TarEntryType.HardLink, "gcc/bin/again", "gcc/other/bin/gcc-15"), TarLink(TarEntryType.SymbolicLink, "gcc/bin/cc", "../other/bin/gcc-15"));
+        var top = ToolchainArchives.Ensure(Sha(bytes), Serve("hard.tar.gz", bytes), "cc");
+
+        foreach (var name in new[] { "bin/gcc", "other/bin/gcc-15", "bin/again", "bin/cc" })
+        {
+            var file = Path.Combine(top, name);
+            Assert.Equal("the compiler", File.ReadAllText(file));
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal(mode, File.GetUnixFileMode(file));
+            }
+        }
+
+        // Each is a file of its own.
+        var changed = Path.Combine(top, "other", "bin", "gcc-15");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(changed, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        File.AppendAllText(changed, ", changed");
+        Assert.Equal("the compiler", File.ReadAllText(Path.Combine(top, "bin", "gcc")));
+        Assert.Equal("the compiler", File.ReadAllText(Path.Combine(top, "bin", "again")));
+    }
+
+    [Theory]
+    [InlineData("later", "a/z", "is a hard link to 'a/z', which is no file that comes before it in the archive")]
+    [InlineData("itself", "a/hard", "is a hard link to 'a/hard', which is no file that comes before it in the archive")]
+    [InlineData("missing", "a/none", "is a hard link to 'a/none', which is no file that comes before it in the archive")]
+    [InlineData("directory", "a/d", "is a hard link to 'a/d', which is no file that comes before it in the archive")]
+    [InlineData("other-top", "b/f", "is a hard link to 'b/f', which is no file that comes before it in the archive")]
+    [InlineData("a-link", "a/link", "is a hard link to 'a/link', which is no file that comes before it in the archive")]
+    [InlineData("through-a-link", "a/dirlink/f", "is a hard link to 'a/dirlink/f', which is no file that comes before it in the archive")]
+    [InlineData("absolute", "/etc/hostname", "'/etc/hostname' is not a path inside the archive")]
+    [InlineData("above", "a/../../f", "'a/../../f' is not a path inside the archive")]
+    public void AHardLinkToAnythingElseIsRefused(string how, string target, string said)
+    {
+        var bytes = TarGz(new PaxTarEntry(TarEntryType.Directory, "a/d/"), TarFile("a/d/f", "x"), TarLink(TarEntryType.SymbolicLink, "a/link", "d/f"),
+            TarLink(TarEntryType.SymbolicLink, "a/dirlink", "d"), TarLink(TarEntryType.HardLink, "a/hard", target), TarFile("a/z", "later"));
+        var url = Serve($"{how}.tar.gz", bytes);
+        var error = Assert.Throws<ProjectException>(() => ToolchainArchives.Ensure(Sha(bytes), url, "cc"));
+        Assert.Contains(said, error.Message, StringComparison.Ordinal);
+        AssertNothingIsLeft();
+    }
+
+    [Fact]
+    public void ACopyForAHardLinkCountsInFull()
+    {
+        var file = Path.Combine(Directory.CreateDirectory(_home).FullName, "file");
+        File.WriteAllText(file, "ten bytes!");
+        var error = Assert.Throws<ProjectException>(() => ToolchainArchives.CopyHardLinkBounded(file, file + "1", 9, "too much"));
+        Assert.Equal("too much", error.Message);
+        Assert.False(File.Exists(file + "1"));
+        Assert.Equal(10, ToolchainArchives.CopyHardLinkBounded(file, file + "1", 10, "too much"));
+    }
+
     private static byte[] Zip(params string[] entries)
     {
         using var buffer = new MemoryStream();

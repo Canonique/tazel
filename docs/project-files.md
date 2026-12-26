@@ -299,7 +299,8 @@ Zig.Toolchain("zig", new()
   `File` and `Directory` name paths below the archive's top directory, wherever a toolchain takes a program or a
   `Sysroot`. Tazel downloads the archive (`.tar.xz`, `.tar.gz` or `.zip`, over https) once into
   `$TAZEL_HOME/Toolchains/<sha256>/`, refuses it unless its SHA-256 matches, and unpacks it only when no entry and no
-  symbolic link leaves its top directory. `tazel toolchain fetch` fetches them ahead of time.
+  link leaves its top directory. A hard link becomes a copy of the file it names, which has to come before it in the
+  archive. `tazel toolchain fetch` fetches them ahead of time.
 - A toolchain fits a build when its `ExecutionPlatform` is this machine's and its `TargetPlatform` has every value of
   the platform built for. `tazel toolchain which --platform=<name>` says which one each language family takes, and why.
 - The BSD platforms are platforms to build for: Tazel runs on Linux, macOS and Windows. This machine's own compilers

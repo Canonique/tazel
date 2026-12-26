@@ -22,7 +22,7 @@ namespace Canonique.Tazel.Driver;
 /// <summary>
 /// The global store of toolchain archives, <c>$TAZEL_HOME/Toolchains/&lt;sha256&gt;/</c>: each archive downloaded
 /// once, checked against its SHA-256 before anything of it is unpacked, unpacked safely (no path leaves the archive's
-/// top directory, symbolic links only to targets inside it), and published whole with a marker, so a half-written
+/// top directory, links only to targets inside it), and published whole with a marker, so a half-written
 /// toolchain is never used.
 /// </summary>
 internal static class ToolchainArchives
@@ -235,6 +235,7 @@ internal static class ToolchainArchives
             }
 
             var target = SafeTarget(work, parts, entry.Name, url, place);
+            var tooMuch = $"{place}: {url} holds more than {MaxEntries} entries or {MaxUnpackedBytes} bytes";
             switch (entry.EntryType)
             {
                 case TarEntryType.Directory:
@@ -242,7 +243,21 @@ internal static class ToolchainArchives
                     break;
                 case TarEntryType.RegularFile or TarEntryType.V7RegularFile:
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    total += ExtractTarFileBounded(entry, target, MaxUnpackedBytes - total, $"{place}: {url} holds more than {MaxEntries} entries or {MaxUnpackedBytes} bytes");
+                    total += ExtractTarFileBounded(entry, target, MaxUnpackedBytes - total, tooMuch);
+                    break;
+                case TarEntryType.HardLink:
+                    // Another name of a file of the archive, which comes first. The symbolic links are not made yet, so
+                    // the way there goes through none.
+                    var named = PartsOf(entry.LinkName, url, place);
+                    var file = SafeTarget(work, named, entry.LinkName, url, place);
+                    if (named[0] != top || !File.Exists(file))
+                    {
+                        throw new ProjectException(
+                            $"{place}: {url}: '{entry.Name}' is a hard link to '{entry.LinkName}', which is no file that comes before it in the archive");
+                    }
+
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    total += CopyHardLinkBounded(file, target, MaxUnpackedBytes - total, tooMuch);
                     break;
                 case TarEntryType.SymbolicLink:
                     pendingLinks.Add((entry.LinkName, target, entry.Name));
@@ -354,6 +369,20 @@ internal static class ToolchainArchives
         }
 
         return written;
+    }
+
+    // A copy, with the mode of the file: what changes one name must not change the other. It counts in full, as a small
+    // archive can name a large file many times.
+    internal static long CopyHardLinkBounded(string file, string target, long maxBytes, string limitMessage)
+    {
+        var length = new FileInfo(file).Length;
+        if (length > maxBytes)
+        {
+            throw new ProjectException(limitMessage);
+        }
+
+        File.Copy(file, target);
+        return length;
     }
 
     private static string SafeTarget(string work, string[] parts, string entryName, string url, string place)

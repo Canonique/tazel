@@ -100,7 +100,7 @@ public sealed class ToolchainArchivesAndResolutionPass7BranchCoverageTests : IDi
             ["/bad-type.tar.gz"] = MakeTarGz(tar =>
             {
                 tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "a/f.txt") { DataStream = new MemoryStream("1"u8.ToArray()) });
-                tar.WriteEntry(new PaxTarEntry(TarEntryType.HardLink, "a/hard") { LinkName = "a/f.txt" });
+                tar.WriteEntry(new PaxTarEntry(TarEntryType.Fifo, "a/pipe"));
             }),
             ["/escape-link.tar.gz"] = MakeTarGz(tar =>
             {
