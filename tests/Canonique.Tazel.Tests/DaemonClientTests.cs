@@ -111,7 +111,8 @@ public sealed class DaemonClientTests : IDisposable
         Assert.False(File.Exists(config.MetadataPath));
     }
 
-    // Answers status with the given build and the sleeper's pid, and ends the sleeper when asked to shut down.
+    // Answers status with the given build and the sleeper's pid, and ends the sleeper when asked to shut down. Like the daemon
+    // of Tazel 0.8.3 it knows version 1 alone.
     private sealed class StandIn : IDisposable
     {
         private readonly Socket _listener = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
@@ -131,7 +132,7 @@ public sealed class DaemonClientTests : IDisposable
                         var request = await DaemonProtocol.ReadAsync<DaemonRequest>(stream, CancellationToken.None);
                         Requests.Enqueue(request!.Kind);
                         await DaemonProtocol.WriteAsync(stream,
-                            new DaemonReply(DaemonProtocol.ProtocolVersion, true, process.Id, build, "0.0.0", "10", 0, 0, 0, null, null),
+                            new DaemonReply(1, request.Version == 1, process.Id, build, "0.0.0", "10", 0, 0, 0, null, null),
                             CancellationToken.None);
                         if (request.Kind == "shutdown")
                         {

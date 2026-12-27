@@ -14,6 +14,8 @@
   comparing the graph with its file, which took a tenth of the time of such a build with 1,000 sources.
 - After a build, only the parts of the graph that changed are written to its file. One edited source used to write every node
   again. Once a day the graph is written whole, without what nothing has asked for in 30 days.
+- A command reaches the daemon sooner. The client sent its request as JSON, and setting that up took it longer than all else
+  before the command began.
 - Looking for `tazel_options.txt` and the other configuration files is much cheaper: a place without one no longer costs an
   exception, of which every command had dozens.
 - A pipe on the output of `tazel dotnet daemon start` ends with that command, no longer with the daemon, and Ctrl+C in the

@@ -102,8 +102,16 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
                 var stream = new NetworkStream(client, ownsSocket: false);
                 await using (stream.ConfigureAwait(false))
                 {
-                    var (request, rest) = await DaemonProtocol.ReadWithRestAsync<DaemonRequest>(stream, cancel).ConfigureAwait(false);
+                    var (line, rest) = await DaemonProtocol.ReadLineAsync(stream, cancel).ConfigureAwait(false);
                     _lastActivityUtc = DateTimeOffset.UtcNow;
+                    if (DaemonRunRequest.IsBegunBy(line))
+                    {
+                        var (run, trailing) = await DaemonRunRequest.ReadAsync(stream, line, rest, cancel).ConfigureAwait(false);
+                        await RunCommandAsync(stream, run, trailing, stop.Token).ConfigureAwait(false);
+                        return;
+                    }
+
+                    var request = DaemonProtocol.Parse<DaemonRequest>(line);
                     if (request is null || request.Version != DaemonProtocol.ProtocolVersion)
                     {
                         await DaemonProtocol.WriteAsync(stream, BuildReply(ok: false, "unsupported daemon protocol version"), cancel)
@@ -115,12 +123,6 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
                     {
                         await DaemonProtocol.WriteAsync(stream, BuildReply(ok: true, "shutting down"), cancel).ConfigureAwait(false);
                         await stop.CancelAsync().ConfigureAwait(false);
-                        return;
-                    }
-
-                    if (string.Equals(request.Kind, DaemonRequest.Run, StringComparison.Ordinal))
-                    {
-                        await RunCommandAsync(stream, request, rest, stop.Token).ConfigureAwait(false);
                         return;
                     }
 

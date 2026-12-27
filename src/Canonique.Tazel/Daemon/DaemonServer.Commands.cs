@@ -46,10 +46,10 @@ internal sealed partial class DaemonServer
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks",
         Justification = "The watch is awaited in finally, before what it uses is disposed.")]
-    private async Task RunCommandAsync(NetworkStream client, DaemonRequest request, byte[] rest, CancellationToken ending)
+    private async Task RunCommandAsync(NetworkStream client, DaemonRunRequest? request, byte[] rest, CancellationToken ending)
     {
         var gate = new System.Threading.Lock();
-        if (command is null || request is not { Arguments: { } arguments, Directory: { } directory, Environment: { } environment, Terminal: { } terminal } ||
+        if (command is null || request is null ||
             !string.Equals(request.AssemblyMvid, config.AssemblyMvid, StringComparison.Ordinal))
         {
             Send(client, gate, DaemonFrameKind.Declined, []);
@@ -90,8 +90,8 @@ internal sealed partial class DaemonServer
                     return;
                 }
 
-                ActiveCommand = "tazel " + string.Join(' ', arguments);
-                await ExecuteAsync(client, gate, arguments, directory, environment, terminal, cancel.Token).ConfigureAwait(false);
+                ActiveCommand = "tazel " + string.Join(' ', request.Arguments);
+                await ExecuteAsync(client, gate, request, cancel.Token).ConfigureAwait(false);
             }
             finally
             {
@@ -114,19 +114,18 @@ internal sealed partial class DaemonServer
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A fault in one command ends that command, as it would end its process, and not the daemon.")]
     private async Task ExecuteAsync(
-        NetworkStream client, System.Threading.Lock gate, string[] arguments, string directory, Dictionary<string, string> environment,
-        DaemonTerminal terminal, CancellationToken cancel)
+        NetworkStream client, System.Threading.Lock gate, DaemonRunRequest request, CancellationToken cancel)
     {
         try
         {
-            Become(directory, environment);
+            Become(request.Directory, request.Environment);
             Send(client, gate, DaemonFrameKind.Accepted, []);
             var frames = new DaemonFrameStream(client, DaemonFrameKind.Output, gate);
             var output = new StreamWriter(frames, new UTF8Encoding(false)) { AutoFlush = true, NewLine = Environment.NewLine };
             int status;
             await using (output.ConfigureAwait(false))
             {
-                status = await command!(arguments, directory, output, terminal, cancel).ConfigureAwait(false);
+                status = await command!(request.Arguments, request.Directory, output, request.Terminal, cancel).ConfigureAwait(false);
             }
 
             SendExit(client, gate, status);

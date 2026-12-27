@@ -60,14 +60,7 @@ internal static class DaemonRunner
         var stream = new NetworkStream(socket, ownsSocket: false);
         await using (stream.ConfigureAwait(false))
         {
-            var request = new DaemonRequest(DaemonProtocol.ProtocolVersion, DaemonRequest.Run)
-            {
-                AssemblyMvid = config.AssemblyMvid,
-                Arguments = arguments,
-                Directory = directory,
-                Environment = OwnEnvironment(),
-                Terminal = DaemonTerminal.Current(),
-            };
+            var request = new DaemonRunRequest(config.AssemblyMvid, arguments, directory, OwnEnvironment(), DaemonTerminal.Current());
             return await RunAsync(stream, request, output, errors, cancel).ConfigureAwait(false);
         }
     }
@@ -86,12 +79,12 @@ internal static class DaemonRunner
     private static bool IsCommand(string word) => word is "build" or "test" or "query";
 
     private static async Task<int?> RunAsync(
-        NetworkStream stream, DaemonRequest request, Stream output, Stream errors, CancellationToken cancel)
+        NetworkStream stream, DaemonRunRequest request, Stream output, Stream errors, CancellationToken cancel)
     {
         var accepted = false;
         try
         {
-            await DaemonProtocol.WriteAsync(stream, request, cancel).ConfigureAwait(false);
+            await stream.WriteAsync(request.ToBytes(), cancel).ConfigureAwait(false);
             // The daemon answers a cancellation with the exit status, so reading goes on after it.
             await using var registration = cancel.Register(() => RequestCancel(stream)).ConfigureAwait(false);
             while (await DaemonFrames.ReadAsync(stream, CancellationToken.None).ConfigureAwait(false) is { } frame)
