@@ -209,10 +209,12 @@ internal sealed partial class Planner
         return compile;
     }
 
+    // Only where a comment then compiles nothing: a command that has another reason to look at the bytes keeps its digests.
     // Windows has debug information of its own kind, and zig a compiler of its own.
     private bool LeavesOutSourceDigests(Tool compiler, List<string> command) =>
         !Options.SourceDigests && Options.Platform.GetOS() != OS.Windows && compiler.Prefix.Count == 0 && IsClang(compiler) &&
-        SourceDigests.AreIn(command) && SourceDigests.CanBeLeftOut(compiler.Program);
+        SourceDigests.AreIn(command) && CodeText.IsEnoughFor([.. command, .. SourceDigests.Off], isClang: true) &&
+        SourceDigests.CanBeLeftOut(compiler.Program);
 
     private static CCAction ActionOf(SourceLanguage language) => language switch
     {

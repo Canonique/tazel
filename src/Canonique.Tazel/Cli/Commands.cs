@@ -653,7 +653,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             reporter.Status, labels).ConfigureAwait(false);
         WarnAboutProjectFiles(workspace);
         var buildOptions = OptionsOf(flags, workspace.Main.Globals.execution?.Settings, kind, platform, mode, workspace.NonDefaultBuildSettings,
-            ResourcesOf(flags), SourceDigestsOf(flags));
+            ResourcesOf(flags), SourceDigestsOf(flags, workingDirectory, platform));
         var selected = Select(new Selector(workspace, platform), labels, kind, platform);
         CheckResources(selected, buildOptions);
         var built = await RunBuildAsync(workspace, buildOptions, flags, selected, kind, cancel).ConfigureAwait(false);
@@ -701,7 +701,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             }
 
             var buildOptions = OptionsOf(flags, workspace.Main.Globals.execution?.Settings, kind, platform, mode, workspace.NonDefaultBuildSettings,
-            ResourcesOf(flags), SourceDigestsOf(flags));
+            ResourcesOf(flags), SourceDigestsOf(flags, workingDirectory, platform));
             var selected = Select(new Selector(workspace, platform), labels, kind, platform);
             CheckResources(selected, buildOptions);
             var chooser = new ToolchainChooser(workspace, platform);
@@ -913,8 +913,9 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
     }
 
-    private bool SourceDigestsOf(BuildFlags flags) =>
-        flags.SourceDigests ?? TazelOptionsFile.Effective(workingDirectory).Options.SourceDigests;
+    /// <summary>Whether a build for <paramref name="platform"/> has digests of its sources: a condition of the file may ask for the platform.</summary>
+    internal static bool SourceDigestsOf(BuildFlags flags, string directory, Platform platform) =>
+        flags.SourceDigests ?? TazelOptionsFile.Effective(directory, platform).Options.SourceDigests;
 
     private static BuildOptions OptionsOf(
         BuildFlags flags,

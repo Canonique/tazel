@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Canonique.Tazel.Cli;
 using Canonique.Tazel.Driver;
+using Canonique.Tazel.Dsl.Common;
 using Canonique.Tazel.Dsl.Options;
 using Xunit;
 
@@ -96,6 +97,37 @@ public sealed class SourceDigestsTests : IDisposable
 
         DateTime Written() => File.GetLastWriteTimeUtc(
             Directory.GetFiles(Path.Combine(_module.Root, ".tazel", "build"), "main.c.o", SearchOption.AllDirectories).Single());
+    }
+
+    [Fact]
+    public void AConditionOfTheFileSeesThePlatformOfTheBuild()
+    {
+        _module.Write("tazel_options.txt", ".if target_system.os == \"windows\"\nsource-digests: true;\n.end\n");
+
+        Assert.True(Commands.SourceDigestsOf(new BuildFlags(), _module.Root, Platform.WindowsX64));
+        Assert.False(Commands.SourceDigestsOf(new BuildFlags(), _module.Root, Platform.LinuxAmd64));
+        Assert.False(Commands.SourceDigestsOf(new BuildFlags { SourceDigests = false }, _module.Root, Platform.WindowsX64));
+    }
+
+    [Fact]
+    public async Task ACommandThatLooksAtTheBytesAnywayKeepsThem()
+    {
+        Assert.SkipWhen(Host.Which("clang") is not { } clang || !OperatingSystem.IsLinux() || !SourceDigests.CanBeLeftOut(clang),
+            "no clang here that can leave them out");
+        _module.Write("MODULE.csx", TemporaryModule.ModuleFile);
+        _module.Write("main.c", "int main(void) { return 0; }\n");
+        foreach (var (option, leftOut) in new[] { ("-Wall", true), ("-save-temps", false) })
+        {
+            _module.Write("BUILD.csx", $$"""
+                using Canonique.Tazel.Dsl.Build.Prelude;
+                CC.Executable("app", new() { Sources = ["main.c"], CompilerOptions = ["{{option}}"] });
+                """);
+
+            var (status, output) = await _module.TazelAsync(".", "aquery", "//:app");
+
+            Assert.True(status == 0, output);
+            Assert.Equal(leftOut, output.Contains(SourceDigests.Off[1], StringComparison.Ordinal));
+        }
     }
 
     [Fact]

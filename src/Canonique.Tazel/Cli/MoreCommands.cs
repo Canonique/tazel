@@ -79,7 +79,7 @@ internal sealed partial class Commands
                     LinkerOptions = query.Flags.LinkerOptions,
                     ZigCompilerOptions = query.Flags.ZigCompilerOptions,
                     BuildSettings = workspace.NonDefaultBuildSettings,
-                    SourceDigests = query.Flags.SourceDigests ?? options.SourceDigests,
+                    SourceDigests = SourceDigestsOf(query.Flags, workingDirectory, platform),
                 };
                 var planner = new Planner(workspace, buildOptions, new ToolchainChooser(workspace, platform));
                 var seen = new HashSet<BuildAction>();
