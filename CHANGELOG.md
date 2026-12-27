@@ -6,6 +6,9 @@
 
 ## Unreleased
 
+- A build, a test run or `tazel dist` that Ctrl+C stops says that it was stopped and ends with 130, as every other stopped command
+  does. It said "0 actions failed" and ended with 1.
+
 ## 0.8.4 - 2026-12-27
 
 - The .NET daemon runs `build`, `test` and `query`. Until now it started and answered `tazel log daemon`, but ran no command,

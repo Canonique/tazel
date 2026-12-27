@@ -784,6 +784,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             SaveGraph(graph);
         }
 
+        ThrowIfStopped(succeeded, cancel);
         if (kind is BuildKind.Test or BuildKind.Coverage)
         {
             return await FinishMatrixTestsAsync(slices, executor, kind, cancel).ConfigureAwait(false);
@@ -831,6 +832,8 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             }
         }
 
+        // Tests that were stopped did not fail either; what ended before has its line above.
+        cancel.ThrowIfCancellationRequested();
         reporter.TestSummary(allOutcomes, slices.Count > 0 ? slices[0].Options.Test.Summary : TestSummaryMode.Short);
         var passed = allOutcomes.All(outcome =>
             outcome.Status is TestStatus.Passed or TestStatus.Cached or TestStatus.Flaky or TestStatus.NotTested);
@@ -1041,6 +1044,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             SaveGraph(graph);
         }
 
+        ThrowIfStopped(succeeded, cancel);
         if (executor.RanRemotely > 0)
         {
             reporter.Status($"{executor.RanRemotely} action{(executor.RanRemotely == 1 ? "" : "s")} ran on the executor at {execution!.Host}");
@@ -1057,6 +1061,16 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
 
         return new Built(buildOptions, planner, chooser, executor, succeeded, planned);
+    }
+
+    // A build that Ctrl+C stopped did not fail: Program says that it was stopped, and with which status that ends. One that
+    // was finished before the key was pressed is as good as any other.
+    private static void ThrowIfStopped(bool succeeded, CancellationToken cancel)
+    {
+        if (!succeeded)
+        {
+            cancel.ThrowIfCancellationRequested();
+        }
     }
 
     // Only actions that were made or found current are in the graph, so it is worth keeping after a failed build too.
@@ -1190,6 +1204,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
                 built.Options.CachePolicy == CachePolicy.NoCache, built.Options.Platform, test: built.Options.Test,
                 resources: built.Options.Resources)
             .RunAsync(tests, cancel).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
         reporter.TestSummary(outcomes, built.Options.Test.Summary);
         var passed = outcomes.All(outcome =>
             outcome.Status is TestStatus.Passed or TestStatus.Cached or TestStatus.Flaky or TestStatus.NotTested);
@@ -1335,6 +1350,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             SaveGraph(graph);
         }
 
+        cancel.ThrowIfCancellationRequested();
         return executor;
     }
 
