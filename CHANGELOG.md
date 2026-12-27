@@ -12,6 +12,8 @@
 - The daemon keeps the graph of the modules it built last in memory; before, every command read it from the disk again. With and without
   the daemon, a build in which nothing changed no longer writes the graph. The daemon also knows that nothing changed without
   comparing the graph with its file, which took a tenth of the time of such a build with 1,000 sources.
+- After a build, only the parts of the graph that changed are written to its file. One edited source used to write every node
+  again. Once a day the graph is written whole, without what nothing has asked for in 30 days.
 - Looking for `tazel_options.txt` and the other configuration files is much cheaper: a place without one no longer costs an
   exception, of which every command had dozens.
 - A pipe on the output of `tazel dotnet daemon start` ends with that command, no longer with the daemon, and Ctrl+C in the

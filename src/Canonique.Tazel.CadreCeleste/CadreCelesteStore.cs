@@ -83,6 +83,43 @@ public static class CadreCelesteStore
     }
 
     /// <summary>
+    /// Writes the nodes of <paramref name="changed"/> and its counters into the graph at <paramref name="path"/>, in one
+    /// transaction, and leaves its other nodes as they are: <see cref="GraphEngine.SnapshotOfUnsaved"/>.
+    /// </summary>
+    /// <returns>The generation of the file as written, or null when it no longer is of <paramref name="generation"/> or does not open.</returns>
+    public static long? Update(string path, GraphSnapshot changed, long generation)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(changed);
+        try
+        {
+            using var conn = Open(Path.GetFullPath(path), SqliteOpenMode.ReadWrite);
+            VerifySchemaVersion(conn);
+            using var tx = conn.BeginTransaction();
+            if (ReadGeneration(conn, tx) != generation)
+            {
+                return null;
+            }
+
+            var next = NewGeneration();
+            WriteMeta(conn, tx, changed, next);
+            foreach (var node in changed.Nodes)
+            {
+                UpsertNode(conn, tx, node);
+                DeleteEdges(conn, tx, node.Key);
+                InsertEdges(conn, tx, node);
+            }
+
+            tx.Commit();
+            return next;
+        }
+        catch (Exception problem) when (problem is SqliteException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// The generation of the file at <paramref name="path"/>, or null when there is none that opens. It tells the owner of a
     /// graph in memory whether the file still is what it was loaded from or saved to.
     /// </summary>
@@ -104,24 +141,6 @@ public static class CadreCelesteStore
         {
             return null;
         }
-    }
-
-    /// <summary>
-    /// Whether <paramref name="snapshot"/> says something that <paramref name="stored"/> does not. That more was verified since
-    /// is nothing new: whoever loads the graph checks every input again.
-    /// </summary>
-    public static bool Differs(GraphSnapshot snapshot, GraphSnapshot stored)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(stored);
-        if (snapshot.Focus is not null || snapshot.Nodes.Count != stored.Nodes.Count)
-        {
-            return true;
-        }
-
-        var before = stored.Nodes.ToDictionary(node => node.Key);
-        return snapshot.Nodes.Any(node => !before.TryGetValue(node.Key, out var old) ||
-            !SameRow(old with { VerifiedAt = node.VerifiedAt }, node) || !old.Dependencies.SequenceEqual(node.Dependencies));
     }
 
     /// <summary>Loads a persisted <see cref="GraphSnapshot"/> from <paramref name="path"/>.</summary>

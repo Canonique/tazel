@@ -51,14 +51,17 @@ internal sealed class ActionGraph
     private readonly string _path;
     private readonly List<(long Revision, long Seconds)> _commands = [];
 
-    /// <summary>
-    /// How long a graph in which nothing changed is not written: the file also says when each command ran, for
-    /// <see cref="UnusedFor"/>.
-    /// </summary>
-    private static readonly TimeSpan UnwrittenFor = TimeSpan.FromDays(1);
+    // The meta entry with the time at which the graph was last written whole, in unix seconds.
+    private const string WrittenEntry = "written";
 
-    // The graph as the file holds it, so that saving writes only what changed.
-    private GraphSnapshot? _loaded;
+    /// <summary>
+    /// How long the graph is not written whole. Until then the file does not learn which nodes were verified again and when
+    /// idle commands ran, both of which <see cref="UnusedFor"/> needs, and it keeps files that no action reads any more.
+    /// </summary>
+    private static readonly TimeSpan PartlyFor = TimeSpan.FromDays(1);
+
+    // The file as this graph was read from it or written to it, or null when there is none; Written is WrittenEntry.
+    private (long Generation, long Written)? _stored;
 
     // The engine's Changes when it held just what the file says.
     private long _asStored = -1;
@@ -84,7 +87,7 @@ internal sealed class ActionGraph
         var path = Path.GetFullPath(Path.Combine(state, RelativePath));
         var graph = WarmGraphs.Take(path) is { } kept && kept.IsAsStored() ? kept : new ActionGraph(path, digests);
         graph._digests = digests;
-        if (graph._loaded is null && File.Exists(path))
+        if (graph._stored is null && File.Exists(path))
         {
             try
             {
@@ -171,44 +174,69 @@ internal sealed class ActionGraph
     }
 
     /// <summary>
-    /// Writes the graph back, in one transaction, without the actions no command asked for in <see cref="UnusedFor"/>
-    /// and the files and keys only they depended on.
+    /// Writes what changed in the graph back, in one transaction; once a day all of it, without the actions no command
+    /// asked for in <see cref="UnusedFor"/> and the files and keys only they depended on.
     /// </summary>
     public void Save(DateTimeOffset? now = null)
     {
         var seconds = (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
-        if (_loaded is not null && _engine.Changes == _asStored && !IsOverdue(_loaded, seconds) &&
+        var changes = _engine.Changes;
+        if (_stored is { } stored && seconds - stored.Written < (long)PartlyFor.TotalSeconds &&
             !_commands.Exists(command => IsForgotten(command.Seconds, seconds)) && File.Exists(_path))
         {
-            // Nothing to compare: a build in which nothing changed does not walk the graph to find that out.
-            KeepForNext(this);
-            return;
+            if (changes == _asStored)
+            {
+                KeepForNext(this);
+                return;
+            }
+
+            if (_engine.SnapshotOfUnsaved() is { } unsaved &&
+                CadreCelesteStore.Update(_path, unsaved with { Extra = Entries(stored.Written) }, stored.Generation) is { } generation)
+            {
+                IsStoredAs(generation, stored.Written, changes);
+                KeepForNext(this);
+                return;
+            }
         }
 
-        var changes = _engine.Changes;
+        SaveWhole(seconds, changes);
+    }
+
+    private void SaveWhole(long now, long changes)
+    {
         var whole = _engine.Snapshot();
-        var pruned = Pruned(whole, seconds);
-        if (_loaded is null || !File.Exists(_path) || NeedsWriting(pruned, _loaded, seconds))
-        {
-            _loaded = pruned with { Generation = CadreCelesteStore.Save(_path, pruned, _loaded) };
-        }
-
+        var pruned = Pruned(whole, now);
+        // Only what the file does not say is written, so it is read again: this happens once a day, and memory holds it once.
+        var baseline = _stored is { } stored ? Baseline(stored.Generation) : null;
+        var generation = CadreCelesteStore.Save(_path, pruned, baseline);
         if (pruned.Focus is not null)
         {
             // Memory holds a part of the graph and the file all of it, so neither stands for the other.
-            _loaded = null;
+            _stored = null;
+            return;
         }
-        else
+
+        IsStoredAs(generation, now, changes);
+        KeepForNext(whole.Nodes.Count == pruned.Nodes.Count ? this : WithoutUnused(pruned with { Generation = generation }));
+    }
+
+    // changes is the engine's Changes from before the snapshot that was written.
+    private void IsStoredAs(long generation, long written, long changes)
+    {
+        _stored = (generation, written);
+        _asStored = changes;
+        _engine.MarkSaved(changes);
+    }
+
+    private GraphSnapshot? Baseline(long generation)
+    {
+        try
         {
-            if (whole.Nodes.Count == pruned.Nodes.Count)
-            {
-                _asStored = changes;
-                KeepForNext(this);
-            }
-            else
-            {
-                KeepForNext(WithoutUnused(pruned));
-            }
+            return File.Exists(_path) && CadreCelesteStore.Load(_path) is { } stored && stored.Generation == generation ? stored : null;
+        }
+        catch (Exception problem) when (problem is InvalidDataException or SqliteException or IOException or FormatException)
+        {
+            return null;
         }
     }
 
@@ -224,30 +252,29 @@ internal sealed class ActionGraph
     private ActionGraph WithoutUnused(GraphSnapshot pruned)
     {
         var graph = new ActionGraph(_path, _digests);
-        graph.Restore(pruned with { Generation = _loaded!.Generation });
-        graph._loaded = _loaded;
+        graph.Restore(pruned);
         return graph;
     }
 
+    // The graph as a file of this generation has it.
     private void Restore(GraphSnapshot snapshot)
     {
         _engine.RestoreMetadata(snapshot);
-        _loaded = snapshot;
-        _asStored = _engine.Changes;
+        // A file of Tazel 0.8.3 or older does not say when it was written whole, so it soon is.
+        _ = long.TryParse(snapshot.Extra.GetValueOrDefault(WrittenEntry), System.Globalization.CultureInfo.InvariantCulture, out var written);
+        IsStoredAs(snapshot.Generation, written, _engine.Changes);
         _commands.AddRange(ParseCommands(snapshot.Extra.GetValueOrDefault(CommandsEntry)));
     }
 
-    private static bool NeedsWriting(GraphSnapshot snapshot, GraphSnapshot stored, long now) =>
-        IsOverdue(stored, now) || CadreCelesteStore.Differs(snapshot, stored);
-
-    // Whether the file says too little of when commands ran, although nothing else in it is out of date.
-    private static bool IsOverdue(GraphSnapshot stored, long now) =>
-        now - ParseCommands(stored.Extra.GetValueOrDefault(CommandsEntry)).Select(command => command.Seconds).DefaultIfEmpty().Max()
-            >= (long)UnwrittenFor.TotalSeconds;
+    private Dictionary<string, string> Entries(long written) => new(StringComparer.Ordinal)
+    {
+        [CommandsEntry] = string.Join(';', _commands.Select(command => $"{command.Revision}:{command.Seconds}")),
+        [WrittenEntry] = written.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    };
 
     // Whether the file is still what this graph was loaded from or saved to: another Tazel may have written it, or
     // tazel clean removed it.
-    private bool IsAsStored() => _loaded is { Generation: not 0 } && CadreCelesteStore.GenerationOf(_path) == _loaded.Generation;
+    private bool IsAsStored() => _stored is { Generation: not 0 } stored && CadreCelesteStore.GenerationOf(_path) == stored.Generation;
 
     // Whether a command ran so long ago that what only it asked for goes.
     private static bool IsForgotten(long command, long now) => now - command >= (long)UnusedFor.TotalSeconds;
@@ -275,10 +302,7 @@ internal sealed class ActionGraph
         return snapshot with
         {
             Nodes = [.. kept, .. others],
-            Extra = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                [CommandsEntry] = string.Join(';', recent.Select(command => $"{command.Revision}:{command.Seconds}")),
-            },
+            Extra = Entries(now),
         };
     }
 
