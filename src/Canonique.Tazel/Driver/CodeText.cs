@@ -11,7 +11,7 @@ namespace Canonique.Tazel.Driver;
 
 /// <summary>What a compiler sees of a C, C++ or Objective-C file.</summary>
 /// <param name="Digest">The digest of the code and of where each part of it stands, whatever its comments say.</param>
-/// <param name="ReadsBytes">Whether the file takes others in as bytes, with <c>#embed</c> or <c>.incbin</c>.</param>
+/// <param name="ReadsBytes">Whether the file may take others in as bytes, with <c>#embed</c> or in assembly.</param>
 internal readonly record struct CodeDigest(string Digest, bool ReadsBytes);
 
 /// <summary>
@@ -66,6 +66,7 @@ internal static class CodeText
             {
                 (byte)'"' or (byte)'\'' => LiteralEnd(text, at),
                 (byte)'/' => AfterSlash(text, code, at),
+                (byte)'\\' when SplitsAWord(text, at) => -1,
                 >= (byte)'0' and <= (byte)'9' => NumberEnd(text, at),
                 var other when IsName(other) => WordEnd(text, at, ref readsBytes),
                 _ => at + 1,
@@ -87,15 +88,14 @@ internal static class CodeText
 
     private static bool HasLoneReturn(ReadOnlySpan<byte> text)
     {
-        for (var at = text.IndexOf((byte)'\r'); at >= 0;)
+        while (text.IndexOf((byte)'\r') is >= 0 and var at)
         {
             if (At(text, at + 1) != '\n')
             {
                 return true;
             }
 
-            var next = text[(at + 1)..].IndexOf((byte)'\r');
-            at = next < 0 ? -1 : at + 1 + next;
+            text = text[(at + 2)..];
         }
 
         return false;
@@ -117,7 +117,8 @@ internal static class CodeText
     // After the quote that closes the literal at start, on the same line; -1 without one.
     private static int LiteralEnd(ReadOnlySpan<byte> text, int start)
     {
-        for (var at = start + 1; at < text.Length && text[at] != '\n'; at++)
+        var at = start + 1;
+        while (at < text.Length && text[at] != '\n')
         {
             if (text[at] == text[start])
             {
@@ -125,7 +126,7 @@ internal static class CodeText
             }
 
             // What follows a backslash closes nothing, and a line end after one goes on with the literal.
-            at += text[at] == '\\' ? 1 : 0;
+            at += text[at] == '\\' ? 2 : 1;
         }
 
         return -1;
@@ -157,7 +158,8 @@ internal static class CodeText
             return RawStringEnd(text, end);
         }
 
-        readsBytes |= word.SequenceEqual("embed"u8);
+        // An assembler takes a file in with .incbin, which may be put together from several literals.
+        readsBytes |= word.SequenceEqual("embed"u8) || word.IndexOf("asm"u8) >= 0 || word.IndexOf("ASM"u8) >= 0;
         return word.SequenceEqual("include"u8) || word.SequenceEqual("include_next"u8) || word.SequenceEqual("import"u8) ||
             word.SequenceEqual("embed"u8) || word.StartsWith("__has_"u8)
             ? HeaderNameEnd(text, end)
@@ -181,24 +183,35 @@ internal static class CodeText
             : -1;
     }
 
-    // Two slashes in <a//b> are no comment, but only where a header is named. Such names are not worth telling apart.
+    // Two slashes in <a//b> are no comment, but only where a header is named. Such names are not worth telling apart, nor is
+    // a name that a comment or a line end keeps from the word before it.
     private static int HeaderNameEnd(ReadOnlySpan<byte> text, int start)
     {
-        var at = start;
-        while (At(text, at) is Space or (byte)'\t' or (byte)'(')
+        var line = text[start..];
+        var end = line.IndexOf((byte)'\n');
+        line = (end < 0 ? line : line[..end]).TrimEnd(" \t\r"u8);
+        if (line is [.., (byte)'\\'] || line.TrimStart(" \t("u8).StartsWith("/*"u8))
         {
-            at++;
+            return -1;
         }
 
-        if (At(text, at) != '<')
+        var open = line.IndexOf((byte)'<');
+        if (open < 0)
         {
             return start;
         }
 
-        var name = text[at..];
-        var end = name.IndexOfAny((byte)'>', (byte)'\n');
-        name = end < 0 ? name : name[..end];
+        var name = line[open..];
+        var close = name.IndexOf((byte)'>');
+        name = close < 0 ? name : name[..close];
         return name.IndexOfAny("\"'"u8) >= 0 || name.IndexOf("//"u8) >= 0 || name.IndexOf("/*"u8) >= 0 ? -1 : start;
+    }
+
+    // Whether the backslash at joins the two halves of a word across a line end.
+    private static bool SplitsAWord(ReadOnlySpan<byte> text, int at)
+    {
+        var after = text[(at + 1)..].TrimStart(" \t\r"u8);
+        return at > 0 && IsName(text[at - 1]) && after is [(byte)'\n', var next, ..] && (IsName(next) || next is (byte)'"' or (byte)'\\');
     }
 
     // Blanks the comment at start, if it is one, and says where to go on.

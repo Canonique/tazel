@@ -78,6 +78,11 @@ public sealed class CodeTextTests : IDisposable
     [InlineData("#include <a//b.h>\n")]
     [InlineData("#if __has_include(<a/*b.h>)\n#endif\n")]
     [InlineData("#include <never_closed // one\n")]
+    [InlineData("#include /* one */ <a//b.h>\n")]
+    [InlineData("#include /* one\n */ <a//b.h>\n")]
+    [InlineData("#include \\\n<a//b.h>\n")]
+    [InlineData("#em\\\nbed \"other.h\"\n")]
+    [InlineData("#em\\ \r\n\\\nbed \"other.h\"\n")]
     [InlineData("int a; // ??/\nint b;\n")]
     [InlineData("auto s = __TIMESTAMP__;\n")]
     [InlineData("int a; // one\rint b;\n")]
@@ -91,6 +96,8 @@ public sealed class CodeTextTests : IDisposable
     [Theory]
     [InlineData("#embed \"other.h\"\n", true)]
     [InlineData("asm(\".incbin \\\"other.h\\\"\");\n", true)]
+    [InlineData("__asm__(\".inc\" \"bin \\\"other.h\\\"\");\n", true)]
+    [InlineData("const char* text = \".incbin\";\n", true)]
     [InlineData("#include \"other.h\"\n", false)]
     [InlineData("", false)]
     public void AFileThatTakesInBytesIsKnown(string text, bool readsBytes) =>
@@ -111,6 +118,26 @@ public sealed class CodeTextTests : IDisposable
     [InlineData(false, false, "g++", "@options.txt")]
     public void OnlyACommandWhoseOutputDoesNotTellTheSourceLooksAtTheCode(bool isClang, bool enough, params string[] command) =>
         Assert.Equal(enough, CodeText.IsEnoughFor(command, isClang));
+
+    [Fact]
+    public void ACompilerIsGccByItsNameAndByTheFileBehindIt()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS(), "links need no rights on Linux, and gcc is clang on macOS");
+        _module.Write("clang-23", "");
+        _module.Write("x86_64-linux-gnu-g++-15", "");
+        Assert.False(IsGcc("g++", "clang-23"));
+        Assert.True(IsGcc("gcc", "x86_64-linux-gnu-g++-15"));
+        Assert.False(Planner.IsGcc(new Tool(Path.Combine(_module.Root, "clang-23"), [])));
+        Assert.True(Planner.IsGcc(new Tool("/nowhere/riscv64-linux-gnu-gcc", [])));
+        Assert.False(Planner.IsGcc(new Tool("/nowhere/cc", [])));
+
+        bool IsGcc(string name, string target)
+        {
+            var link = Path.Combine(_module.Root, name);
+            File.CreateSymbolicLink(link, Path.Combine(_module.Root, target));
+            return Planner.IsGcc(new Tool(link, []));
+        }
+    }
 
     [Theory]
     [InlineData("g++", "-O2")]
@@ -177,15 +204,23 @@ public sealed class CodeTextTests : IDisposable
         _module.Write("h.h", "#define VALUE 3 // two, and longer\n");
         await BuildAsync();
         Assert.NotEqual(written, Written());
-        written = Written();
 
         // Once a file takes another in as bytes, the comments of that one count.
         _module.Write("main.c", "#include \"h.h\"\nstatic const char* const embed = \"\";\nint main(void) { return VALUE + !embed; }\n");
-        await BuildAsync();
-        written = Written();
-        _module.Write("h.h", "#define VALUE 3 // three\n");
-        await BuildAsync();
-        Assert.NotEqual(written, Written());
+        await ACommentCompilesAsync("three");
+
+        // So it is when a file cannot be read for sure: it may do the same.
+        _module.Write("main.c", "#include \"h.h\"\n#if 0\ndon't\n#endif\nint main(void) { return VALUE; }\n");
+        await ACommentCompilesAsync("four");
+
+        async Task ACommentCompilesAsync(string comment)
+        {
+            await BuildAsync();
+            var before = Written();
+            _module.Write("h.h", $"#define VALUE 3 // {comment}\n");
+            await BuildAsync();
+            Assert.NotEqual(before, Written());
+        }
 
         async Task BuildAsync()
         {

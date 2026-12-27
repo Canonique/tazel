@@ -364,29 +364,30 @@ internal sealed class ActionGraph
             return [];
         }
 
+        var outputs = action.Outputs.Select(action.Full).ToHashSet(StringComparer.Ordinal);
         var code = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var file in files)
+        foreach (var file in files.Where(file => !outputs.Contains(file)))
         {
-            if (Planner.LanguageOf(file) is null or SourceLanguage.Assembly || !IsOfTheModule(action, file))
+            var relative = Path.GetRelativePath(action.Directory, file).Replace('\\', '/');
+            if (Path.IsPathRooted(relative) || relative.StartsWith("../", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            if (_digests.CodeOf(file) is { ReadsBytes: true })
+            if (_digests.CodeOf(file) is not { ReadsBytes: false })
             {
-                // Which files it takes in is not known here.
+                // It takes other files in as bytes, or may do so, and which ones is not known here.
                 return [];
             }
 
-            code.Add(file);
+            if (Planner.LanguageOf(file) is not (null or SourceLanguage.Assembly) && !relative.StartsWith(".tazel/", StringComparison.Ordinal))
+            {
+                code.Add(file);
+            }
         }
 
         return code;
     }
-
-    private static bool IsOfTheModule(BuildAction action, string file) =>
-        Path.GetRelativePath(action.Directory, file).Replace('\\', '/') is var relative && !Path.IsPathRooted(relative) &&
-        !relative.StartsWith("../", StringComparison.Ordinal) && !relative.StartsWith(".tazel/", StringComparison.Ordinal);
 
     // The two never meet: a digest of the bytes says so.
     private string CodeOrBytes(string path) => _digests.CodeOf(path)?.Digest ?? "bytes:" + _digests.Of(path);
