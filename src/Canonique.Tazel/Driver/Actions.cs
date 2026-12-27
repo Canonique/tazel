@@ -83,6 +83,9 @@ internal sealed class BuildAction
     /// </summary>
     public string? Identity { get; init; }
 
+    /// <summary>Whether the action writes the same when only comments of its sources and headers change, see <see cref="CodeText"/>.</summary>
+    public bool ReadsCode { get; init; }
+
     /// <summary>The file that keeps what the command printed the last time it ran, if the action has one.</summary>
     public string? LogFile { get; init; }
 
@@ -199,11 +202,33 @@ internal sealed class Digests
     /// <summary>The digest of <paramref name="file"/>, or null when it is not a readable regular file.</summary>
     public string? Of(string file) => _known.GetOrAdd(file, Read);
 
+    // As _known, for the code of a file apart from its comments; null for a file whose bytes must be compared.
+    private readonly ConcurrentDictionary<string, CodeDigest?> _code = new(StringComparer.Ordinal);
+
+    /// <summary>What a compiler sees of <paramref name="file"/>; null when only <see cref="Of"/> can tell a change of it.</summary>
+    public CodeDigest? CodeOf(string file) => _code.GetOrAdd(file, ReadCode);
+
     /// <summary>Forgets <paramref name="file"/>, before or after a build writes it.</summary>
-    public void Forget(string file) => _known.TryRemove(file, out _);
+    public void Forget(string file)
+    {
+        _known.TryRemove(file, out _);
+        _code.TryRemove(file, out _);
+    }
 
     /// <summary>How many files this build has read, for the tests.</summary>
     internal int Count => _known.Count;
+
+    private static CodeDigest? ReadCode(string file)
+    {
+        try
+        {
+            return CodeText.Of(File.ReadAllBytes(file));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     private static string? Read(string file)
     {

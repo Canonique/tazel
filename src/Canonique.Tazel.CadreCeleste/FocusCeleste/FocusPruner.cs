@@ -17,6 +17,7 @@ namespace Canonique.Tazel.CadreCeleste.FocusCeleste;
 internal static class FocusPruner
 {
     private const string FileKind = "file";
+    private const string CodeKind = "code";
 
     /// <summary>
     /// Partitions <paramref name="nodes"/> into working set, active reverse closure, frontier, and pruned set;
@@ -263,7 +264,10 @@ internal static class FocusPruner
     }
 
     private static IReadOnlyList<string> FileNamesOf(NodeKey key, FocusPaths paths) =>
-        string.Equals(key.Kind, FileKind, StringComparison.Ordinal) ? paths.NamesOf(key.Name) : [];
+        IsFile(key) ? paths.NamesOf(key.Name) : [];
+
+    // The nodes named by a file, whose bytes or whose code they stand for.
+    private static bool IsFile(NodeKey key) => key.Kind is FileKind or CodeKind;
 
     /// <summary>The name <paramref name="key"/> has among the hashes of evicted nodes, which hold no strings.</summary>
     public static ContentHash SealedKeyOf(NodeKey key) => ContentHash.FromString($"{key.Kind}\0{key.Name}");
@@ -373,7 +377,7 @@ internal static class FocusPruner
 
     private static string? TryDirectoryOf(NodeKey key, string? moduleRoot)
     {
-        if (!string.Equals(key.Kind, FileKind, StringComparison.Ordinal))
+        if (!IsFile(key))
         {
             return null;
         }
