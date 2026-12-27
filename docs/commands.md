@@ -406,7 +406,8 @@ tazel dotnet what-is CLI
   `terminate` lets the running command finish (waiting up to 60 seconds); `kill` stops immediately.
 
   A running daemon takes over `build`, `test` and `query`, which then start much faster. Their output and exit status
-  are the same, Ctrl+C cancels them, and they see the environment and the directory of the terminal they are typed in. The
+  are the same, Ctrl+C cancels them (the third press does not wait for the daemon), and they see the environment and the
+  directory of the terminal they are typed in. The
   daemon runs one command at a time; a second one says that it waits. Commands with `--dotnet-settings`, and modules
   whose `tazel_options.txt` has `dotnet-settings`, run without it, and so does everything else. Tools started by the
   daemon have its limits (`ulimit`, control group), not those of the terminal.

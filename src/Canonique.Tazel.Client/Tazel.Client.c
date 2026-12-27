@@ -45,6 +45,7 @@
 #define TAZEL_CLIENT_BLOCKED_LIMIT 3000
 #define TAZEL_CLIENT_POLL_STEP     250
 #define TAZEL_CLIENT_CANCELLED     130
+#define TAZEL_CLIENT_INTERRUPTS    3
 
 #ifdef __APPLE__
 #    define TAZEL_CLIENT_NANOSECONDS(dA_State) ((dA_State).st_mtimespec.tv_nsec)
@@ -72,24 +73,46 @@ typedef struct Text
 
 extern char** environ;
 
-/* What the signal handler needs: it asks the daemon to cancel the command. */
+/* What the signal handler needs. */
 static volatile sig_atomic_t gsSocket       = -1;
 static volatile sig_atomic_t gsWasCancelled = 0;
+static volatile sig_atomic_t gsInterrupts   = 0;
 
 /**
- * @brief Asks the daemon to cancel the command.
+ * @brief Asks the daemon to cancel the command, and ends this process at the third signal.
+ *
+ * The daemon may hang, and then nothing would answer. It is left alone: it may work for others.
  *
  * @param[in] aSignal The signal; not used.
  */
 static void
 HandleInterrupt(int aSignal)
 {
+        static const char sStopped[]
+                = "\ntazel: stopped waiting for the daemon after three interrupts\n";
+
         int savedError = errno;
 
         (void) aSignal;
         gsWasCancelled = 1;
+        gsInterrupts   = gsInterrupts + 1;
 
-        if(gsSocket >= 0 && write(gsSocket, "C", 1U) < 0)
+        if(gsInterrupts >= TAZEL_CLIENT_INTERRUPTS)
+        {
+                struct pollfd ready = { STDERR_FILENO, POLLOUT, 0 };
+
+                /* Only when it does not block: whoever reads it may have stopped too. */
+                if(poll(&ready, 1U, 0) == 1
+                   && write(STDERR_FILENO, sStopped, sizeof(sStopped) - 1U) < 0)
+                {
+                        /* Nobody reads it. */
+                }
+
+                _exit(TAZEL_CLIENT_CANCELLED);
+        }
+
+        /* Without waiting: a daemon that hangs does not read. */
+        if(gsSocket >= 0 && send(gsSocket, "C", 1U, MSG_DONTWAIT) < 0)
         {
                 /* The command ended in the meantime. */
         }
