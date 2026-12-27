@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -114,8 +115,7 @@ public sealed class WarmGraphsTests : IDisposable
         await graph.RecordAsync(Action(), Cancel);
         graph.Save();
         Assert.NotEqual(written, CadreCelesteStore.GenerationOf(GraphFile));
-        var stored = CadreCelesteStore.Load(GraphFile);
-        Assert.False(CadreCelesteStore.Differs(graph.Engine.Snapshot(), stored));
+        AssertSaysTheSame(graph.Engine.Snapshot(), CadreCelesteStore.Load(GraphFile));
 
         // An idle command does not make up for a file that is gone.
         File.Delete(GraphFile);
@@ -257,6 +257,115 @@ public sealed class WarmGraphsTests : IDisposable
     }
 
     [Fact]
+    public async Task ACommandWritesOnlyTheNodesThatChanged()
+    {
+        var (input, output) = (Path.Combine(_state, "other-in.txt"), Path.Combine(_state, "other.txt"));
+        Write(input, "another", TimeSpan.FromHours(1));
+        Write(output, "made of another", TimeSpan.FromHours(1));
+        var graph = Open();
+        await graph.RecordAsync(Action(), Cancel);
+        await graph.RecordAsync(Action(output, input), Cancel);
+        graph.Save();
+        var before = CadreCelesteStore.Load(GraphFile);
+
+        Write(_input, "two", TimeSpan.FromMinutes(30));
+        Write(_output, "made of two", TimeSpan.FromMinutes(30));
+        graph = Open();
+        Assert.False(await graph.IsCurrentAsync(Action(), Cancel));
+        await graph.RecordAsync(Action(), Cancel);
+        Assert.True(await graph.IsCurrentAsync(Action(output, input), Cancel));
+        graph.Save();
+
+        var after = CadreCelesteStore.Load(GraphFile);
+        AssertSaysTheSame(graph.Engine.Snapshot(), after);
+        Assert.NotEqual(before.Generation, after.Generation);
+        var (changed, other) = (ActionGraph.NodeOf(Action()), ActionGraph.NodeOf(Action(output, input)));
+        Assert.True(VerifiedAt(after, changed) > VerifiedAt(before, changed));
+        Assert.Equal(VerifiedAt(before, other), VerifiedAt(after, other));
+
+        // Both are current to a Tazel that knows only the file.
+        WarmGraphs.Turn(on: false);
+        graph = Open();
+        Assert.True(await graph.IsCurrentAsync(Action(), Cancel));
+        Assert.True(await graph.IsCurrentAsync(Action(output, input), Cancel));
+
+        static long VerifiedAt(GraphSnapshot snapshot, NodeKey key) => snapshot.Nodes.Single(node => node.Key == key).VerifiedAt;
+    }
+
+    [Fact]
+    public async Task AnActionThatCameOutTheSameFromAnotherInputIsNotRunAgainByTheNextProcess()
+    {
+        var graph = Open();
+        await graph.RecordAsync(Action(), Cancel);
+        graph.Save();
+
+        Write(_input, "one, with a comment", TimeSpan.FromMinutes(30));
+        graph = Open();
+        Assert.False(await graph.IsCurrentAsync(Action(), Cancel));
+        await graph.RecordAsync(Action(), Cancel);
+        graph.Save();
+
+        WarmGraphs.Turn(on: false);
+        Assert.True(await Open().IsCurrentAsync(Action(), Cancel));
+    }
+
+    [Fact]
+    public async Task AGraphThatAnotherTazelWroteMeanwhileOrThatDoesNotOpenIsWrittenWhole()
+    {
+        var graph = Open();
+        await graph.RecordAsync(Action(), Cancel);
+        graph.Save();
+        var stored = CadreCelesteStore.Load(GraphFile);
+        Assert.Null(CadreCelesteStore.Update(GraphFile, stored with { Nodes = [] }, stored.Generation + 1));
+        Assert.Equal(stored.Generation, CadreCelesteStore.GenerationOf(GraphFile));
+
+        foreach (var spoil in new Action[]
+        {
+            () => CadreCelesteStore.Save(GraphFile, stored with { Nodes = [] }),
+            () => File.WriteAllText(GraphFile, "not a graph"),
+        })
+        {
+            WarmGraphs.Turn(on: true);
+            graph = Open();
+            await graph.RecordAsync(Action(), Cancel);
+            graph.Save();
+            graph = Open();
+            Write(_input, $"input {Guid.NewGuid()}", TimeSpan.FromMinutes(20));
+            await graph.RecordAsync(Action(), Cancel);
+            spoil();
+            graph.Save();
+            AssertSaysTheSame(graph.Engine.Snapshot(), CadreCelesteStore.Load(GraphFile));
+        }
+    }
+
+    [Fact]
+    public async Task AFileThatDoesNotSayWhenItWasWrittenWholeIsWrittenWholeAtOnce()
+    {
+        var graph = Open();
+        await graph.RecordAsync(Action(), Cancel);
+        graph.Save();
+        var stored = CadreCelesteStore.Load(GraphFile);
+        Assert.True(stored.Extra.ContainsKey("written"));
+
+        // As Tazel 0.8.3 wrote it.
+        CadreCelesteStore.Save(GraphFile, stored with { Extra = new Dictionary<string, string> { ["commands"] = stored.Extra["commands"] } });
+        graph = Open();
+        Assert.True(await graph.IsCurrentAsync(Action(), Cancel));
+        graph.Save();
+        Assert.True(CadreCelesteStore.Load(GraphFile).Extra.ContainsKey("written"));
+    }
+
+    // Apart from what was verified last, which the file learns once a day.
+    private static void AssertSaysTheSame(GraphSnapshot memory, GraphSnapshot file)
+    {
+        Assert.Equal(Told(memory), Told(file));
+
+        static List<string> Told(GraphSnapshot snapshot) => [.. snapshot.Nodes
+            .Select(node => $"{node.Key} {node.IsInput} {node.ChangedAt} {node.Hash} {node.Stamp} {node.ErrorMessage} <- {string.Join(", ", node.Dependencies)}")
+            .Order(StringComparer.Ordinal)];
+    }
+
+    [Fact]
     public async Task OnlyTheGraphsUsedLastAreKept()
     {
         var states = Enumerable.Range(0, WarmGraphs.Capacity + 1).Select(i => Path.Combine(_state, $"module{i}")).ToList();
@@ -281,12 +390,12 @@ public sealed class WarmGraphsTests : IDisposable
 
     private ActionGraph Open() => ActionGraph.Open(_state, new Digests());
 
-    private BuildAction Action(string? output = null) => new()
+    private BuildAction Action(string? output = null, string? input = null) => new()
     {
         Description = "make out.txt",
         Command = ["make", "it"],
         Directory = _state,
-        Inputs = [_input],
+        Inputs = [input ?? _input],
         Outputs = [output ?? _output],
     };
 }

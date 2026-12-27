@@ -57,6 +57,11 @@ public sealed class GraphEngine
 
     private long _revision = 1;
     private long _changes;
+
+    // What a file of the graph does not say yet: these nodes, or everything. Under _stateGate.
+    private readonly HashSet<int> _unsaved = [];
+    private bool _allUnsaved = true;
+
     private long _greenHits;
     private long _redEvaluations;
     private long _prunedEvaluations;
@@ -132,7 +137,7 @@ public sealed class GraphEngine
             }
 
             (plan, verificationSet) = FocusPruner.Prune(_nodes, _interner, workingSet, moduleRoot, _verificationSet, _sealed);
-            _changes++;
+            ChangedAllLocked();
             _focusPlan = workingSet.IsActive ? plan : null;
             _verificationSet = verificationSet;
             return true;
@@ -173,7 +178,7 @@ public sealed class GraphEngine
             _nodes.Remove(id);
         }
 
-        _changes++;
+        ChangedAllLocked();
         _focusPlan = null;
         _verificationSet = VerificationSet.Empty;
         _sealed.Clear();
@@ -254,7 +259,7 @@ public sealed class GraphEngine
             }
 
             var nextRev = ++_revision;
-            _changes++;
+            ChangedLocked(id);
             _nodes[id] = new NodeRecord
             {
                 Id = id,
@@ -585,36 +590,57 @@ public sealed class GraphEngine
     {
         lock (_stateGate)
         {
-            var entries = new List<GraphNodeSnapshot>(_nodes.Count);
-            foreach (var node in _nodes.Values)
-            {
-                var key = _interner.GetKey(node.Id);
-                var deps = node.Dependencies.Select(depId => _interner.GetKey(depId)).ToArray();
-                entries.Add(new GraphNodeSnapshot(
-                    key,
-                    node.IsInput,
-                    node.ChangedAt,
-                    node.VerifiedAt,
-                    node.Hash,
-                    node.ValuePresent,
-                    node.Error?.Message,
-                    deps,
-                    node.Stamp)
-                {
-                    IsFrontier = node.IsFrontier,
-                });
-            }
-
-            return new GraphSnapshot(
-                _revision,
-                Volatile.Read(ref _greenHits),
-                Volatile.Read(ref _redEvaluations),
-                Volatile.Read(ref _prunedEvaluations),
-                entries)
-            {
-                Focus = _focusPlan,
-            };
+            return SnapshotLocked(_nodes.Values);
         }
+    }
+
+    /// <summary>
+    /// The nodes that became others since <see cref="MarkSaved"/>, for a file that holds the graph as it was then; null when
+    /// only the whole graph will do, as after a restore or while a focus is on. The file learns nothing of nodes that were
+    /// only verified again.
+    /// </summary>
+    public GraphSnapshot? SnapshotOfUnsaved()
+    {
+        lock (_stateGate)
+        {
+            return _allUnsaved || _focusPlan is not null ? null : SnapshotLocked(_unsaved.Select(id => _nodes[id]));
+        }
+    }
+
+    /// <summary>Says that a file holds the graph as it is now; see <see cref="SnapshotOfUnsaved"/>.</summary>
+    public void MarkSaved()
+    {
+        lock (_stateGate)
+        {
+            _unsaved.Clear();
+            _allUnsaved = false;
+        }
+    }
+
+    private GraphSnapshot SnapshotLocked(IEnumerable<NodeRecord> nodes)
+    {
+        var entries = nodes.Select(node => new GraphNodeSnapshot(
+            _interner.GetKey(node.Id),
+            node.IsInput,
+            node.ChangedAt,
+            node.VerifiedAt,
+            node.Hash,
+            node.ValuePresent,
+            node.Error?.Message,
+            Array.ConvertAll(node.Dependencies, _interner.GetKey),
+            node.Stamp)
+        {
+            IsFrontier = node.IsFrontier,
+        }).ToList();
+        return new GraphSnapshot(
+            _revision,
+            Volatile.Read(ref _greenHits),
+            Volatile.Read(ref _redEvaluations),
+            Volatile.Read(ref _prunedEvaluations),
+            entries)
+        {
+            Focus = _focusPlan,
+        };
     }
 
     /// <summary>
@@ -632,7 +658,7 @@ public sealed class GraphEngine
                 _revision = snapshot.Revision;
             }
 
-            _changes++;
+            ChangedAllLocked();
             foreach (var node in snapshot.Nodes.Where(node => !node.IsFrontier))
             {
                 var id = _interner.Intern(node.Key);
@@ -948,7 +974,7 @@ public sealed class GraphEngine
                 if (!_nodes.TryGetValue(id, out var raced))
                 {
                     _nodes[id] = fresh;
-                    _changes++;
+                    ChangedLocked(id);
                     raced = fresh;
                 }
 
@@ -1013,7 +1039,7 @@ public sealed class GraphEngine
                 var changed = newHash != input.Hash;
                 if (changed || newStamp != input.Stamp)
                 {
-                    _changes++;
+                    ChangedLocked(input.Id);
                 }
 
                 input.Value = newValue;
@@ -1116,13 +1142,31 @@ public sealed class GraphEngine
             // Compared with what the graph holds now, which another evaluation may have put there since.
             if (!_nodes.TryGetValue(id, out var before) || !SaysTheSame(before, updated))
             {
-                _changes++;
+                ChangedLocked(id);
+            }
+            else if (Array.Exists(updated.Dependencies, read => _nodes.TryGetValue(read, out var dependency) && dependency.ChangedAt > before.VerifiedAt))
+            {
+                // It came out the same from something new. A file that knows only of the verification before that would have it
+                // made once more.
+                _unsaved.Add(id);
             }
 
             _nodes[id] = updated;
             MarkReadLocked(updated.Dependencies, targetRevision);
             return updated;
         }
+    }
+
+    private void ChangedLocked(int id)
+    {
+        _changes++;
+        _unsaved.Add(id);
+    }
+
+    private void ChangedAllLocked()
+    {
+        _changes++;
+        _allUnsaved = true;
     }
 
     // Whether two states of a node are one to a stored graph, which does not count what was verified last.
