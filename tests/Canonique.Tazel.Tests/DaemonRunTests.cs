@@ -92,6 +92,10 @@ public sealed class DaemonRunTests : IAsyncLifetime
     public async Task TheCommandSeesTheClientsEnvironmentAndDirectory()
     {
         string? seen = null, leftover = "?", current = null;
+        // As the system names it to a process that is there: macOS keeps its temporary directory behind a symbolic link.
+        Directory.SetCurrentDirectory(_directory);
+        var real = Directory.GetCurrentDirectory();
+        Directory.SetCurrentDirectory(_workingDirectory);
         await StartAsync((_, _, _, _, _) =>
         {
             seen = Environment.GetEnvironmentVariable("TAZEL_TEST_CLIENT");
@@ -105,7 +109,7 @@ public sealed class DaemonRunTests : IAsyncLifetime
         await SendAsync("first");
         Assert.Equal("first", seen);
         Assert.Null(leftover);
-        Assert.Equal(new DirectoryInfo(_directory).FullName, current);
+        Assert.Equal(real, current);
         await SendAsync("second");
         Assert.Equal("second", seen);
         Assert.Null(leftover);
