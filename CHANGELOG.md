@@ -8,9 +8,9 @@
 
 - **Programs and shared libraries on Linux are linked with LLD where it is installed,** so their bytes differ from before. Linking
   takes a fraction of the time. Tazel tries it once with each GCC or Clang and the linker options given, and leaves the linker to
-  the compiler as before when that fails, for link-time optimization, with linker or version scripts, for a toolchain of an
-  archive or with a system root, and for another platform than this machine's. `--linker-options=-fuse-ld=bfd`, or the same in
-  `LinkerOptions`, takes GNU ld again.
+  the compiler as before when that fails, for link-time optimization, with linker or version scripts, with archives that the build
+  does not make, for a toolchain of an archive or with a system root, and for another platform than this machine's.
+  `--linker-options=-fuse-ld=bfd`, or the same in `LinkerOptions`, takes GNU ld again.
 
 ## 0.8.5 - 2026-12-27
 

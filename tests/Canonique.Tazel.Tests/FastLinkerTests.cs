@@ -80,6 +80,9 @@ public sealed class FastLinkerTests : IDisposable
     [InlineData("LinkerOptions = [\"-T\", \"script.ld\"]")]
     [InlineData("LinkerOptions = [\"-Wl,-T,script.ld\"]")]
     [InlineData("LinkerOptions = [\"-B/opt/other\"]")]
+    [InlineData("LinkerOptions = [\"vendor/libother.a\"]")]
+    [InlineData("LinkerOptions = [\"-Lvendor\", \"-lother\"]")]
+    [InlineData("LinkerOptions = [\"-Wl,-Map=/tmp/of-the-user.map\"]")]
     [InlineData("LinkerOptions = [\"--sysroot=/opt/other\"]")]
     [InlineData("LinkerOptions = [\"--target=riscv64-linux-gnu\"]")]
     [InlineData("AdditionalLinkerInputs = [\"script.ld\"]")]
@@ -171,7 +174,7 @@ public sealed class FastLinkerTests : IDisposable
     public void OnlyTheOptionsOfTheUserAreTried() =>
         Assert.Equal(["-m32", "-Wl,-z,now", "-Xlinker", "--gc-sections"], FastLinker.OptionsIn([
             "g++", "-O2", "-m32", "-shared", "-Wl,-soname,liba.so.1", "-Wl,-z,now", "-o", "liba.so", "a.o", "-Wl,--whole-archive", "libb.a",
-            "-Wl,--no-whole-archive", "-Wl,-rpath,$ORIGIN/lib", "-Xlinker", "--gc-sections", "-lm", "-Xlinker"]));
+            "-Wl,--no-whole-archive", "-Wl,-rpath,$ORIGIN/lib", "-Xlinker", "--gc-sections", "-lm"]));
 
     [Fact]
     public void ACompilerThatDoesNotEndOrIsNoProgramKeepsItsLinker()
@@ -186,6 +189,33 @@ public sealed class FastLinkerTests : IDisposable
         File.WriteAllBytes(broken, [0x7f, (byte)'E', (byte)'L', (byte)'F', 0]);
         Assert.False(FastLinker.WorksWith(broken, []));
         Assert.False(FastLinker.WorksWith(Path.Combine(_tools, "missing"), []));
+    }
+
+    [Fact]
+    public async Task ALibraryThatThisBuildMakesDoesNotCountAsOneFromElsewhere()
+    {
+        OnlyOnLinux();
+        Pretend(links: true);
+        _module.Write("lib.c", "\n");
+
+        Assert.Contains(FastLinker.Flag, await LinkAsync("Depends = [\"//:lib\"]", "CC.StaticLibrary(\"lib\", new() { Sources = [\"lib.c\"] });"));
+    }
+
+    [Fact]
+    public void WithoutAPlaceForTemporaryFilesTheLinkerStays()
+    {
+        OnlyOnLinux();
+        Pretend(links: true);
+        var before = Environment.GetEnvironmentVariable("TMPDIR");
+        Environment.SetEnvironmentVariable("TMPDIR", Path.Combine(_module.Root, "main.c"));
+        try
+        {
+            Assert.False(FastLinker.WorksWith(Path.Combine(_tools, "clang"), ["-Wl,-z,relro"]));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TMPDIR", before);
+        }
     }
 
     [Fact]

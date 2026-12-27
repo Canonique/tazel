@@ -377,7 +377,7 @@ internal sealed partial class Planner
         }
 
         command.AddRange(Options.LinkerOptions);
-        if (extraFiles.Count == 0 && TakesFastLinker(toolchain, command, compiles.Concat(actions)))
+        if (extraFiles.Count == 0 && TakesFastLinker(toolchain, command, objects.Concat(inputs), compiles.Concat(actions)))
         {
             // Before every other flag, so that one of the toolchain, the target or the command line decides.
             command.Insert(linkerAt, FastLinker.Flag);
@@ -446,9 +446,9 @@ internal sealed partial class Planner
     }
 
     /// <summary>Whether a link leaves the linker to the compiler and LLD can take it, see <see cref="FastLinker"/>.</summary>
-    private bool TakesFastLinker(CCToolchain toolchain, List<string> command, IEnumerable<BuildAction> actions) =>
+    private bool TakesFastLinker(CCToolchain toolchain, List<string> command, IEnumerable<string> made, IEnumerable<BuildAction> actions) =>
         toolchain.LeavesLinkerToCompiler && Options.Platform.GetOS() == OS.Linux && Options.Platform == Host.Platform &&
-        !IsZigCC(toolchain.Linker) && !FastLinker.IsOutOfPlace(command) && !actions.Any(action => action.ForLinkTimeOptimization) &&
+        toolchain.Linker.Prefix.Count == 0 && !FastLinker.IsOutOfPlace(command, made) && !actions.Any(action => action.ForLinkTimeOptimization) &&
         FastLinker.WorksWith(toolchain.Linker.Program, FastLinker.OptionsIn(command));
 
     private static IEnumerable<string> Flags(IReadOnlyList<Feature> features, CCAction action) =>

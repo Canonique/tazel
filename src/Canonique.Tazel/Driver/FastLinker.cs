@@ -32,57 +32,49 @@ internal static class FastLinker
 
     private static readonly ConcurrentDictionary<string, bool> Known = new(StringComparer.Ordinal);
 
-    // What names a linker script, objects for link-time optimization, or another place or target to take the linker for.
+    // What names a linker script, objects for link-time optimization, libraries that Tazel did not make, or another place or
+    // target to take the linker for.
     private static readonly string[] Reserved =
-        ["-flto", "-T", "-B", "--sysroot", "-target", "--target", "--gcc-toolchain", "--ld-path", "-specs", "--specs"];
+        ["-flto", "-T", "-L", "-l:", "-B", "--sysroot", "-target", "--target", "--gcc-toolchain", "--ld-path", "-specs", "--specs"];
 
     /// <summary>
     /// Whether <paramref name="command"/> has an option with which the trial would say nothing about the real link: LLD
-    /// reads no objects that GCC made for link-time optimization and is stricter with scripts, and a compiler told where
-    /// or for what to look may find another linker than in the trial.
+    /// reads no objects that GCC made for link-time optimization, which a library from elsewhere may hold, and is stricter
+    /// with scripts; and a compiler told where or for what to look may find another linker than in the trial.
     /// </summary>
-    public static bool IsOutOfPlace(IReadOnlyList<string> command) =>
-        command.Any(argument => argument.Contains("-script", StringComparison.Ordinal) || argument.Contains(",-T", StringComparison.Ordinal) ||
-            Array.Exists(Reserved, option => argument.StartsWith(option, StringComparison.Ordinal)));
+    /// <param name="command">The link.</param>
+    /// <param name="made">The objects and libraries in it that this build makes.</param>
+    public static bool IsOutOfPlace(IReadOnlyList<string> command, IEnumerable<string> made)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        var own = made.ToHashSet(StringComparer.Ordinal);
+        return command.Any(argument => argument.Contains("-script", StringComparison.Ordinal) ||
+            argument.Contains(",-T", StringComparison.Ordinal) ||
+            Array.Exists(Reserved, option => argument.StartsWith(option, StringComparison.Ordinal)) ||
+            (Path.GetExtension(argument) is ".a" or ".o" && !own.Contains(argument)));
+    }
 
     /// <summary>
     /// The options of a link command that go to the linker itself or choose the kind of program (<c>-m32</c>), without
     /// those Tazel adds, which every linker takes and which differ from target to target.
     /// </summary>
-    public static IReadOnlyList<string> OptionsIn(IReadOnlyList<string> command)
-    {
-        ArgumentNullException.ThrowIfNull(command);
-        var options = new List<string>();
-        for (var index = 0; index < command.Count; index++)
-        {
-            var argument = command[index];
-            if (argument == "-Xlinker" && index + 1 < command.Count)
-            {
-                options.Add(argument);
-                options.Add(command[++index]);
-            }
-            else if (argument.StartsWith("-m", StringComparison.Ordinal))
-            {
-                options.Add(argument);
-            }
-            else if (argument.StartsWith("-Wl,", StringComparison.Ordinal) &&
-                !argument.StartsWith("-Wl,-soname,", StringComparison.Ordinal) &&
-                !argument.StartsWith("-Wl,-rpath,", StringComparison.Ordinal) &&
-                argument is not ("-Wl,--whole-archive" or "-Wl,--no-whole-archive"))
-            {
-                options.Add(argument);
-            }
-        }
+    public static IReadOnlyList<string> OptionsIn(IReadOnlyList<string> command) =>
+        command.Where((argument, index) => (index > 0 && command[index - 1] == "-Xlinker") || IsOfTheUser(argument)).ToList();
 
-        return options;
-    }
+    private static bool IsOfTheUser(string argument) =>
+        argument == "-Xlinker" || argument.StartsWith("-m", StringComparison.Ordinal) ||
+        (argument.StartsWith("-Wl,", StringComparison.Ordinal) &&
+            !argument.StartsWith("-Wl,-soname,", StringComparison.Ordinal) &&
+            !argument.StartsWith("-Wl,-rpath,", StringComparison.Ordinal) &&
+            argument is not ("-Wl,--whole-archive" or "-Wl,--no-whole-archive"));
 
     /// <summary>Whether <paramref name="compiler"/>, a GCC or Clang, links a program with the LLD on PATH and <paramref name="options"/>.</summary>
     public static bool WorksWith(string compiler, IReadOnlyList<string> options, TimeSpan? patience = null)
     {
         ArgumentNullException.ThrowIfNull(compiler);
         ArgumentNullException.ThrowIfNull(options);
-        if (Host.Which(Program) is not { } linker || Identity(compiler) is not { } first || Identity(linker) is not { } second)
+        // An option with a path may name a file to write, such as a map, and a trial must not touch files of the user.
+        if (options.Any(option => option.Contains('/', StringComparison.Ordinal)) || Host.Which(Program) is not { } linker || Identity(compiler) is not { } first || Identity(linker) is not { } second)
         {
             return false;
         }
@@ -144,13 +136,14 @@ internal static class FastLinker
     // In a directory of its own, so an option that names a file of the module fails here, and the compiler's linker stays.
     private static bool Links(string compiler, IReadOnlyList<string> options, TimeSpan patience)
     {
-        var directory = Directory.CreateTempSubdirectory("tazel-linker-");
+        string? directory = null;
         try
         {
-            File.WriteAllText(Path.Combine(directory.FullName, "program.c"), "int main(void) { return 0; }\n");
+            directory = Directory.CreateTempSubdirectory("tazel-linker-").FullName;
+            File.WriteAllText(Path.Combine(directory, "program.c"), "int main(void) { return 0; }\n");
             var start = new ProcessStartInfo(compiler)
             {
-                WorkingDirectory = directory.FullName,
+                WorkingDirectory = directory,
                 UseShellExecute = false,
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
@@ -177,13 +170,28 @@ internal static class FastLinker
 
             return process.ExitCode == 0;
         }
-        catch (Exception problem) when (problem is Win32Exception or IOException or InvalidOperationException)
+        catch (Exception problem) when (problem is Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             return false;
         }
         finally
         {
-            directory.Delete(recursive: true);
+            Remove(directory);
+        }
+    }
+
+    private static void Remove(string? directory)
+    {
+        try
+        {
+            if (directory is not null)
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException)
+        {
+            // An empty program left in the directory for temporary files does no harm.
         }
     }
 }
