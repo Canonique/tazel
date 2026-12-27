@@ -213,6 +213,10 @@ Zig.Test("zig_core_test", new() { RootSourceFile = "zig/core.zig", TestFilter = 
 
 ## Toolchains
 
+On Linux, Tazel links with LLD where it is installed and works with the compiler and the linker options, by `-fuse-ld=lld` before all other flags of the
+link. A `-fuse-ld=` in `LinkerOptions`, a feature or `--linker-options` comes later, so it decides. The compiler's own linker stays
+for link-time optimization, with linker or version scripts, for a toolchain of an archive or with a `Sysroot`, and for other platforms.
+
 Toolchains are declared in a `BUILD.csx`, usually `toolchains/BUILD.csx`, and registered by label in `MODULE.csx`.
 For each family Tazel takes the first registered toolchain that runs on this machine and builds for the platform of
 the command. Without one, it uses this machine's own tools (clang, then gcc, then `zig cc`; zig), and only when the

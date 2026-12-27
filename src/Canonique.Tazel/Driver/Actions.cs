@@ -127,6 +127,16 @@ internal sealed class BuildAction
 
     private bool? _holdsCode;
 
+    /// <summary>
+    /// Whether this action, or one it reads, compiles for link-time optimization. As <see cref="PlanDigest"/>, only for a
+    /// planned action.
+    /// </summary>
+    public bool ForLinkTimeOptimization => _forLinkTimeOptimization ??=
+        Command.Any(argument => argument.StartsWith("-flto", StringComparison.Ordinal)) ||
+        Prerequisites.Exists(action => action.ForLinkTimeOptimization);
+
+    private bool? _forLinkTimeOptimization;
+
     private string MakePlanDigest()
     {
         var text = new StringBuilder();

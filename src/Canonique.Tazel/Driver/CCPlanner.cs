@@ -354,6 +354,7 @@ internal sealed partial class Planner
         var settings = (CCSettings)target.Settings;
         var command = new List<string>(toolchain.Linker.Command);
         command.AddRange(ModeFlags());
+        var linkerAt = command.Count;
         command.AddRange(ReproducibleLinkFlags(toolchain.Linker));
         command.AddRange(PlatformFlags(toolchain.Linker, toolchain));
         command.AddRange(Flags(features, shared ? CCAction.CppLinkSharedLibrary : CCAction.CppLinkExecutable));
@@ -376,6 +377,12 @@ internal sealed partial class Planner
         }
 
         command.AddRange(Options.LinkerOptions);
+        if (extraFiles.Count == 0 && TakesFastLinker(toolchain, command, compiles.Concat(actions)))
+        {
+            // Before every other flag, so that one of the toolchain, the target or the command line decides.
+            command.Insert(linkerAt, FastLinker.Flag);
+        }
+
         var link = new BuildAction
         {
             Kind = ActionKind.Link,
@@ -437,6 +444,18 @@ internal sealed partial class Planner
                 $"tazel coverage needs clang, and {target.Label} is built with {toolchain.C} of {toolchain.Name}");
         }
     }
+
+    /// <summary>
+    /// Whether a link leaves the linker to the compiler and LLD can take it. Not where LLD would fail a build that works:
+    /// it reads no objects that GCC made for link-time optimization, and is stricter with linker scripts.
+    /// </summary>
+    private bool TakesFastLinker(CCToolchain toolchain, List<string> command, IEnumerable<BuildAction> actions) =>
+        toolchain.LeavesLinkerToCompiler && Options.Platform.GetOS() == OS.Linux && Options.Platform == Host.Platform &&
+        !IsZigCC(toolchain.Linker) &&
+        !command.Exists(argument => argument.StartsWith("-flto", StringComparison.Ordinal) ||
+            argument.StartsWith("-T", StringComparison.Ordinal) || argument.Contains("-script", StringComparison.Ordinal)) &&
+        !actions.Any(action => action.ForLinkTimeOptimization) &&
+        FastLinker.WorksWith(toolchain.Linker.Program, FastLinker.OptionsIn(command));
 
     private static IEnumerable<string> Flags(IReadOnlyList<Feature> features, CCAction action) =>
         features.SelectMany(feature => feature.Settings.FlagSets)
