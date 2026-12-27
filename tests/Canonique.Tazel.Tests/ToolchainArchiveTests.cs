@@ -497,7 +497,15 @@ public sealed class ToolchainArchiveTests : IDisposable
 
         if (taken)
         {
-            Assert.Equal("end", File.ReadAllText(Path.Combine(ToolchainArchives.Ensure(Sha(bytes), url, "cc"), $"l{links}")));
+            var last = Path.Combine(ToolchainArchives.Ensure(Sha(bytes), url, "cc"), $"l{links}");
+            // An archive may be meant for a worker with Linux, so it is taken here too; macOS itself follows 32.
+            if (OperatingSystem.IsMacOS())
+            {
+                Assert.Equal($"l{links - 1}", new FileInfo(last).LinkTarget);
+                return;
+            }
+
+            Assert.Equal("end", File.ReadAllText(last));
             return;
         }
 

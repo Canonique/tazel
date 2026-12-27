@@ -105,7 +105,8 @@ public sealed class DaemonRunTests : IAsyncLifetime
         await SendAsync("first");
         Assert.Equal("first", seen);
         Assert.Null(leftover);
-        Assert.Equal(new DirectoryInfo(_directory).FullName, current);
+        // macOS keeps its temporary directory behind a symbolic link, and tells a process the real path.
+        Assert.Equal((OperatingSystem.IsMacOS() ? "/private" : "") + _directory, current);
         await SendAsync("second");
         Assert.Equal("second", seen);
         Assert.Null(leftover);
