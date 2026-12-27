@@ -62,8 +62,14 @@ internal static class Program
     /// </summary>
     internal static bool Interrupt(CancellationTokenSource cancel, ref int presses)
     {
+        // Counted first: what the cancellation calls may hang as well, and the next press comes on another thread.
+        if (Interlocked.Increment(ref presses) >= 3)
+        {
+            return false;
+        }
+
         cancel.Cancel();
-        return Interlocked.Increment(ref presses) < 3;
+        return true;
     }
 
     private static async Task<int?> RunInDaemonAsync(string[] arguments, string directory, CancellationToken cancel)

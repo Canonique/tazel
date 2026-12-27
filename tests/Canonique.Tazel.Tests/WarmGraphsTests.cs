@@ -66,6 +66,7 @@ public sealed class WarmGraphsTests : IDisposable
     [Fact]
     public async Task AGraphThatSaysNothingNewIsNotWritten()
     {
+        await UntilStampsAreTrustedAsync();
         var graph = Open();
         await graph.RecordAsync(Action(), Cancel);
         graph.Save();
@@ -96,6 +97,7 @@ public sealed class WarmGraphsTests : IDisposable
     [Fact]
     public async Task AChangeAfterAnIdleCommandIsWritten()
     {
+        await UntilStampsAreTrustedAsync();
         var graph = Open();
         await graph.RecordAsync(Action(), Cancel);
         graph.Save();
@@ -428,6 +430,10 @@ public sealed class WarmGraphsTests : IDisposable
         WarmGraphs.Turn(on: false);
         Assert.Null(WarmGraphs.Take(FileOf(states[1])));
     }
+
+    // The time of the last change, which no test can set, is part of a stamp on Linux and Windows. While it is less than two
+    // seconds ago the stamp is not kept, and the first command after that writes it, on a slow machine in the middle of a test.
+    private static Task UntilStampsAreTrustedAsync() => Task.Delay(TimeSpan.FromSeconds(3.5), Cancel);
 
     private static void Write(string file, string text, TimeSpan age)
     {

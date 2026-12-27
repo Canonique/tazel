@@ -89,7 +89,7 @@ static void
 HandleInterrupt(int aSignal)
 {
         static const char sStopped[]
-                = "\ntazel: stopped waiting for the daemon after three times Ctrl+C\n";
+                = "\ntazel: stopped waiting for the daemon after three interrupts\n";
 
         int savedError = errno;
 
@@ -99,7 +99,11 @@ HandleInterrupt(int aSignal)
 
         if(gsInterrupts >= TAZEL_CLIENT_INTERRUPTS)
         {
-                if(write(STDERR_FILENO, sStopped, sizeof(sStopped) - 1U) < 0)
+                struct pollfd ready = { STDERR_FILENO, POLLOUT, 0 };
+
+                /* Only when it does not block: whoever reads it may have stopped too. */
+                if(poll(&ready, 1U, 0) == 1
+                   && write(STDERR_FILENO, sStopped, sizeof(sStopped) - 1U) < 0)
                 {
                         /* Nobody reads it. */
                 }
