@@ -54,6 +54,9 @@ internal sealed class TargetProducts : IContentHashable
     /// <summary>C/C++ toolchains used while planning this target, retained across Cadre Celeste green hits.</summary>
     public List<CCToolchain> UsedCCToolchains { get; } = [];
 
+    /// <summary>Whether an action of these products runs code of the module: <see cref="BuildAction.HoldsCode"/>.</summary>
+    public bool HoldsCode => (Main?.HoldsCode ?? false) || HeaderActions.Exists(action => action.HoldsCode);
+
     /// <summary>
     /// Deterministic content hash of this target's planned products and reachable action DAG, used by Cadre Celeste
     /// for change pruning across dependent targets.

@@ -124,6 +124,37 @@ internal sealed class ActionGraph
         _planner.PlanAsync(planner, targets, cancel);
 
     /// <summary>
+    /// <see cref="OutputChecks.Problems"/> of <paramref name="goals"/>. Goals that were found in order stay so: a planned
+    /// action does not change, so the same ones are not looked at again.
+    /// </summary>
+    public IReadOnlyList<string> OutputProblems(IReadOnlyList<BuildAction> goals, OutputLayout layout)
+    {
+        ArgumentNullException.ThrowIfNull(goals);
+        ArgumentNullException.ThrowIfNull(layout);
+        if (_inOrder.TryGetValue(layout.OutRoot, out var known) && known.SequenceEqual(goals, ReferenceEqualityComparer.Instance))
+        {
+            return [];
+        }
+
+        var problems = OutputChecks.Problems(goals, layout);
+        // Those of a few configurations, so that the goals of one nobody builds any more do not stay.
+        if (!_inOrder.Remove(layout.OutRoot) && _inOrder.Count >= PlanGraph.CommandsKept)
+        {
+            _inOrder.Clear();
+        }
+
+        if (problems.Count == 0 && !goals.Any(goal => goal.HoldsCode))
+        {
+            _inOrder[layout.OutRoot] = goals;
+        }
+
+        return problems;
+    }
+
+    // The goals last found in order, by their configuration.
+    private readonly Dictionary<string, IReadOnlyList<BuildAction>> _inOrder = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Whether <paramref name="action"/> is current by the graph: its key, the actions it reads and every file it read or
     /// wrote are as when it was last recorded. The actions it reads must have been handled in this build first.
     /// </summary>
@@ -242,8 +273,6 @@ internal sealed class ActionGraph
 
     private void KeepForNext(ActionGraph graph)
     {
-        // Plans hold what the command planned them with, its module and its tools, so each command plans anew.
-        graph._engine.DiscardAnalysisCache();
         graph._planner.Forget();
         WarmGraphs.Give(_path, graph);
     }
