@@ -17,7 +17,7 @@ dotnet pack -c Release -o out
 ```
 
 ```xml
-<Project Sdk="Canonique.Tazel.PluginSdk/0.8.4">
+<Project Sdk="Canonique.Tazel.PluginSdk/0.8.5">
   <PropertyGroup>
     <TazelPluginGroup>com.example.tools</TazelPluginGroup>
     <TazelPluginName>greeter</TazelPluginName>

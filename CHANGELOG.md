@@ -6,13 +6,16 @@
 
 ## Unreleased
 
+## 0.8.5 - 2026-12-27
+
 - A build, a test run or `tazel dist` that Ctrl+C stops says that it was stopped and ends with 130, as every other stopped command
   does. It said "0 actions failed" and ended with 1.
 - The daemon keeps the plans of targets between commands. A target is planned again when something its plan is made from changed: its
   settings, the files its patterns match, its dependencies, the environment, or the compiler that is found on `PATH`. Plans that run
   code of the module or of a plugin are made for every command, as before.
 - Checking the files of a module with many sources takes the daemon and a single command less time: a header that a thousand
-  compilations read is passed a thousand times at once, no longer one by one.
+  compilations read is asked for once.
+- On macOS, the client `tazel` is built for macOS 14 and later, as .NET 10 is. That of 0.8.4 was built for macOS 15.
 
 ## 0.8.4 - 2026-12-27
 
