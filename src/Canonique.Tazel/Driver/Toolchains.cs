@@ -92,8 +92,16 @@ internal static class Host
 
 /// <summary>The C-family tools of a build, the features targets may turn on, and the system root they take.</summary>
 internal sealed class CCToolchain(
-    string name, Tool c, Tool cpp, Tool linker, Tool archiver, IReadOnlyList<Feature> features, string? sysroot = null)
+    string name, Tool c, Tool cpp, Tool linker, Tool archiver, IReadOnlyList<Feature> features, string? sysroot = null,
+    bool leavesLinkerToCompiler = true)
 {
+    /// <summary>
+    /// Whether the program that links is one of this machine, so that <see cref="FastLinker"/> may be asked about it. One of
+    /// an archive, or with a system root, comes with its own linker. <c>Tools.Linker</c> names a compiler that calls a
+    /// linker, so naming one says nothing here.
+    /// </summary>
+    public bool LeavesLinkerToCompiler { get; } = leavesLinkerToCompiler;
+
     public string Name { get; } = name;
 
     public Tool C { get; } = c;
@@ -154,7 +162,8 @@ internal sealed class ToolchainChooser(Workspace workspace, Platform platform)
             var linker = tools.Linker is null ? cpp : Required(tools.Linker, "Linker", registered);
             var archiver = Required(tools.Archiver ?? "ar", "Archiver", registered);
             chosen = new CCToolchain(registered.Label.ToString(), c, cpp, linker, archiver, settings.Features,
-                SysrootOf(settings.Sysroot, registered));
+                SysrootOf(settings.Sysroot, registered),
+                settings.Sysroot is null && !ToolchainArchives.IsReference(tools.Linker ?? tools.CppCompiler ?? tools.CCompiler));
         }
         else
         {
@@ -380,8 +389,8 @@ internal sealed class ToolchainChooser(Workspace workspace, Platform platform)
     private static (string?[] Tools, string? Sysroot) NamesOf(CCToolchainSettings cc) =>
         ([cc.Tools.CCompiler, cc.Tools.CppCompiler, cc.Tools.Linker, cc.Tools.Archiver], cc.Sysroot);
 
-    // Every program that HostClang, HostGcc, HostZig and the defaults of a registered toolchain look for.
-    private static readonly string[] HostToolNames = ["clang", "clang++", "llvm-ar", "ar", "gcc", "g++", "gcc-ar", "zig"];
+    // Every program that HostClang, HostGcc, HostZig, FastLinker and the defaults of a registered toolchain look for.
+    private static readonly string[] HostToolNames = ["clang", "clang++", "llvm-ar", "ar", "gcc", "g++", "gcc-ar", "zig", FastLinker.Program];
 
     /// <summary>How messages name the languages of <paramref name="family"/>.</summary>
     public static string FamilyName(Family family) => family switch

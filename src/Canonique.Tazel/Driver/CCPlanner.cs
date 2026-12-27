@@ -354,6 +354,7 @@ internal sealed partial class Planner
         var settings = (CCSettings)target.Settings;
         var command = new List<string>(toolchain.Linker.Command);
         command.AddRange(ModeFlags());
+        var linkerAt = command.Count;
         command.AddRange(ReproducibleLinkFlags(toolchain.Linker));
         command.AddRange(PlatformFlags(toolchain.Linker, toolchain));
         command.AddRange(Flags(features, shared ? CCAction.CppLinkSharedLibrary : CCAction.CppLinkExecutable));
@@ -376,6 +377,12 @@ internal sealed partial class Planner
         }
 
         command.AddRange(Options.LinkerOptions);
+        if (extraFiles.Count == 0 && TakesFastLinker(toolchain, command, objects.Concat(inputs), compiles.Concat(actions)))
+        {
+            // Before every other flag, so that one of the toolchain, the target or the command line decides.
+            command.Insert(linkerAt, FastLinker.Flag);
+        }
+
         var link = new BuildAction
         {
             Kind = ActionKind.Link,
@@ -437,6 +444,12 @@ internal sealed partial class Planner
                 $"tazel coverage needs clang, and {target.Label} is built with {toolchain.C} of {toolchain.Name}");
         }
     }
+
+    /// <summary>Whether a link leaves the linker to the compiler and LLD can take it, see <see cref="FastLinker"/>.</summary>
+    private bool TakesFastLinker(CCToolchain toolchain, List<string> command, IEnumerable<string> made, IEnumerable<BuildAction> actions) =>
+        toolchain.LeavesLinkerToCompiler && Options.Platform.GetOS() == OS.Linux && Options.Platform == Host.Platform &&
+        toolchain.Linker.Prefix.Count == 0 && !FastLinker.IsOutOfPlace(command, made) && !actions.Any(action => action.ForLinkTimeOptimization) &&
+        FastLinker.WorksWith(toolchain.Linker.Program, FastLinker.OptionsIn(command));
 
     private static IEnumerable<string> Flags(IReadOnlyList<Feature> features, CCAction action) =>
         features.SelectMany(feature => feature.Settings.FlagSets)
