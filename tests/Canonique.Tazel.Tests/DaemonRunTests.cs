@@ -394,6 +394,23 @@ public sealed class DaemonRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public void TheStampOfAFileThatIsNoAssemblyHasNoHeader()
+    {
+        var file = Path.Combine(_directory, "some.dll");
+        Assert.Equal("", DaemonConfig.StampOf(file));
+
+        // Too short, without the letters PE, and with a header that would begin behind the bytes that are read.
+        var far = new byte[1024];
+        far[0x3F] = 0xFF;
+        foreach (var bytes in new[] { new byte[10], new byte[1024], far })
+        {
+            File.WriteAllBytes(file, bytes);
+            File.SetLastWriteTimeUtc(file, DateTime.UnixEpoch.AddSeconds(2));
+            Assert.Equal($"{bytes.Length}-20000000-0", DaemonConfig.StampOf(file));
+        }
+    }
+
+    [Fact]
     public async Task ARequestOfAnotherVersionIsDeclined()
     {
         await StartAsync((_, _, _, _, _) => Task.FromResult(0));
