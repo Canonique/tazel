@@ -73,19 +73,8 @@ internal sealed class TargetProducts : IContentHashable
             AppendList(sb, "hdr", PublicHeaders);
             AppendList(sb, "tail", LinkTail);
 
-            var visited = new HashSet<BuildAction>(ReferenceEqualityComparer.Instance);
-            if (Main is not null)
-            {
-                sb.Append("main=");
-                AppendAction(sb, Main, visited);
-            }
-
-            foreach (var headerAction in HeaderActions)
-            {
-                sb.Append("hdract=");
-                AppendAction(sb, headerAction, visited);
-            }
-
+            sb.Append("main=").Append(Main?.PlanDigest ?? "").Append('\0');
+            AppendList(sb, "hdract", [.. HeaderActions.Select(action => action.PlanDigest)]);
             return ContentHash.FromString(sb.ToString());
         }
     }
@@ -96,36 +85,6 @@ internal sealed class TargetProducts : IContentHashable
         foreach (var item in items)
         {
             sb.Append(item).Append('\u001f');
-        }
-
-        sb.Append('\0');
-    }
-
-    private static void AppendAction(StringBuilder sb, BuildAction action, HashSet<BuildAction> visited)
-    {
-        var id = ActionStore.IdOf(action);
-        sb.Append(id).Append('\u001e');
-        if (!visited.Add(action))
-        {
-            return;
-        }
-
-        sb.Append((int)action.Kind).Append('\u001f');
-        sb.Append(action.Key).Append('\u001f');
-        sb.Append(action.Depfile ?? "").Append('\u001f');
-        sb.Append(action.Identity ?? "").Append('\u001f');
-        sb.Append(action.LogFile ?? "").Append('\u001f');
-        if (action.Work is { } work)
-        {
-            // The key names a step, not its code: a step planned again is another one to what holds the old action.
-            sb.Append(PlanInputs.IdentityOf(work)).Append('\u001f');
-        }
-
-        AppendList(sb, "in", action.Inputs);
-        AppendList(sb, "out", action.Outputs);
-        foreach (var prerequisite in action.Prerequisites)
-        {
-            AppendAction(sb, prerequisite, visited);
         }
 
         sb.Append('\0');

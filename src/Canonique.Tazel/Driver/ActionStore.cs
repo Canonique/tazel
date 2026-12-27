@@ -89,9 +89,7 @@ internal sealed class ActionStore : IDisposable
     public static string IdOf(BuildAction action)
     {
         ArgumentNullException.ThrowIfNull(action);
-        var output = action.Identity
-            ?? System.IO.Path.GetRelativePath(action.Directory, action.Full(action.Outputs[0])).Replace('\\', '/');
-        return IdOf(action.Target, action.Kind, output);
+        return action.Id;
     }
 
     /// <summary>

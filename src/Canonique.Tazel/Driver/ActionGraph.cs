@@ -60,6 +60,9 @@ internal sealed class ActionGraph
     // The graph as the file holds it, so that saving writes only what changed.
     private GraphSnapshot? _loaded;
 
+    // The engine's Changes when it held just what the file says.
+    private long _asStored = -1;
+
     private ActionGraph(string path, Digests digests)
     {
         _path = path;
@@ -174,6 +177,15 @@ internal sealed class ActionGraph
     public void Save(DateTimeOffset? now = null)
     {
         var seconds = (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
+        if (_loaded is not null && _engine.Changes == _asStored && !IsOverdue(_loaded, seconds) &&
+            !_commands.Exists(command => IsForgotten(command.Seconds, seconds)) && File.Exists(_path))
+        {
+            // Nothing to compare: a build in which nothing changed does not walk the graph to find that out.
+            KeepForNext(this);
+            return;
+        }
+
+        var changes = _engine.Changes;
         var whole = _engine.Snapshot();
         var pruned = Pruned(whole, seconds);
         if (_loaded is null || !File.Exists(_path) || NeedsWriting(pruned, _loaded, seconds))
@@ -188,11 +200,24 @@ internal sealed class ActionGraph
         }
         else
         {
-            // Plans hold what the command planned them with, its module and its tools, so each command plans anew.
-            _engine.DiscardAnalysisCache();
-            _planner.Forget();
-            WarmGraphs.Give(_path, whole.Nodes.Count == pruned.Nodes.Count ? this : WithoutUnused(pruned));
+            if (whole.Nodes.Count == pruned.Nodes.Count)
+            {
+                _asStored = changes;
+                KeepForNext(this);
+            }
+            else
+            {
+                KeepForNext(WithoutUnused(pruned));
+            }
         }
+    }
+
+    private void KeepForNext(ActionGraph graph)
+    {
+        // Plans hold what the command planned them with, its module and its tools, so each command plans anew.
+        graph._engine.DiscardAnalysisCache();
+        graph._planner.Forget();
+        WarmGraphs.Give(_path, graph);
     }
 
     // What the file no longer has must not stay in the memory of a daemon that runs for weeks either.
@@ -208,21 +233,28 @@ internal sealed class ActionGraph
     {
         _engine.RestoreMetadata(snapshot);
         _loaded = snapshot;
+        _asStored = _engine.Changes;
         _commands.AddRange(ParseCommands(snapshot.Extra.GetValueOrDefault(CommandsEntry)));
     }
 
     private static bool NeedsWriting(GraphSnapshot snapshot, GraphSnapshot stored, long now) =>
+        IsOverdue(stored, now) || CadreCelesteStore.Differs(snapshot, stored);
+
+    // Whether the file says too little of when commands ran, although nothing else in it is out of date.
+    private static bool IsOverdue(GraphSnapshot stored, long now) =>
         now - ParseCommands(stored.Extra.GetValueOrDefault(CommandsEntry)).Select(command => command.Seconds).DefaultIfEmpty().Max()
-            >= (long)UnwrittenFor.TotalSeconds ||
-        CadreCelesteStore.Differs(snapshot, stored);
+            >= (long)UnwrittenFor.TotalSeconds;
 
     // Whether the file is still what this graph was loaded from or saved to: another Tazel may have written it, or
     // tazel clean removed it.
     private bool IsAsStored() => _loaded is { Generation: not 0 } && CadreCelesteStore.GenerationOf(_path) == _loaded.Generation;
 
+    // Whether a command ran so long ago that what only it asked for goes.
+    private static bool IsForgotten(long command, long now) => now - command >= (long)UnusedFor.TotalSeconds;
+
     private GraphSnapshot Pruned(GraphSnapshot snapshot, long now)
     {
-        _commands.RemoveAll(command => now - command.Seconds >= (long)UnusedFor.TotalSeconds);
+        _commands.RemoveAll(command => IsForgotten(command.Seconds, now));
         var recent = _commands;
         // An action or plan node last verified before the first recent command was not asked for by any of them.
         var cutoff = recent.Count == 0 ? long.MaxValue : recent.Min(command => command.Revision);
