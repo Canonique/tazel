@@ -312,13 +312,20 @@ public sealed class GraphEngine
     }
 
     /// <summary>Drops cached non-input values while retaining their hashes and dependencies for pruning.</summary>
-    public void DiscardAnalysisCache()
+    public void DiscardAnalysisCache() => DiscardValues((_, _) => true);
+
+    /// <summary>
+    /// Drops the values <paramref name="discard"/> names, of nodes that are no inputs, and retains their hashes and
+    /// dependencies. A node keeps its value only as long as what it depends on does not change.
+    /// </summary>
+    public void DiscardValues(Func<NodeKey, object?, bool> discard)
     {
+        ArgumentNullException.ThrowIfNull(discard);
         lock (_stateGate)
         {
             foreach (var node in _nodes.Values)
             {
-                if (!node.IsInput)
+                if (!node.IsInput && node.ValuePresent && discard(_interner.GetKey(node.Id), node.Value))
                 {
                     node.Value = null;
                     node.ValuePresent = false;
@@ -376,9 +383,18 @@ public sealed class GraphEngine
             return true;
         }
 
-        foreach (var depId in node.Dependencies)
+        // Most of what an action reads was looked at for another one before it, such as the headers of the system: those are
+        // passed under one lock, and only the others are asked for one by one.
+        for (var at = 0; at < node.Dependencies.Length; at++)
         {
-            if (!await IsUnchangedForAsync(depId, node.VerifiedAt, revision, cancel).ConfigureAwait(false))
+            bool? unchanged;
+            lock (_stateGate)
+            {
+                unchanged = SkipUnchangedLocked(node, ref at, revision);
+            }
+
+            unchanged ??= await IsUnchangedForAsync(node.Dependencies[at], node.VerifiedAt, revision, cancel).ConfigureAwait(false);
+            if (!unchanged.Value)
             {
                 return false;
             }
@@ -410,6 +426,29 @@ public sealed class GraphEngine
                 ? node
                 : null;
         }
+    }
+
+    // Moves at past the dependencies of node that are known in this revision and did not change since node was verified: true
+    // at the end of them, false at one that did change, and null at one that IsUnchangedForAsync has to look at.
+    private bool? SkipUnchangedLocked(NodeRecord node, ref int at, long revision)
+    {
+        for (; at < node.Dependencies.Length; at++)
+        {
+            if (!_nodes.TryGetValue(node.Dependencies[at], out var dependency) || dependency.IsFrontier || dependency.Unknown ||
+                (dependency.VerifiedAt != revision && !dependency.IsInput))
+            {
+                return null;
+            }
+
+            // An input that is known needs no resolver, whichever revision it was looked at in.
+            dependency.VerifiedAt = revision;
+            if (dependency.ChangedAt > node.VerifiedAt)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // Whether the dependency depId has not changed since verifiedAt: an input is checked now; anything else must already
@@ -500,10 +539,12 @@ public sealed class GraphEngine
             {
                 return false;
             }
+
+            // Also when a later one ends the walk: at worst UnverifyReadersLocked then looks for readers that are not there.
+            dependency.ReadAt = Math.Max(dependency.ReadAt, revision);
         }
 
         node.VerifiedAt = revision;
-        MarkReadLocked(node.Dependencies, revision);
         return true;
     }
 

@@ -81,6 +81,12 @@ talks to the daemon itself.
 `DaemonRunRequest` describes the request and `DaemonFrames` the answer. A client and a daemon of different builds do not work
 together: both compare the size, the time and the header of `tazel.dll`, and the daemon declines when they differ.
 
+Between commands the daemon keeps two things for each of the modules used last (`WarmGraphs`): the graph of actions, and the
+plans of targets (`PlanGraph`). The module itself is loaded for every command. `PlanInputs` writes down all that a plan is made
+from, and a plan stays while that text is the same. So whatever a planner begins to read has to be in `PlanInputs` too. A plan with
+code of the module or a plugin would keep that whole module in memory, so it is dropped, and so is one that the last eight commands did
+not ask for.
+
 ### Why the client is written in C
 
 **Why not C#:** a client is a new process for every command, and .NET takes longer to start than a build with nothing to do

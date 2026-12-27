@@ -119,6 +119,14 @@ internal sealed class BuildAction
 
     private string? _planDigest;
 
+    /// <summary>
+    /// Whether this action, or one it reads, runs code of the module or a plugin. Such an action holds the module it was
+    /// planned from, so it does not outlive the command. As <see cref="PlanDigest"/>, only for a planned action.
+    /// </summary>
+    public bool HoldsCode => _holdsCode ??= Work is not null || Prerequisites.Exists(action => action.HoldsCode);
+
+    private bool? _holdsCode;
+
     private string MakePlanDigest()
     {
         var text = new StringBuilder();

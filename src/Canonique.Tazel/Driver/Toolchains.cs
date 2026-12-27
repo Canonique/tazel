@@ -344,6 +344,45 @@ internal sealed class ToolchainChooser(Workspace workspace, Platform platform)
             ? Host.Which("zig") is null ? null : "zig on PATH"
             : (HostClang() ?? (family == Family.CC ? HostGcc() ?? HostZig() : null))?.Name;
 
+    /// <summary>
+    /// The files that the tools of the registered toolchains and of this machine are, by name; null for one that is not
+    /// here. For <see cref="PlanInputs"/>: a plan names its tools by their full paths.
+    /// </summary>
+    public IReadOnlyDictionary<string, string?> ToolsFound()
+    {
+        var found = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var toolchain in workspace.Registered)
+        {
+            var (names, sysroot) = toolchain.Settings is ZigToolchainSettings zig
+                ? ([zig.Tools.Zig], zig.Sysroot)
+                : NamesOf((CCToolchainSettings)toolchain.Settings);
+            // The path in an archive is that of its SHA-256, which the settings have.
+            foreach (var name in names.OfType<string>().Where(name => !ToolchainArchives.IsReference(name)))
+            {
+                found[name] = Host.Which(name);
+            }
+
+            // A plan only names the directory. Its headers are inputs of the actions that read them.
+            if (sysroot is not null && !ToolchainArchives.IsReference(sysroot))
+            {
+                found["sysroot " + sysroot] = Directory.Exists(Path.Combine(workspace.Main.Root, sysroot)) ? "" : null;
+            }
+        }
+
+        foreach (var name in HostToolNames)
+        {
+            found[name] = Host.Which(name);
+        }
+
+        return found;
+    }
+
+    private static (string?[] Tools, string? Sysroot) NamesOf(CCToolchainSettings cc) =>
+        ([cc.Tools.CCompiler, cc.Tools.CppCompiler, cc.Tools.Linker, cc.Tools.Archiver], cc.Sysroot);
+
+    // Every program that HostClang, HostGcc, HostZig and the defaults of a registered toolchain look for.
+    private static readonly string[] HostToolNames = ["clang", "clang++", "llvm-ar", "ar", "gcc", "g++", "gcc-ar", "zig"];
+
     /// <summary>How messages name the languages of <paramref name="family"/>.</summary>
     public static string FamilyName(Family family) => family switch
     {

@@ -39,27 +39,10 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        rid: [linux-x64, linux-arm64, linux-musl-x64, linux-musl-arm64, win-x64, win-arm64]
+        rid: [linux-x64, linux-arm64, linux-musl-x64, linux-musl-arm64, win-x64, win-arm64, osx-arm64, osx-x64]
     uses: $/.github/workflows/release-archive.yml
     with:
       tag: ${{ github.event.release.tag_name || inputs.tag }}
-      os: ubuntu-26.04
-      rid: ${{ matrix.rid }}
-
-  # Apart from the others: GitHub can be out of macOS machines for hours, and the other archives and the NuGet packages
-  # do not wait for one. When a job here ends without a machine, "Re-run failed jobs" adds the archives later.
-  # On macOS, so that the SDK signs the launcher, which arm64 Macs require.
-  build-macos:
-    name: Build (${{ matrix.rid }})
-    if: startsWith(github.event.release.tag_name || inputs.tag, 'tazel-')
-    strategy:
-      fail-fast: false
-      matrix:
-        rid: [osx-arm64, osx-x64]
-    uses: $/.github/workflows/release-archive.yml
-    with:
-      tag: ${{ github.event.release.tag_name || inputs.tag }}
-      os: macos-15
       rid: ${{ matrix.rid }}
 
   attach:
@@ -70,18 +53,7 @@ jobs:
       contents: write # to attach the archives to the release
     with:
       tag: ${{ github.event.release.tag_name || inputs.tag }}
-      archives: "archive-{linux,win}-*"
-
-  # After attach, because both write the sums file.
-  attach-macos:
-    name: Attach (macOS)
-    needs: [attach, build-macos]
-    uses: $/.github/workflows/release-attach.yml
-    permissions:
-      contents: write # to attach the archives to the release
-    with:
-      tag: ${{ github.event.release.tag_name || inputs.tag }}
-      archives: archive-osx-*
+      archives: archive-*
 
   nuget:
     name: Publish the NuGet packages

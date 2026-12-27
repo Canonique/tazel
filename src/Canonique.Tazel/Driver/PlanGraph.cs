@@ -20,9 +20,9 @@ namespace Canonique.Tazel.Driver;
 /// <c>plan:&lt;config&gt;:&lt;label&gt;</c> node depending on its <c>planinput</c> (options, environment, toolchains, the
 /// target's settings and the files its patterns match; see <see cref="PlanInputs"/>), its module's <c>MODULE.csx</c> /
 /// <c>tazel_envs.txt</c>, its package's <c>BUILD.csx</c>, and the <c>plan</c> nodes of its dependencies. Unchanged targets are green hits; edits that yield identical
-/// <see cref="TargetProducts"/> prune downstream re-planning via <see cref="TargetProducts.ContentHash"/>. Products hold
-/// the actions themselves, code included, so they live as long as the process that planned them: after a restart only
-/// their hashes are known, and each plan is made once again.
+/// <see cref="TargetProducts"/> prune downstream re-planning via <see cref="TargetProducts.ContentHash"/>. Products
+/// hold the actions themselves, so they live as long as the process that planned them: after a restart only their hashes are
+/// known, and each plan is made once again. Between the commands of a daemon, <see cref="Forget"/> says which stay.
 /// </summary>
 internal sealed class PlanGraph
 {
@@ -42,8 +42,35 @@ internal sealed class PlanGraph
         _engine.Register(PlanKind, EvaluatePlanAsync);
     }
 
-    /// <summary>Lets go of the targets and planners of the command that ends.</summary>
-    public void Forget() => _activeTargets.Clear();
+    /// <summary>For how many commands a plan stays that none of them asked for.</summary>
+    internal const int CommandsKept = 8;
+
+    // The command that asked for a plan last, counted from the first one of this graph.
+    private readonly Dictionary<NodeKey, int> _askedIn = [];
+    private int _command;
+
+    /// <summary>
+    /// Lets go of the targets and planners of the command that ends, and of the plans that would hold them: those with code
+    /// of the module or a plugin. The others stay for the next command, which takes them when their inputs are the same.
+    /// </summary>
+    public void Forget()
+    {
+        foreach (var key in _activeTargets.Keys)
+        {
+            _askedIn[key] = _command;
+        }
+
+        _activeTargets.Clear();
+        var focused = _engine.ActiveFocusPlan is not null;
+        _engine.DiscardValues((key, value) => focused || value is not TargetProducts { HoldsCode: false } ||
+            _command - _askedIn.GetValueOrDefault(key, _command - CommandsKept) >= CommandsKept);
+        foreach (var key in _askedIn.Where(entry => _command - entry.Value >= CommandsKept).Select(entry => entry.Key).ToList())
+        {
+            _askedIn.Remove(key);
+        }
+
+        _command++;
+    }
 
     /// <summary>The Cadre Celeste planning node for <paramref name="label"/> under <paramref name="layout"/>.</summary>
     public static NodeKey PlanNodeOf(OutputLayout layout, TargetLabel label) =>
@@ -69,7 +96,10 @@ internal sealed class PlanGraph
         foreach (var (key, owner, target) in PrepareSession(planner, targets))
         {
             _failed[key] = true;
-            owner.SeedPlanned(target, await _engine.GetAsync<TargetProducts>(key, cancel).ConfigureAwait(false));
+            var products = await _engine.GetAsync<TargetProducts>(key, cancel).ConfigureAwait(false);
+            // Asked for from the bottom up, so that no chain of actions is followed to its end at once.
+            _ = products.HoldsCode;
+            owner.SeedPlanned(target, products);
             _failed.TryRemove(key, out _);
         }
 
