@@ -366,6 +366,7 @@ internal sealed class ToolchainChooser(Workspace workspace, Platform platform)
                 found[name] = Host.Which(name);
             }
 
+            // A plan only names the directory. Its headers are inputs of the actions that read them.
             if (sysroot is not null && !ToolchainArchives.IsReference(sysroot))
             {
                 found["sysroot " + sysroot] = Directory.Exists(Path.Combine(workspace.Main.Root, sysroot)) ? "" : null;

@@ -83,6 +83,21 @@ public sealed class KeptPlansTests : IDisposable
     }
 
     [Fact]
+    public async Task ADependencyThatIsPlannedAgainToTheSameKeepsItsActions()
+    {
+        var first = await CommandAsync("//app:app", "//base:base");
+
+        // Only a comment: base is planned again, comes out the same, and app is not planned.
+        var file = Path.Combine(_module.Root, "base", "BUILD.csx");
+        _module.Write("base/BUILD.csx", await File.ReadAllTextAsync(file, Cancel) + "\n// Only a comment.\n");
+        var second = await CommandAsync("//app:app", "//base:base");
+
+        Assert.Same(first["//app:app"], second["//app:app"]);
+        Assert.Same(first["//base:base"], second["//base:base"]);
+        Assert.Contains(second["//base:base"], second["//app:app"].Prerequisites);
+    }
+
+    [Fact]
     public async Task AFileAPatternNowMatchesIsPlannedInTheNextCommand()
     {
         var first = await CommandAsync("//app:app", "//base:base");
@@ -150,7 +165,8 @@ public sealed class KeptPlansTests : IDisposable
 
         for (var attempt = 0; attempt < 10 && modules.Exists(module => module.IsAlive); attempt++)
         {
-            // Off the stack that the last command ended on.
+            // Off the stack that the last command ended on. Whether something still holds a module shows only after a
+            // collection; ten rounds are the most, and one is what it takes when nothing does.
             await Task.Yield();
             GC.Collect();
             GC.WaitForPendingFinalizers();
