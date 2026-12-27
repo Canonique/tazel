@@ -31,6 +31,12 @@ internal sealed record DaemonConfig(
     public const int DefaultIdleMinutes = 180;
     public const long DefaultMaxHeapBytes = 2L * 1024 * 1024 * 1024;
 
+    /// <summary>
+    /// The assembly that this process was started from, as <see cref="StampOf"/> says it. The client in C cannot read the
+    /// <see cref="AssemblyMvid"/>, so this is what a client and the daemon compare before a command runs.
+    /// </summary>
+    public string Build { get; init; } = StampOf(typeof(DaemonConfig).Assembly.Location);
+
     /// <summary>Builds the daemon configuration from the current process environment.</summary>
     public static DaemonConfig FromEnvironment(string? executableOverride = null)
     {
@@ -57,6 +63,21 @@ internal sealed record DaemonConfig(
         {
             File.SetUnixFileMode(DirectoryPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
+    }
+
+    /// <summary>
+    /// The size of a file and the time it was written, in steps of 100 ns since 1970, or nothing when there is no such file.
+    /// <c>FindBuild</c> in <c>Tazel.Client.c</c> makes the same text.
+    /// </summary>
+    public static string StampOf(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return "";
+        }
+
+        var file = new FileInfo(path);
+        return string.Create(CultureInfo.InvariantCulture, $"{file.Length}-{(file.LastWriteTimeUtc - DateTime.UnixEpoch).Ticks}");
     }
 
     /// <summary>Returns the first 16 lowercase hex characters of SHA-256 of <paramref name="installPath"/>.</summary>

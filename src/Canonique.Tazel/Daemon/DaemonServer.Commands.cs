@@ -50,7 +50,7 @@ internal sealed partial class DaemonServer
     {
         var gate = new System.Threading.Lock();
         if (command is null || request is null ||
-            !string.Equals(request.AssemblyMvid, config.AssemblyMvid, StringComparison.Ordinal))
+            !string.Equals(request.Build, config.Build, StringComparison.Ordinal))
         {
             Send(client, gate, DaemonFrameKind.Declined, []);
             return;

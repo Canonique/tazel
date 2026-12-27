@@ -53,6 +53,20 @@
     <ProjectReference Include="../Canonique.Tazel.Portal.ModulesProtocol/Canonique.Tazel.Portal.ModulesProtocol.csproj" />
     <ProjectReference Include="../Canonique.Tazel.Portal.PluginsProtocol/Canonique.Tazel.Portal.PluginsProtocol.csproj" />
   </ItemGroup>
+  <!--
+    On Linux and macOS a published Tazel starts with a small C program, src/Canonique.Tazel.Client: it hands commands to a
+    running daemon without waiting for .NET to start, and starts tazel-net, the .NET program, for everything else.
+    TazelClientCompiler is the compiler for the platform that Tazel is published for; TazelClient=false leaves the client out.
+  -->
+  <PropertyGroup>
+    <TazelClient Condition="'$(TazelClient)' == '' and ($(RuntimeIdentifier.StartsWith('linux')) or $(RuntimeIdentifier.StartsWith('osx')))">true</TazelClient>
+    <TazelClientCompiler Condition="'$(TazelClientCompiler)' == ''">cc</TazelClientCompiler>
+    <TazelClientSources>../Canonique.Tazel.Client/Tazel.Client.c ../Canonique.Tazel.Client/Tazel.Sha256.c</TazelClientSources>
+  </PropertyGroup>
+  <Target Name="PublishClient" AfterTargets="Publish" Condition="'$(TazelClient)' == 'true'">
+    <Move SourceFiles="$(PublishDir)tazel" DestinationFiles="$(PublishDir)tazel-net" />
+    <Exec Command="$(TazelClientCompiler) -std=c11 -pedantic-errors -O2 -o &quot;$(PublishDir)tazel&quot; $(TazelClientSources)" />
+  </Target>
   <ItemGroup>
     <InternalsVisibleTo Include="Canonique.Tazel.Tests" />
     <InternalsVisibleTo Include="Canonique.Tazel.Benchmarks" />

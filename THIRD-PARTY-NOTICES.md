@@ -22,6 +22,7 @@ Tazel ships with the libraries below. Their licenses are in [LICENSES/](LICENSES
 | [StackExchange.Redis](https://github.com/StackExchange/StackExchange.Redis) and RESPite | MIT | Copyright (c) 2014 Stack Exchange |
 | [Canonique.LibZstd.NET](https://github.com/Canonique/libzstd.net) and Canonique.InvokeLibZstd.NET | BSD-3-Clause | Copyright (c) 2026 Progmasoft; Copyright (c) 2026 Canonique |
 | [Zstandard (libzstd)](https://github.com/facebook/zstd), carried by Canonique.InvokeLibZstd.NET and used under BSD-3-Clause only | BSD-3-Clause | Copyright (c) Meta Platforms, Inc. and affiliates |
+| [musl](https://musl.libc.org/), in the client `tazel` of the archives for Linux | MIT | Copyright © 2005-2020 Rich Felker, et al. |
 
 The libraries that only build and test Tazel (xUnit, CsCheck, Snapshooter, Coverlet, BenchmarkDotNet, SharpFuzz,
 DocFX, Grpc.AspNetCore, Microsoft.AspNetCore.TestHost) are not part of what is shipped.

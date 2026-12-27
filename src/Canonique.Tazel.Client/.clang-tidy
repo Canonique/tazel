@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+# SPDX-License-Identifier: MIT
+# The profile of the Canonique CoreC Coding Standards.
+---
+Checks: >-
+  -*,
+  clang-analyzer-core.*,
+  clang-analyzer-deadcode.*,
+  clang-analyzer-unix.Malloc,
+  bugprone-macro-repeated-side-effects,
+  bugprone-sizeof-expression,
+  bugprone-suspicious-memset-usage
+WarningsAsErrors: ''
+HeaderFilterRegex: '.*'
+FormatStyle: file
+SystemHeaders: false
+...

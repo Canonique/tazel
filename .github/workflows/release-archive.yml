@@ -52,6 +52,18 @@ jobs:
           version=$(dotnet msbuild src/Canonique.Tazel -getProperty:Version)
           test "tazel-$version" = "$TAG" || { echo "the tag $TAG is not tazel-$version" >&2; exit 1; }
 
+      # Zig compiles the client (src/Canonique.Tazel.Client) for each Linux from here, against musl and without shared
+      # libraries, so one program runs on every distribution. Checked against the SHA-256 that ziglang.org publishes.
+      - name: Install Zig
+        if: startsWith(inputs.rid, 'linux-')
+        shell: bash
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+
       # Framework-dependent: the archive runs on the .NET 10 runtime of the machine. ReadyToRun: the assemblies carry
       # machine code for the RID beside their IL, so a command does not wait for the JIT to compile Tazel and its
       # libraries first; on another runtime the IL runs as it is.
@@ -60,8 +72,15 @@ jobs:
         env:
           RID: ${{ inputs.rid }}
         run: |
+          case "$RID" in
+            linux-*arm64) compiler="zig cc -target aarch64-linux-musl -static -s" ;;
+            linux-*x64) compiler="zig cc -target x86_64-linux-musl -static -s" ;;
+            osx-arm64) compiler="clang -arch arm64" ;;
+            osx-x64) compiler="clang -arch x86_64" ;;
+            *) compiler="" ;; # Windows has the .NET client.
+          esac
           dotnet publish src/Canonique.Tazel -c Release -r "$RID" --self-contained false -p:PublishReadyToRun=true \
-            -o "artifacts/$TAG-$RID"
+            ${compiler:+"-p:TazelClientCompiler=$compiler"} -o "artifacts/$TAG-$RID"
           cd artifacts
           if [[ "$RID" == win-* ]]; then
             zip -qr "$TAG-$RID.zip" "$TAG-$RID"
