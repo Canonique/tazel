@@ -653,7 +653,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             reporter.Status, labels).ConfigureAwait(false);
         WarnAboutProjectFiles(workspace);
         var buildOptions = OptionsOf(flags, workspace.Main.Globals.execution?.Settings, kind, platform, mode, workspace.NonDefaultBuildSettings,
-            ResourcesOf(flags));
+            ResourcesOf(flags), SourceDigestsOf(flags));
         var selected = Select(new Selector(workspace, platform), labels, kind, platform);
         CheckResources(selected, buildOptions);
         var built = await RunBuildAsync(workspace, buildOptions, flags, selected, kind, cancel).ConfigureAwait(false);
@@ -701,7 +701,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             }
 
             var buildOptions = OptionsOf(flags, workspace.Main.Globals.execution?.Settings, kind, platform, mode, workspace.NonDefaultBuildSettings,
-            ResourcesOf(flags));
+            ResourcesOf(flags), SourceDigestsOf(flags));
             var selected = Select(new Selector(workspace, platform), labels, kind, platform);
             CheckResources(selected, buildOptions);
             var chooser = new ToolchainChooser(workspace, platform);
@@ -913,6 +913,9 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
     }
 
+    private bool SourceDigestsOf(BuildFlags flags) =>
+        flags.SourceDigests ?? TazelOptionsFile.Effective(workingDirectory).Options.SourceDigests;
+
     private static BuildOptions OptionsOf(
         BuildFlags flags,
         Dsl.Module.Prelude.ExecutionSettings? execution,
@@ -920,7 +923,8 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         Platform platform,
         BuildMode mode,
         IReadOnlyList<string> buildSettings,
-        IReadOnlyList<ResourceLimit> resources) => new()
+        IReadOnlyList<ResourceLimit> resources,
+        bool sourceDigests) => new()
         {
             Mode = mode,
             Platform = platform,
@@ -938,6 +942,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             ZigCompilerOptions = flags.ZigCompilerOptions,
             BuildSettings = buildSettings,
             Coverage = kind == BuildKind.Coverage,
+            SourceDigests = sourceDigests,
             CachePolicy = flags.NoCache ? CachePolicy.NoCache : flags.Recompile ? CachePolicy.Recompile : CachePolicy.Normal,
             Test = flags.Test,
         };

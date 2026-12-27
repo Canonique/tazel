@@ -47,6 +47,8 @@ internal static class ShellCompletion
         "--local-resources",
         "--working-set",
         "--working-set-strict",
+        "--source-digests",
+        "--nosource-digests",
         "--io-priority",
         "--cpu-load-scheduling",
         "--memory-load-scheduling",

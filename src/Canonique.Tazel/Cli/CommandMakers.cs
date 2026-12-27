@@ -870,6 +870,7 @@ internal static class CommandMakers
             WorkingSet = workingSet,
             WorkingSetDisabled = workingSetDisabled,
             WorkingSetStrict = workingSetStrict,
+            SourceDigests = LastOf(scanned, "source-digests", "nosource-digests") is { } digests ? digests == "source-digests" : null,
             CpuLoadScheduling = scanned.Has("cpu-load-scheduling"),
             MemoryLoadScheduling = scanned.Has("memory-load-scheduling"),
             IoPriority = scanned.Last("io-priority") switch

@@ -46,6 +46,9 @@ internal sealed record BuildOptions
     /// <summary>Whether C-family code is built with LLVM source-based coverage, for <c>tazel coverage</c>.</summary>
     public bool Coverage { get; init; }
 
+    /// <summary><c>--source-digests</c>: whether Clang writes a digest of each source into debug information; see <see cref="SourceDigests"/>.</summary>
+    public bool SourceDigests { get; init; }
+
     /// <summary>What the build may take from its caches: <c>--recompile</c> and <c>--nocache</c>.</summary>
     public CachePolicy CachePolicy { get; init; } = CachePolicy.Normal;
 
@@ -195,6 +198,11 @@ internal sealed class OutputLayout(string mainRoot, BuildOptions options)
         List(options.LinkerOptions);
         List(options.ZigCompilerOptions);
         List(options.BuildSettings);
+        if (options.SourceDigests)
+        {
+            Field("source-digests");
+        }
+
         return Digests.Sha256(Encoding.UTF8.GetBytes(text.ToString()))[..16];
     }
 }

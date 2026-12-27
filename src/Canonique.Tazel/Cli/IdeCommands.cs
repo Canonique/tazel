@@ -50,6 +50,7 @@ internal sealed class IdeCommands(Reporter reporter, string workingDirectory, Ve
             LinkerOptions = command.Flags.LinkerOptions,
             ZigCompilerOptions = command.Flags.ZigCompilerOptions,
             BuildSettings = workspace.NonDefaultBuildSettings,
+            SourceDigests = command.Flags.SourceDigests ?? Dsl.Options.TazelOptionsFile.Effective(workingDirectory).Options.SourceDigests,
         };
         var planner = new Planner(workspace, buildOptions, new ToolchainChooser(workspace, platform));
         var entries = CollectEntries(workspace.Main.Root, selected, selector, planner);

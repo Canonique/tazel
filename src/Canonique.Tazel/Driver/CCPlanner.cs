@@ -183,6 +183,11 @@ internal sealed partial class Planner
         command.AddRange(CoverageFlags(context));
         command.AddRange(Options.CompilerOptions);
         command.AddRange(cxx ? Options.CppCompilerOptions : Options.CCompilerOptions);
+        if (LeavesOutSourceDigests(compiler, command) && language != SourceLanguage.Assembly)
+        {
+            command.AddRange(SourceDigests.Off);
+        }
+
         command.AddRange(["-MD", "-MF", depfile, "-c", source, "-o", objectFile]);
         var compile = new BuildAction
         {
@@ -203,6 +208,11 @@ internal sealed partial class Planner
         compile.Prerequisites.AddRange(context.HeaderActions);
         return compile;
     }
+
+    // Windows has debug information of its own kind, and zig a compiler of its own.
+    private bool LeavesOutSourceDigests(Tool compiler, List<string> command) =>
+        !Options.SourceDigests && Options.Platform.GetOS() != OS.Windows && compiler.Prefix.Count == 0 && IsClang(compiler) &&
+        SourceDigests.AreIn(command) && SourceDigests.CanBeLeftOut(compiler.Program);
 
     private static CCAction ActionOf(SourceLanguage language) => language switch
     {

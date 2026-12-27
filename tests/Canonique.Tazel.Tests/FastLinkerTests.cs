@@ -35,6 +35,9 @@ public sealed class FastLinkerTests : IDisposable
 
     private string Tried => Path.Combine(_module.Root, "tried");
 
+    // Only the links: a clang is asked about its debug information too.
+    private string NotesLinks => $"case \"$*\" in *{FastLinker.Flag}*) echo tried >> '{Tried}';; esac\n";
+
     public void Dispose()
     {
         Environment.SetEnvironmentVariable("PATH", _path);
@@ -162,7 +165,7 @@ public sealed class FastLinkerTests : IDisposable
     {
         OnlyOnLinux();
         Pretend(links: true);
-        Tool("clang++", $"echo tried >> '{Tried}'\ncase \"$*\" in *--only-gnu-ld-knows*) exit 1;; esac\n");
+        Tool("clang++", $"{NotesLinks}case \"$*\" in *--only-gnu-ld-knows*) exit 1;; esac\n");
 
         Assert.Contains(FastLinker.Flag, await LinkAsync("LinkerOptions = [\"-Wl,--as-needed\"]"));
         Assert.DoesNotContain(FastLinker.Flag, await LinkAsync("LinkerOptions = [\"-Wl,--only-gnu-ld-knows\"]"));
@@ -261,12 +264,12 @@ public sealed class FastLinkerTests : IDisposable
         File.Delete(kept);
         Assert.True(FastLinker.WorksWith(clang, ["-Wl,-z,lazy"]));
         var answer = Assert.Single(Directory.GetFiles(kept));
-        Assert.True(FastLinker.Kept(Path.GetFileName(answer)));
-        Assert.Null(FastLinker.Kept("no such answer"));
+        Assert.True(CompilerTrials.Kept(FastLinker.Answers, Path.GetFileName(answer)));
+        Assert.Null(CompilerTrials.Kept(FastLinker.Answers, "no such answer"));
         File.WriteAllText(answer, "perhaps");
-        Assert.Null(FastLinker.Kept(Path.GetFileName(answer)));
+        Assert.Null(CompilerTrials.Kept(FastLinker.Answers, Path.GetFileName(answer)));
         File.WriteAllText(answer, "no");
-        Assert.False(FastLinker.Kept(Path.GetFileName(answer)));
+        Assert.False(CompilerTrials.Kept(FastLinker.Answers, Path.GetFileName(answer)));
     }
 
     private static void OnlyOnLinux() => Assert.SkipUnless(OperatingSystem.IsLinux(), "only there Tazel names a linker");
@@ -274,7 +277,7 @@ public sealed class FastLinkerTests : IDisposable
     // A clang that says whether it was tried, and an LLD, before all else on PATH.
     private void Pretend(bool links)
     {
-        var tries = $"echo tried >> '{Tried}'\nexit {(links ? 0 : 1)}\n";
+        var tries = $"{NotesLinks}exit {(links ? 0 : 1)}\n";
         Tool("clang", tries);
         Tool("clang++", tries);
         Tool("llvm-ar", "");

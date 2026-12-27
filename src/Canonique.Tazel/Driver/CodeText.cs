@@ -332,21 +332,18 @@ internal static class CodeText
     public static bool IsEnoughFor(IReadOnlyList<string> command, bool isClang)
     {
         ArgumentNullException.ThrowIfNull(command);
-        var debug = false;
-        var oldDebug = false;
-        foreach (var argument in command)
+        for (var at = 0; at < command.Count; at++)
         {
-            if (Array.Exists(Refused, option => argument.StartsWith(option, StringComparison.Ordinal)) || argument is "-C" or "-CC" or "-E")
+            var argument = command[at];
+            var innerOption = argument == SourceDigests.Off[0] && at + 1 < command.Count && command[at + 1] == SourceDigests.Off[1];
+            if (!innerOption &&
+                (Array.Exists(Refused, option => argument.StartsWith(option, StringComparison.Ordinal)) || argument is "-C" or "-CC" or "-E"))
             {
                 return false;
             }
-
-            debug = argument.StartsWith("-g", StringComparison.Ordinal) ? argument != "-g0" : debug;
-            oldDebug = argument.StartsWith("-gdwarf", StringComparison.Ordinal) ? argument == "-gdwarf-4" : oldDebug;
         }
 
-        // Clang writes a digest of every source into debug information of DWARF 5.
-        return !isClang || !debug || oldDebug;
+        return !isClang || !SourceDigests.AreIn(command);
     }
 
     private static readonly string[] Refused =
