@@ -332,16 +332,21 @@ public sealed class FocusCelesteSafetyTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task AFileOutsideTheModuleIsTracked()
+    // The code of a file, without its comments, is a node of another kind and changes with the same file.
+    [Theory]
+    [InlineData("file", false)]
+    [InlineData("code", false)]
+    [InlineData("file", true)]
+    [InlineData("code", true)]
+    public async Task AFileBehindTheWorkingSetIsTracked(string kind, bool inTheModule)
     {
         var token = TestContext.Current.CancellationToken;
-        var header = Path.Combine(Path.GetTempPath(), "tazel-tests", "system", "stdio.h");
+        var header = Path.Combine(inTheModule ? Path.Combine(_root, "libs") : Path.Combine(Path.GetTempPath(), "tazel-tests", "system"), "stdio.h");
         var engine = CreateEngine();
         engine.Register("lib", async (_, context, cancel) =>
-            await context.GetAsync<string>(new NodeKey("file", header), cancel).ConfigureAwait(false));
+            await context.GetAsync<string>(new NodeKey(kind, header), cancel).ConfigureAwait(false));
         SetFiles(engine, ("apps/main.c", "m0"), ("libs/core.h", "h0"));
-        engine.SetInput(new NodeKey("file", header), "s0");
+        engine.SetInput(new NodeKey(kind, header), "s0");
         await engine.GetAsync<string>(App, token);
         var state = new FocusState(_root);
         var focus = WorkingSet.Parse(["apps"]);

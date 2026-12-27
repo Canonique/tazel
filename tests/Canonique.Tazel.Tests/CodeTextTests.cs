@@ -46,6 +46,14 @@ public sealed class CodeTextTests : IDisposable
     [InlineData("auto s = \"a \\\" // b\"; // one\n", "auto s = \"a \\\" // b\";\n")]
     [InlineData("char c = '\\''; // one\n", "char c = '\\'';\n")]
     [InlineData("int a = b / c; // one\n", "int a = b / c; // “two” — ünlü\n")]
+    [InlineData("int a; // one", "int a; // two")]
+    [InlineData("// one\n", "\n\n\n")]
+    [InlineData("#include \"a.h\" /* one */\n", "#include \"a.h\" // <two>\n")]
+    [InlineData("#include HEADER // one\n", "#include HEADER\n")]
+    [InlineData("auto s = R\"x(a)x\"; // one\n", "auto s = R\"x(a)x\";\n")]
+    [InlineData("int VAR = 1; // one\n", "int VAR = 1;\n")]
+    [InlineData("#define A 1 \\\n  + 2 // one\n", "#define A 1 \\\n  + 2\n")]
+    [InlineData("auto s = \"a\\\n// b\"; // one\n", "auto s = \"a\\\n// b\";\n")]
     public void CommentsAndSpacesAtTheEndOfALineAreNoCode(string one, string other) => Assert.Equal(CodeOf(one), CodeOf(other));
 
     [Theory]
@@ -60,6 +68,12 @@ public sealed class CodeTextTests : IDisposable
     [InlineData("int a; // one\n", "int a; // one /* two\n")]
     [InlineData("int a; // one\n", "int a; // \u202Eone\n")]
     [InlineData("int a; // one\n", "int a; // \u061Cone\n")]
+    [InlineData("int a; // one\n", "int a; // \u200Eone\n")]
+    [InlineData("int R", "int L")]
+    [InlineData("#include", "#embed")]
+    [InlineData("\\\nint a;\n", "int a;\n")]
+    [InlineData("int \\\n+ a;\n", "int \\\n- a;\n")]
+    [InlineData("int a\\", "int a")]
     [InlineData("int a; // one\n", "int a; // \u2066one\n")]
     [InlineData("#define A \\ \n1\n", "#define A \\\n1\n")]
     public void WhatACompilerMaySeeIsCode(string one, string other) => Assert.NotEqual(CodeOf(one), CodeOf(other));
@@ -74,6 +88,13 @@ public sealed class CodeTextTests : IDisposable
     [InlineData("auto s = \"never closed\n")]
     [InlineData("auto s = R\"(\n// text\n)\";\n")]
     [InlineData("auto s = R\"(a \" // b)\";\n")]
+    [InlineData("auto s = R\"(a\\b)\";\n")]
+    [InlineData("auto s = R\"ab\";\n")]
+    [InlineData("auto s = u8R\"x(a)y\";\n")]
+    [InlineData("auto s = R\"(never closed")]
+    [InlineData("char c = 'a")]
+    [InlineData("#include <a'b.h>\n")]
+    [InlineData("int a; // one\r")]
     [InlineData("auto s = R\\\n\"(a)\";\n")]
     [InlineData("#include <a//b.h>\n")]
     [InlineData("#if __has_include(<a/*b.h>)\n#endif\n")]
@@ -89,6 +110,9 @@ public sealed class CodeTextTests : IDisposable
     [InlineData("int a;\0\n")]
     public void ATextThatCompilersMayReadInTwoWaysIsComparedByItsBytes(string text) =>
         Assert.Null(CodeText.Of(Encoding.UTF8.GetBytes(text)));
+
+    [Fact]
+    public void SoIsAFileThatIsNotThere() => Assert.Null(new Digests().CodeOf(Path.Combine(_module.Root, "missing.h")));
 
     [Fact]
     public void SoIsATextOfAnotherEncoding() => Assert.Null(CodeText.Of([(byte)'/', (byte)'/', 0xE9, (byte)'\n']));
