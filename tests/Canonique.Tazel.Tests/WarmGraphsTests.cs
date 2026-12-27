@@ -309,6 +309,52 @@ public sealed class WarmGraphsTests : IDisposable
         Assert.True(await Open().IsCurrentAsync(Action(), Cancel));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnActionMadeAgainAfterItsNewInputWasSavedIsNotMadeAThirdTime(bool warm)
+    {
+        var graph = Open();
+        await graph.RecordAsync(Action(), Cancel);
+        graph.Save();
+
+        // This command is cancelled when it has seen the input, before the action ends.
+        Write(_input, "one, with a comment", TimeSpan.FromMinutes(30));
+        graph = Open();
+        Assert.False(await graph.IsCurrentAsync(Action(), Cancel));
+        graph.Save();
+
+        WarmGraphs.Turn(on: warm);
+        graph = Open();
+        Assert.False(await graph.IsCurrentAsync(Action(), Cancel));
+        await graph.RecordAsync(Action(), Cancel);
+        graph.Save();
+
+        WarmGraphs.Turn(on: false);
+        Assert.True(await Open().IsCurrentAsync(Action(), Cancel));
+    }
+
+    [Fact]
+    public void WhatChangesWhileTheGraphIsWrittenStaysUnsaved()
+    {
+        var engine = new GraphEngine();
+        Assert.Null(engine.SnapshotOfUnsaved());
+        engine.MarkSaved(engine.Changes);
+        var (first, second) = (new NodeKey("in", "a"), new NodeKey("in", "b"));
+        engine.SetInput(first, "1");
+
+        var changes = engine.Changes;
+        Assert.Equal([first], Keys());
+        engine.SetInput(second, "2");
+        engine.MarkSaved(changes);
+        Assert.Contains(second, Keys());
+
+        engine.MarkSaved(engine.Changes);
+        Assert.Empty(Keys());
+
+        List<NodeKey> Keys() => [.. engine.SnapshotOfUnsaved()!.Nodes.Select(node => node.Key)];
+    }
+
     [Fact]
     public async Task AGraphThatAnotherTazelWroteMeanwhileOrThatDoesNotOpenIsWrittenWhole()
     {
@@ -318,6 +364,7 @@ public sealed class WarmGraphsTests : IDisposable
         var stored = CadreCelesteStore.Load(GraphFile);
         Assert.Null(CadreCelesteStore.Update(GraphFile, stored with { Nodes = [] }, stored.Generation + 1));
         Assert.Equal(stored.Generation, CadreCelesteStore.GenerationOf(GraphFile));
+        Assert.Null(CadreCelesteStore.Update(Path.Combine(_state, "none", "graph.sqlite3"), stored, stored.Generation));
 
         foreach (var spoil in new Action[]
         {

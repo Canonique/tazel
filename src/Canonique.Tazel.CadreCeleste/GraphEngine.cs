@@ -83,8 +83,8 @@ public sealed class GraphEngine
 
     /// <summary>
     /// Grows whenever something changes that a stored graph says: a node comes or goes, or its hash, stamp, error,
-    /// dependencies or <c>changedAt</c> become others. While it stays the same, the graph says what it said before; that
-    /// more was verified does not count.
+    /// dependencies or <c>changedAt</c> become others, or it is made again from something that changed. While it stays the
+    /// same, the graph says what it said before; that more was verified does not count.
     /// </summary>
     public long Changes => Volatile.Read(ref _changes);
 
@@ -607,13 +607,20 @@ public sealed class GraphEngine
         }
     }
 
-    /// <summary>Says that a file holds the graph as it is now; see <see cref="SnapshotOfUnsaved"/>.</summary>
-    public void MarkSaved()
+    /// <summary>
+    /// Says that a file holds the graph as it was when <see cref="Changes"/> was <paramref name="changes"/>, read before the
+    /// snapshot was taken. When more changed since, as by an evaluation that outlived a cancelled command, everything stays
+    /// unsaved: written twice is better than not at all.
+    /// </summary>
+    public void MarkSaved(long changes)
     {
         lock (_stateGate)
         {
-            _unsaved.Clear();
-            _allUnsaved = false;
+            if (changes == _changes)
+            {
+                _unsaved.Clear();
+                _allUnsaved = false;
+            }
         }
     }
 
@@ -1140,15 +1147,12 @@ public sealed class GraphEngine
                 Evaluated = true,
             };
             // Compared with what the graph holds now, which another evaluation may have put there since.
-            if (!_nodes.TryGetValue(id, out var before) || !SaysTheSame(before, updated))
+            // One that came out the same from something new counts as well: a file that knows only of the verification before
+            // that would have it made once more.
+            if (!_nodes.TryGetValue(id, out var before) || !SaysTheSame(before, updated) ||
+                Array.Exists(updated.Dependencies, read => _nodes.TryGetValue(read, out var dependency) && dependency.ChangedAt > before.VerifiedAt))
             {
                 ChangedLocked(id);
-            }
-            else if (Array.Exists(updated.Dependencies, read => _nodes.TryGetValue(read, out var dependency) && dependency.ChangedAt > before.VerifiedAt))
-            {
-                // It came out the same from something new. A file that knows only of the verification before that would have it
-                // made once more.
-                _unsaved.Add(id);
             }
 
             _nodes[id] = updated;

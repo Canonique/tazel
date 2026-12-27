@@ -193,16 +193,16 @@ internal sealed class ActionGraph
             if (_engine.SnapshotOfUnsaved() is { } unsaved &&
                 CadreCelesteStore.Update(_path, unsaved with { Extra = Entries(stored.Written) }, stored.Generation) is { } generation)
             {
-                IsStoredAs(generation, stored.Written);
+                IsStoredAs(generation, stored.Written, changes);
                 KeepForNext(this);
                 return;
             }
         }
 
-        SaveWhole(seconds);
+        SaveWhole(seconds, changes);
     }
 
-    private void SaveWhole(long now)
+    private void SaveWhole(long now, long changes)
     {
         var whole = _engine.Snapshot();
         var pruned = Pruned(whole, now);
@@ -216,15 +216,16 @@ internal sealed class ActionGraph
             return;
         }
 
-        IsStoredAs(generation, now);
+        IsStoredAs(generation, now, changes);
         KeepForNext(whole.Nodes.Count == pruned.Nodes.Count ? this : WithoutUnused(pruned with { Generation = generation }));
     }
 
-    private void IsStoredAs(long generation, long written)
+    // changes is the engine's Changes from before the snapshot that was written.
+    private void IsStoredAs(long generation, long written, long changes)
     {
         _stored = (generation, written);
-        _asStored = _engine.Changes;
-        _engine.MarkSaved();
+        _asStored = changes;
+        _engine.MarkSaved(changes);
     }
 
     private GraphSnapshot? Baseline(long generation)
@@ -261,7 +262,7 @@ internal sealed class ActionGraph
         _engine.RestoreMetadata(snapshot);
         // A file of Tazel 0.8.3 or older does not say when it was written whole, so it soon is.
         _ = long.TryParse(snapshot.Extra.GetValueOrDefault(WrittenEntry), System.Globalization.CultureInfo.InvariantCulture, out var written);
-        IsStoredAs(snapshot.Generation, written);
+        IsStoredAs(snapshot.Generation, written, _engine.Changes);
         _commands.AddRange(ParseCommands(snapshot.Extra.GetValueOrDefault(CommandsEntry)));
     }
 
