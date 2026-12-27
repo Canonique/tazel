@@ -955,17 +955,8 @@ public sealed class GraphEngine
                 fresh = raced;
             }
 
-            var resolved = await VerifyInputAsync(key, fresh, targetRevision, cancel).ConfigureAwait(false);
-            lock (_stateGate)
-            {
-                if (resolved.ChangedAt != targetRevision)
-                {
-                    resolved.ChangedAt = targetRevision;
-                    _changes++;
-                }
-            }
-
-            return resolved;
+            // One that another evaluation put there first keeps the revision it came with.
+            return await VerifyInputAsync(key, fresh, targetRevision, cancel).ConfigureAwait(false);
         }
 
         // A node known only by its hash (restored from the store, or its value discarded) still takes part in the green
