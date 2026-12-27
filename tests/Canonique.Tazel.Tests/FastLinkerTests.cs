@@ -202,6 +202,33 @@ public sealed class FastLinkerTests : IDisposable
     }
 
     [Fact]
+    public void ACompilerBehindALinkMayLeaveWhatCannotBeRemoved()
+    {
+        OnlyOnLinux();
+        Pretend(links: true);
+        Tool("real", "mkdir kept && touch kept/file && chmod 555 kept\n");
+        File.CreateSymbolicLink(Path.Combine(_tools, "linked"), Path.Combine(_tools, "real"));
+        var temporary = Directory.CreateDirectory(Path.Combine(_module.Root, "temporary")).FullName;
+        var before = Environment.GetEnvironmentVariable("TMPDIR");
+        Environment.SetEnvironmentVariable("TMPDIR", temporary);
+        try
+        {
+            Assert.True(FastLinker.WorksWith(Path.Combine(_tools, "linked"), []));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TMPDIR", before);
+            if (!OperatingSystem.IsWindows())
+            {
+                foreach (var kept in Directory.GetDirectories(temporary, "kept", SearchOption.AllDirectories))
+                {
+                    File.SetUnixFileMode(kept, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                }
+            }
+        }
+    }
+
+    [Fact]
     public void WithoutAPlaceForTemporaryFilesTheLinkerStays()
     {
         OnlyOnLinux();
@@ -234,6 +261,7 @@ public sealed class FastLinkerTests : IDisposable
         File.Delete(kept);
         Assert.True(FastLinker.WorksWith(clang, ["-Wl,-z,lazy"]));
         var answer = Assert.Single(Directory.GetFiles(kept));
+        Assert.True(FastLinker.Kept(Path.GetFileName(answer)));
         Assert.Null(FastLinker.Kept("no such answer"));
         File.WriteAllText(answer, "perhaps");
         Assert.Null(FastLinker.Kept(Path.GetFileName(answer)));
