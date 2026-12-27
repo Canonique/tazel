@@ -52,7 +52,8 @@ internal static class PlanInputs
             Append(text, toolchain.Settings);
         }
 
-        return text.ToString();
+        // Its hash, not the text: every target of the planner takes it in.
+        return ContentHash.FromString(text.ToString()).ToString();
     }
 
     /// <summary>

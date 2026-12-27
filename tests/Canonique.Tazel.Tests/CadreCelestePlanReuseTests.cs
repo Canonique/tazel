@@ -163,6 +163,48 @@ public sealed class CadreCelestePlanReuseTests
     }
 
     [Fact]
+    public void ThePlanDigestOfAnActionTakesInAllThatItReads()
+    {
+        var source = Top();
+        Assert.Equal(source.PlanDigest, Top().PlanDigest);
+        Assert.Equal(ActionStore.IdOf("//:t", ActionKind.Link, "top"), source.Id);
+
+        // Two levels down, reached over two ways, and nowhere named by the action itself.
+        Assert.NotEqual(source.PlanDigest, Top(command: "cc -O2").PlanDigest);
+        Assert.NotEqual(source.PlanDigest, Top(input: "b.c").PlanDigest);
+        Assert.NotEqual(source.PlanDigest, Top(swapped: true).PlanDigest);
+
+        // The code of a step has no content to compare, so the same step planned again is another one.
+        Assert.NotEqual(Top(step: true).PlanDigest, Top(step: true).PlanDigest);
+
+        static BuildAction Top(string command = "cc", string input = "a.c", bool swapped = false, bool step = false)
+        {
+            var kept = new object();
+            var bottom = Make(ActionKind.Compile, "bottom", [input], command,
+                step ? _ => throw new InvalidOperationException(kept.ToString()) : null);
+            var (left, right) = (Make(ActionKind.Archive, "left", ["bottom"], "ar"), Make(ActionKind.Archive, "right", ["bottom"], "ar"));
+            left.Prerequisites.Add(bottom);
+            right.Prerequisites.Add(bottom);
+            var top = Make(ActionKind.Link, "top", ["left", "right"], "ld");
+            top.Prerequisites.AddRange(swapped ? [right, left] : [left, right]);
+            return top;
+        }
+
+        static BuildAction Make(ActionKind kind, string output, string[] inputs, string command,
+            Func<CancellationToken, Task<ProcessResult>>? work = null) => new()
+        {
+            Kind = kind,
+            Target = "//:t",
+            Description = output,
+            Command = [command],
+            Directory = Path.GetTempPath(),
+            Inputs = inputs,
+            Outputs = [output],
+            Work = work,
+        };
+    }
+
+    [Fact]
     public void InputsAreWrittenByContentAndTheUnknownByIdentity()
     {
         static string Written(object? value)

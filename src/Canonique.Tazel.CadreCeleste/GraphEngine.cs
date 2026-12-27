@@ -56,6 +56,7 @@ public sealed class GraphEngine
     private readonly Dictionary<int, Dictionary<int, int>> _waitingOn = [];
 
     private long _revision = 1;
+    private long _changes;
     private long _greenHits;
     private long _redEvaluations;
     private long _prunedEvaluations;
@@ -74,6 +75,13 @@ public sealed class GraphEngine
 
     /// <summary>Current global revision counter.</summary>
     public long Revision => Volatile.Read(ref _revision);
+
+    /// <summary>
+    /// Grows whenever something changes that a stored graph says: a node comes or goes, or its hash, stamp, error,
+    /// dependencies or <c>changedAt</c> become others. While it stays the same, the graph says what it said before; that
+    /// more was verified does not count.
+    /// </summary>
+    public long Changes => Volatile.Read(ref _changes);
 
     /// <summary>Active Focus Celeste plan, or null when unfocused.</summary>
     public FocusPlan? ActiveFocusPlan
@@ -124,6 +132,7 @@ public sealed class GraphEngine
             }
 
             (plan, verificationSet) = FocusPruner.Prune(_nodes, _interner, workingSet, moduleRoot, _verificationSet, _sealed);
+            _changes++;
             _focusPlan = workingSet.IsActive ? plan : null;
             _verificationSet = verificationSet;
             return true;
@@ -164,6 +173,7 @@ public sealed class GraphEngine
             _nodes.Remove(id);
         }
 
+        _changes++;
         _focusPlan = null;
         _verificationSet = VerificationSet.Empty;
         _sealed.Clear();
@@ -244,6 +254,7 @@ public sealed class GraphEngine
             }
 
             var nextRev = ++_revision;
+            _changes++;
             _nodes[id] = new NodeRecord
             {
                 Id = id,
@@ -621,6 +632,7 @@ public sealed class GraphEngine
                 _revision = snapshot.Revision;
             }
 
+            _changes++;
             foreach (var node in snapshot.Nodes.Where(node => !node.IsFrontier))
             {
                 var id = _interner.Intern(node.Key);
@@ -936,6 +948,7 @@ public sealed class GraphEngine
                 if (!_nodes.TryGetValue(id, out var raced))
                 {
                     _nodes[id] = fresh;
+                    _changes++;
                     raced = fresh;
                 }
 
@@ -945,7 +958,11 @@ public sealed class GraphEngine
             var resolved = await VerifyInputAsync(key, fresh, targetRevision, cancel).ConfigureAwait(false);
             lock (_stateGate)
             {
-                resolved.ChangedAt = targetRevision;
+                if (resolved.ChangedAt != targetRevision)
+                {
+                    resolved.ChangedAt = targetRevision;
+                    _changes++;
+                }
             }
 
             return resolved;
@@ -1003,6 +1020,11 @@ public sealed class GraphEngine
             {
                 CheckSealedLocked(key, newHash);
                 var changed = newHash != input.Hash;
+                if (changed || newStamp != input.Stamp)
+                {
+                    _changes++;
+                }
+
                 input.Value = newValue;
                 input.ValuePresent = true;
                 input.Hash = newHash;
@@ -1100,11 +1122,22 @@ public sealed class GraphEngine
                 Dependencies = TrackIncrementalState ? recordedDeps.ConvertAll(read => read.Id).ToArray() : [],
                 Evaluated = true,
             };
+            // Compared with what the graph holds now, which another evaluation may have put there since.
+            if (!_nodes.TryGetValue(id, out var before) || !SaysTheSame(before, updated))
+            {
+                _changes++;
+            }
+
             _nodes[id] = updated;
             MarkReadLocked(updated.Dependencies, targetRevision);
             return updated;
         }
     }
+
+    // Whether two states of a node are one to a stored graph, which does not count what was verified last.
+    private static bool SaysTheSame(NodeRecord a, NodeRecord b) =>
+        a.IsInput == b.IsInput && a.ChangedAt == b.ChangedAt && a.Hash == b.Hash && a.Stamp == b.Stamp &&
+        a.Error?.Message == b.Error?.Message && a.IsFrontier == b.IsFrontier && a.Dependencies.AsSpan().SequenceEqual(b.Dependencies);
 
     // Whether a dependency still is what a node was made from in this revision; null for one that nobody looked at, which
     // the next walk judges. Under _stateGate.

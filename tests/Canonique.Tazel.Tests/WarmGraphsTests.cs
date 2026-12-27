@@ -93,6 +93,75 @@ public sealed class WarmGraphsTests : IDisposable
     }
 
     [Fact]
+    public async Task AChangeAfterAnIdleCommandIsWritten()
+    {
+        var graph = Open();
+        await graph.RecordAsync(Action(), Cancel);
+        graph.Save();
+        for (var idle = 0; idle < 2; idle++)
+        {
+            graph = Open();
+            var changes = graph.Engine.Changes;
+            Assert.True(await graph.IsCurrentAsync(Action(), Cancel));
+            graph.Save();
+            Assert.Equal(changes, graph.Engine.Changes);
+        }
+
+        var written = CadreCelesteStore.GenerationOf(GraphFile);
+        Write(_input, "two!", TimeSpan.FromMinutes(20));
+        graph = Open();
+        Assert.False(await graph.IsCurrentAsync(Action(), Cancel));
+        await graph.RecordAsync(Action(), Cancel);
+        graph.Save();
+        Assert.NotEqual(written, CadreCelesteStore.GenerationOf(GraphFile));
+        var stored = CadreCelesteStore.Load(GraphFile);
+        Assert.False(CadreCelesteStore.Differs(graph.Engine.Snapshot(), stored));
+
+        // An idle command does not make up for a file that is gone.
+        File.Delete(GraphFile);
+        graph.Save();
+        Assert.True(File.Exists(GraphFile));
+    }
+
+    [Fact]
+    public async Task ChangesCountsWhatAStoredGraphSays()
+    {
+        var engine = new GraphEngine();
+        var (first, second, made) = (new NodeKey("in", "a"), new NodeKey("in", "b"), new NodeKey("out", "c"));
+        engine.SetInput(first, "1");
+        engine.SetInput(second, "2");
+        var hash = ContentHash.FromString("made");
+        await engine.RecordAsync(made, [first], hash, Cancel);
+
+        var changes = engine.Changes;
+        engine.SetInput(first, "1");
+        await engine.RecordAsync(made, [first], hash, Cancel);
+        engine.DiscardAnalysisCache();
+        Assert.Equal(changes, engine.Changes);
+
+        await engine.RecordAsync(made, [first, second], hash, Cancel);
+        Assert.True(engine.Changes > changes, "other dependencies");
+        changes = engine.Changes;
+        await engine.RecordAsync(made, [first, second], ContentHash.FromString("made otherwise"), Cancel);
+        Assert.True(engine.Changes > changes, "another result");
+        changes = engine.Changes;
+        engine.SetInput(second, "3");
+        Assert.True(engine.Changes > changes, "another input");
+
+        // The same content with another stamp: whoever loads the graph would read the file again without it.
+        var stamp = "early";
+        engine.RegisterInputResolver("file", (_, _, _, _) => ValueTask.FromResult<(object?, ContentHash, string?)>((null, hash, stamp)));
+        var file = new NodeKey("file", "f");
+        await engine.RefreshInputAsync(file, Cancel);
+        changes = engine.Changes;
+        await engine.RefreshInputAsync(file, Cancel);
+        Assert.Equal(changes, engine.Changes);
+        stamp = "late";
+        await engine.RefreshInputAsync(file, Cancel);
+        Assert.True(engine.Changes > changes, "another stamp");
+    }
+
+    [Fact]
     public async Task AFileThatAnotherTazelWroteOrRemovedIsReadAgain()
     {
         var graph = Open();

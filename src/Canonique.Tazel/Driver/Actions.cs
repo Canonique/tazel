@@ -104,6 +104,47 @@ internal sealed class BuildAction
     // What it is made of is set once and is read-only (Planner.ActionEnvironment); a build asks for it several times.
     private string? _key;
 
+    /// <summary>The ActionId; see <see cref="ActionStore.IdOf(BuildAction)"/>.</summary>
+    public string Id => _id ??= ActionStore.IdOf(Target, Kind,
+        Identity ?? Path.GetRelativePath(Directory, Full(Outputs[0])).Replace('\\', '/'));
+
+    private string? _id;
+
+    /// <summary>
+    /// The digest of the action as it was planned, with every action it reads. Only for an action whose
+    /// <see cref="Prerequisites"/> are complete, as they are once its target is planned: it is made once, since the
+    /// targets above ask for it again and again.
+    /// </summary>
+    public string PlanDigest => _planDigest ??= MakePlanDigest();
+
+    private string? _planDigest;
+
+    private string MakePlanDigest()
+    {
+        var text = new StringBuilder();
+        Append(text, Id);
+        Append(text, Kind.ToString());
+        Append(text, Key);
+        Append(text, Depfile ?? "");
+        Append(text, Identity ?? "");
+        Append(text, LogFile ?? "");
+        // The key names a step, not its code: a step planned again is another one to what holds the old action.
+        Append(text, Work is null ? "" : PlanInputs.IdentityOf(Work));
+        foreach (var list in new[] { Inputs, Outputs, [.. Prerequisites.Select(action => action.PlanDigest)] })
+        {
+            text.Append('[').Append(list.Count).Append(']');
+            foreach (var item in list)
+            {
+                Append(text, item);
+            }
+        }
+
+        return Digests.Sha256(Encoding.UTF8.GetBytes(text.ToString()));
+
+        // With its length, so no two different actions are written alike.
+        static void Append(StringBuilder text, string field) => text.Append(field.Length).Append(':').Append(field);
+    }
+
     private string MakeKey()
     {
         var text = new StringBuilder();
