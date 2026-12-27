@@ -78,6 +78,10 @@ public sealed class FastLinkerTests : IDisposable
     [InlineData("LinkerOptions = [\"-flto=thin\"]")]
     [InlineData("LinkerOptions = [\"-Wl,--version-script=script.ld\"]")]
     [InlineData("LinkerOptions = [\"-T\", \"script.ld\"]")]
+    [InlineData("LinkerOptions = [\"-Wl,-T,script.ld\"]")]
+    [InlineData("LinkerOptions = [\"-B/opt/other\"]")]
+    [InlineData("LinkerOptions = [\"--sysroot=/opt/other\"]")]
+    [InlineData("LinkerOptions = [\"--target=riscv64-linux-gnu\"]")]
     [InlineData("AdditionalLinkerInputs = [\"script.ld\"]")]
     public async Task WhatItCouldRefuseIsLeftToTheCompiler(string settings)
     {
@@ -165,9 +169,47 @@ public sealed class FastLinkerTests : IDisposable
 
     [Fact]
     public void OnlyTheOptionsOfTheUserAreTried() =>
-        Assert.Equal(["-Wl,-z,now", "-Xlinker", "--gc-sections"], FastLinker.OptionsIn([
-            "g++", "-O2", "-shared", "-Wl,-soname,liba.so.1", "-Wl,-z,now", "-o", "liba.so", "a.o", "-Wl,--whole-archive", "libb.a",
+        Assert.Equal(["-m32", "-Wl,-z,now", "-Xlinker", "--gc-sections"], FastLinker.OptionsIn([
+            "g++", "-O2", "-m32", "-shared", "-Wl,-soname,liba.so.1", "-Wl,-z,now", "-o", "liba.so", "a.o", "-Wl,--whole-archive", "libb.a",
             "-Wl,--no-whole-archive", "-Wl,-rpath,$ORIGIN/lib", "-Xlinker", "--gc-sections", "-lm", "-Xlinker"]));
+
+    [Fact]
+    public void ACompilerThatDoesNotEndOrIsNoProgramKeepsItsLinker()
+    {
+        OnlyOnLinux();
+        Pretend(links: true);
+        Tool("clang", "sleep 60\n");
+        Assert.False(FastLinker.WorksWith(Path.Combine(_tools, "clang"), [], TimeSpan.FromSeconds(1)));
+
+        var broken = Path.Combine(_tools, "broken");
+        Tool("broken", "");
+        File.WriteAllBytes(broken, [0x7f, (byte)'E', (byte)'L', (byte)'F', 0]);
+        Assert.False(FastLinker.WorksWith(broken, []));
+        Assert.False(FastLinker.WorksWith(Path.Combine(_tools, "missing"), []));
+    }
+
+    [Fact]
+    public void AnAnswerThatCannotBeKeptOrReadIsAskedAgain()
+    {
+        OnlyOnLinux();
+        Pretend(links: true);
+        var clang = Path.Combine(_tools, "clang");
+        var kept = Path.Combine(_module.Root, "home", "Cache", "linkers");
+        Directory.CreateDirectory(Path.GetDirectoryName(kept)!);
+
+        // A file where the directory of the answers belongs.
+        File.WriteAllText(kept, "");
+        Assert.True(FastLinker.WorksWith(clang, ["-Wl,-z,now"]));
+
+        File.Delete(kept);
+        Assert.True(FastLinker.WorksWith(clang, ["-Wl,-z,lazy"]));
+        var answer = Assert.Single(Directory.GetFiles(kept));
+        Assert.Null(FastLinker.Kept("no such answer"));
+        File.WriteAllText(answer, "perhaps");
+        Assert.Null(FastLinker.Kept(Path.GetFileName(answer)));
+        File.WriteAllText(answer, "no");
+        Assert.False(FastLinker.Kept(Path.GetFileName(answer)));
+    }
 
     private static void OnlyOnLinux() => Assert.SkipUnless(OperatingSystem.IsLinux(), "only there Tazel names a linker");
 

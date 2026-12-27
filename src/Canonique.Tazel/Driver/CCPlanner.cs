@@ -445,16 +445,10 @@ internal sealed partial class Planner
         }
     }
 
-    /// <summary>
-    /// Whether a link leaves the linker to the compiler and LLD can take it. Not where LLD would fail a build that works:
-    /// it reads no objects that GCC made for link-time optimization, and is stricter with linker scripts.
-    /// </summary>
+    /// <summary>Whether a link leaves the linker to the compiler and LLD can take it, see <see cref="FastLinker"/>.</summary>
     private bool TakesFastLinker(CCToolchain toolchain, List<string> command, IEnumerable<BuildAction> actions) =>
         toolchain.LeavesLinkerToCompiler && Options.Platform.GetOS() == OS.Linux && Options.Platform == Host.Platform &&
-        !IsZigCC(toolchain.Linker) &&
-        !command.Exists(argument => argument.StartsWith("-flto", StringComparison.Ordinal) ||
-            argument.StartsWith("-T", StringComparison.Ordinal) || argument.Contains("-script", StringComparison.Ordinal)) &&
-        !actions.Any(action => action.ForLinkTimeOptimization) &&
+        !IsZigCC(toolchain.Linker) && !FastLinker.IsOutOfPlace(command) && !actions.Any(action => action.ForLinkTimeOptimization) &&
         FastLinker.WorksWith(toolchain.Linker.Program, FastLinker.OptionsIn(command));
 
     private static IEnumerable<string> Flags(IReadOnlyList<Feature> features, CCAction action) =>

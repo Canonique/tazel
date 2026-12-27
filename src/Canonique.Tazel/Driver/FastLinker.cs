@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Canonique.Tazel.Dsl.Configuration;
 using Canonique.Tazel.Project;
@@ -31,9 +32,22 @@ internal static class FastLinker
 
     private static readonly ConcurrentDictionary<string, bool> Known = new(StringComparer.Ordinal);
 
+    // What names a linker script, objects for link-time optimization, or another place or target to take the linker for.
+    private static readonly string[] Reserved =
+        ["-flto", "-T", "-B", "--sysroot", "-target", "--target", "--gcc-toolchain", "--ld-path", "-specs", "--specs"];
+
     /// <summary>
-    /// The options of a link command that go to the linker itself, without those Tazel adds, which every linker takes
-    /// and which differ from target to target.
+    /// Whether <paramref name="command"/> has an option with which the trial would say nothing about the real link: LLD
+    /// reads no objects that GCC made for link-time optimization and is stricter with scripts, and a compiler told where
+    /// or for what to look may find another linker than in the trial.
+    /// </summary>
+    public static bool IsOutOfPlace(IReadOnlyList<string> command) =>
+        command.Any(argument => argument.Contains("-script", StringComparison.Ordinal) || argument.Contains(",-T", StringComparison.Ordinal) ||
+            Array.Exists(Reserved, option => argument.StartsWith(option, StringComparison.Ordinal)));
+
+    /// <summary>
+    /// The options of a link command that go to the linker itself or choose the kind of program (<c>-m32</c>), without
+    /// those Tazel adds, which every linker takes and which differ from target to target.
     /// </summary>
     public static IReadOnlyList<string> OptionsIn(IReadOnlyList<string> command)
     {
@@ -46,6 +60,10 @@ internal static class FastLinker
             {
                 options.Add(argument);
                 options.Add(command[++index]);
+            }
+            else if (argument.StartsWith("-m", StringComparison.Ordinal))
+            {
+                options.Add(argument);
             }
             else if (argument.StartsWith("-Wl,", StringComparison.Ordinal) &&
                 !argument.StartsWith("-Wl,-soname,", StringComparison.Ordinal) &&
@@ -60,7 +78,7 @@ internal static class FastLinker
     }
 
     /// <summary>Whether <paramref name="compiler"/>, a GCC or Clang, links a program with the LLD on PATH and <paramref name="options"/>.</summary>
-    public static bool WorksWith(string compiler, IReadOnlyList<string> options)
+    public static bool WorksWith(string compiler, IReadOnlyList<string> options, TimeSpan? patience = null)
     {
         ArgumentNullException.ThrowIfNull(compiler);
         ArgumentNullException.ThrowIfNull(options);
@@ -71,18 +89,25 @@ internal static class FastLinker
 
         // Another version of either is another pair, whatever its path.
         var pair = Digests.Sha256(Encoding.UTF8.GetBytes($"1\n{first}\n{second}\n{string.Join('\n', options)}\n"));
-        return Known.GetOrAdd(pair, name => Kept(name) ?? Keep(name, Links(compiler, options)));
+        return Known.GetOrAdd(pair, name => Kept(name) ?? Keep(name, Links(compiler, options, patience ?? Patience)));
     }
 
     private static string? Identity(string program)
     {
+        if (!File.Exists(program))
+        {
+            // Starting it for the link says so, with its name.
+            return null;
+        }
+
         var file = File.ResolveLinkTarget(program, returnFinalTarget: true)?.FullName ?? program;
         return FileStamps.Of(file) is var (stamp, _) ? $"{program}\n{file}\n{stamp}" : null;
     }
 
     private static string FileOf(string pair) => Path.Combine(TazelHome.Directory(), "Cache", "linkers", pair);
 
-    private static bool? Kept(string pair)
+    /// <summary>The answer an earlier process kept for <paramref name="pair"/>; null without a readable one.</summary>
+    internal static bool? Kept(string pair)
     {
         try
         {
@@ -117,7 +142,7 @@ internal static class FastLinker
     }
 
     // In a directory of its own, so an option that names a file of the module fails here, and the compiler's linker stays.
-    private static bool Links(string compiler, IReadOnlyList<string> options)
+    private static bool Links(string compiler, IReadOnlyList<string> options, TimeSpan patience)
     {
         var directory = Directory.CreateTempSubdirectory("tazel-linker-");
         try
@@ -143,9 +168,10 @@ internal static class FastLinker
             process.BeginErrorReadLine();
             process.BeginOutputReadLine();
             process.StandardInput.Close();
-            if (!process.WaitForExit(Patience))
+            if (!process.WaitForExit(patience))
             {
                 process.Kill(entireProcessTree: true);
+                process.WaitForExit(Patience);
                 return false;
             }
 
