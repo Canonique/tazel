@@ -155,7 +155,7 @@ public sealed class DaemonRunTests : IAsyncLifetime
         using (var socket = await ConnectAsync())
         {
             await using var stream = new NetworkStream(socket);
-            await DaemonProtocol.WriteAsync(stream, Request("x"), Cancel);
+            await stream.WriteAsync(Request("x").ToBytes(), Cancel);
             await begun.Task.WaitAsync(Cancel);
         }
 
@@ -305,7 +305,7 @@ public sealed class DaemonRunTests : IAsyncLifetime
         using (var peer = await listener.AcceptAsync(Cancel))
         {
             await using var stream = new NetworkStream(peer);
-            await DaemonProtocol.ReadAsync<DaemonRequest>(stream, Cancel);
+            await ReadRequestAsync(stream);
             await source.CancelAsync();
             var asked = new byte[1];
             await stream.ReadExactlyAsync(asked, Cancel);
@@ -327,7 +327,7 @@ public sealed class DaemonRunTests : IAsyncLifetime
         });
 
         using var bytes = new MemoryStream();
-        await DaemonProtocol.WriteAsync(bytes, Request("x"), Cancel);
+        await bytes.WriteAsync(Request("x").ToBytes(), Cancel);
         bytes.WriteByte(DaemonRunner.CancelByte);
         using var socket = await ConnectAsync();
         await using var stream = new NetworkStream(socket);
@@ -343,13 +343,71 @@ public sealed class DaemonRunTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ARequestWithoutItsPartsIsDeclined()
+    public async Task ARequestArrivesAsItWasSent()
+    {
+        var sent = new DaemonRunRequest(
+            "build", ["build", "", "//ş:a b", "two\nlines"], "/a directory/ü",
+            new() { ["LINES"] = "one\ntwo=2", ["EMPTY"] = "", ["=C:"] = "C:\\x" }, new DaemonTerminal(true, 132, 43));
+        var bytes = sent.ToBytes();
+        // In one piece with a cancellation after it, and byte by byte.
+        foreach (var size in new[] { bytes.Length + 1, 1 })
+        {
+            await using var stream = new Pieces([.. bytes, DaemonRunner.CancelByte], size);
+            var (line, rest) = await DaemonProtocol.ReadLineAsync(stream, Cancel);
+            Assert.True(DaemonRunRequest.IsBegunBy(line));
+            var (got, trailing) = await DaemonRunRequest.ReadAsync(stream, line, rest, Cancel);
+            Assert.Equal((sent.AssemblyMvid, sent.Directory, sent.Terminal), (got!.AssemblyMvid, got.Directory, got.Terminal));
+            Assert.Equal(sent.Arguments, got.Arguments);
+            Assert.Equal(sent.Environment, got.Environment);
+            Assert.Equal(size == 1 ? [] : [DaemonRunner.CancelByte], trailing);
+        }
+
+        Assert.Throws<InvalidDataException>(() => (sent with { Directory = new string('x', DaemonProtocol.MaxLineBytes) }).ToBytes());
+    }
+
+    [Theory]
+    [InlineData("run 3\n")] // No length.
+    [InlineData("run 3 x\n")]
+    [InlineData("run 3 -1\n")]
+    [InlineData("run 3 4194305\n")] // Beyond the limit.
+    [InlineData("run 3 99\nb\0")] // It ends early.
+    [InlineData("abc\0")] // Too few strings.
+    [InlineData("b\0/\00\080\024\0")]
+    [InlineData("b\0/\00\080\024\00\0x")] // The last string has no end.
+    [InlineData("b\0/\00\080\024\01\0")] // An argument is missing.
+    [InlineData("b\0/\00\080\024\0x\0")] // The number of arguments is none.
+    [InlineData("b\0/\00\0-1\024\00\0")] // Nor is the width.
+    [InlineData("b\0/\00\080\024\00\0N\0")] // A variable without a value.
+    public async Task AMalformedRequestIsRefusedAndTheDaemonGoesOn(string request)
+    {
+        await StartAsync((_, _, _, _, _) => Task.FromResult(0));
+        using (var socket = await ConnectAsync())
+        {
+            await using var stream = new NetworkStream(socket);
+            var text = request.StartsWith("run ", StringComparison.Ordinal) ? request : $"run 3 {request.Length}\n{request}";
+            await stream.WriteAsync(Encoding.UTF8.GetBytes(text), Cancel);
+            socket.Shutdown(SocketShutdown.Send);
+            Assert.Null(await DaemonFrames.ReadAsync(stream, Cancel));
+        }
+
+        Assert.Equal(0, await RunAsync());
+    }
+
+    [Fact]
+    public async Task ARequestOfAnotherVersionIsDeclined()
     {
         await StartAsync((_, _, _, _, _) => Task.FromResult(0));
         using var socket = await ConnectAsync();
         await using var stream = new NetworkStream(socket);
-        await DaemonProtocol.WriteAsync(stream, new DaemonRequest(DaemonProtocol.ProtocolVersion, DaemonRequest.Run), Cancel);
+        await stream.WriteAsync(Encoding.UTF8.GetBytes("run 999 0\n"), Cancel);
         Assert.Equal(DaemonFrameKind.Declined, (await DaemonFrames.ReadAsync(stream, Cancel))?.Kind);
+    }
+
+    // Gives at most size bytes for each read, as a socket may.
+    private sealed class Pieces(byte[] bytes, int size) : MemoryStream(bytes)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            base.ReadAsync(buffer[..Math.Min(buffer.Length, size)], cancellationToken);
     }
 
     [Fact]
@@ -414,7 +472,7 @@ public sealed class DaemonRunTests : IAsyncLifetime
         using (var peer = await listener.AcceptAsync(Cancel))
         {
             await using var stream = new NetworkStream(peer);
-            await DaemonProtocol.ReadAsync<DaemonRequest>(stream, Cancel);
+            await ReadRequestAsync(stream);
             await stream.WriteAsync(answer, Cancel);
         }
 
@@ -516,20 +574,21 @@ public sealed class DaemonRunTests : IAsyncLifetime
     private Task<int?> RunAsync(CancellationToken? cancel = null) =>
         DaemonRunner.TryRunAsync(Build, _directory, Config, _output, _errors, cancel ?? Cancel);
 
-    private DaemonRequest Request(string value) => new(DaemonProtocol.ProtocolVersion, DaemonRequest.Run)
+    private DaemonRunRequest Request(string value) =>
+        new(Config.AssemblyMvid, Build, _directory, new() { ["TAZEL_TEST_CLIENT"] = value }, new DaemonTerminal(false, 80, 24));
+
+    private static async Task<DaemonRunRequest?> ReadRequestAsync(Stream stream)
     {
-        AssemblyMvid = Config.AssemblyMvid,
-        Arguments = Build,
-        Directory = _directory,
-        Environment = new() { ["TAZEL_TEST_CLIENT"] = value },
-        Terminal = new DaemonTerminal(false, 80, 24),
-    };
+        var (line, rest) = await DaemonProtocol.ReadLineAsync(stream, Cancel);
+        Assert.True(DaemonRunRequest.IsBegunBy(line));
+        return (await DaemonRunRequest.ReadAsync(stream, line, rest, Cancel)).Request;
+    }
 
     private async Task SendAsync(string value)
     {
         using var socket = await ConnectAsync();
         await using var stream = new NetworkStream(socket);
-        await DaemonProtocol.WriteAsync(stream, Request(value), Cancel);
+        await stream.WriteAsync(Request(value).ToBytes(), Cancel);
         Assert.Equal(DaemonFrameKind.Accepted, (await DaemonFrames.ReadAsync(stream, Cancel))?.Kind);
         Assert.Equal(DaemonFrameKind.Exit, (await DaemonFrames.ReadAsync(stream, Cancel))?.Kind);
     }

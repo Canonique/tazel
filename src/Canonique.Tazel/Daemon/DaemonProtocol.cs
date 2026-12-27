@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -13,10 +12,10 @@ using System.Threading.Tasks;
 
 namespace Canonique.Tazel.Daemon;
 
-/// <summary>Versioned, bounded JSON-line framing for daemon control requests and replies.</summary>
+/// <summary>Versioned, bounded JSON-line framing for daemon control requests and replies; see <see cref="DaemonRunRequest"/> for commands.</summary>
 internal static class DaemonProtocol
 {
-    public const int ProtocolVersion = 2;
+    public const int ProtocolVersion = 3;
 
     /// <summary>The most bytes of one message. A request to run a command holds the whole environment.</summary>
     public const int MaxLineBytes = 4 * 1024 * 1024;
@@ -37,10 +36,13 @@ internal static class DaemonProtocol
     }
 
     public static async Task<T?> ReadAsync<T>(Stream stream, CancellationToken cancel) =>
-        (await ReadWithRestAsync<T>(stream, cancel).ConfigureAwait(false)).Message;
+        Parse<T>((await ReadLineAsync(stream, cancel).ConfigureAwait(false)).Line);
 
-    /// <summary>Reads one message, and what arrived together with it but comes after it.</summary>
-    public static async Task<(T? Message, byte[] Trailing)> ReadWithRestAsync<T>(Stream stream, CancellationToken cancel)
+    /// <summary>The message in <paramref name="line"/>, or nothing when the line is empty.</summary>
+    public static T? Parse<T>(byte[] line) => line.Length == 0 ? default : JsonSerializer.Deserialize<T>(line, JsonOptions);
+
+    /// <summary>Reads one line, and what arrived together with it but comes after it.</summary>
+    public static async Task<(byte[] Line, byte[] Trailing)> ReadLineAsync(Stream stream, CancellationToken cancel)
     {
         var buffer = new byte[16 * 1024];
         using var line = new MemoryStream();
@@ -55,15 +57,10 @@ internal static class DaemonProtocol
             }
 
             await line.WriteAsync(buffer.AsMemory(0, taken), cancel).ConfigureAwait(false);
-            if (read > 0 && end < 0)
+            if (read == 0 || end >= 0)
             {
-                continue;
+                return (line.ToArray(), end < 0 ? [] : buffer[(end + 1)..read]);
             }
-
-            var rest = end < 0 ? [] : buffer[(end + 1)..read];
-            return (line.Length == 0
-                ? default
-                : JsonSerializer.Deserialize<T>(line.GetBuffer().AsSpan(0, (int)line.Length), JsonOptions), rest);
         }
     }
 
@@ -82,27 +79,8 @@ internal static class DaemonProtocol
     }
 }
 
-/// <summary>What a client asks for: <c>status</c>, <c>shutdown</c> or <see cref="Run"/>.</summary>
-internal sealed record DaemonRequest(int Version, string Kind, bool Graceful = true)
-{
-    /// <summary>The kind that runs a command line; the other properties belong to it.</summary>
-    public const string Run = "run";
-
-    /// <summary>The build of the client's Tazel; a daemon of another build declines.</summary>
-    public string? AssemblyMvid { get; init; }
-
-    /// <summary>The command line, without the name of the program.</summary>
-    public string[]? Arguments { get; init; }
-
-    /// <summary>The working directory of the client.</summary>
-    public string? Directory { get; init; }
-
-    /// <summary>The environment of the client, which the command and the tools it starts see.</summary>
-    public Dictionary<string, string>? Environment { get; init; }
-
-    /// <summary>The standard output of the client.</summary>
-    public DaemonTerminal? Terminal { get; init; }
-}
+/// <summary>What a client asks for: <c>status</c> or <c>shutdown</c>. To run a command it sends a <see cref="DaemonRunRequest"/>.</summary>
+internal sealed record DaemonRequest(int Version, string Kind, bool Graceful = true);
 
 internal sealed record DaemonReply(
     int Version,
