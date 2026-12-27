@@ -57,7 +57,9 @@ dotnet run -c Release --project benchmarks/Canonique.Tazel.Benchmarks -- --filte
 
 | Workflow | What it runs |
 | --- | --- |
-| `ci.yml` | build and tests on Ubuntu 26.04 (with Zig), Windows Server 2025 and macOS 15, the coverage of Linux and Windows to Codecov (`codecov.yml`: 95 %), DocFX |
+| `ci.yml` | build and tests on Ubuntu 26.04 (with Zig) and Windows Server 2025, the coverage of Linux and Windows to Codecov (`codecov.yml`: 95 %), DocFX |
+| `macos.yml` | build and tests on macOS every night when `main` got commits, and whether an archive for macOS starts |
+| `release.yml` | the archives of a release for Linux, Windows and macOS, all built on Linux, and the NuGet packages |
 | `fuzzing.yml` | each fuzz target for one minute on a pull request and thirty minutes every night |
 | `codeql.yml` | CodeQL for C# and the workflows |
 | `dependency-review.yml` | the dependencies a pull request adds |
