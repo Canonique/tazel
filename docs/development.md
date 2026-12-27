@@ -15,9 +15,16 @@ dotnet run --project src/Canonique.Tazel -- build //... (in a module)
 Every warning of the compiler and of the .NET analyzers is an error. Packages and their versions are in
 `Directory.Packages.props`; the tools (SharpFuzz, DocFX) are in `dotnet-tools.json`, restored by `dotnet tool restore`.
 
+On Linux and macOS, `dotnet publish src/Canonique.Tazel -r <rid>` also compiles the client in C (`src/Canonique.Tazel.Client`)
+with `cc`, puts it in the place of `tazel` and calls the .NET program `tazel-net`. `-p:TazelClientCompiler="zig cc -target
+aarch64-linux-musl -static"` takes another compiler, which another platform needs, and `-p:TazelClient=false` leaves the client out.
+`dotnet build` and `dotnet run` do without it. The client follows the
+[Canonique CoreC Coding Standards](https://github.com/Canonique/coding-standards); its `.clang-format` needs clang-format 23.
+
 ## Tests
 
-The tests that build with a compiler or zig run when one is on PATH and are skipped otherwise.
+The tests that build with a compiler or zig run when one is on PATH and are skipped otherwise. Those of the client compile it
+with `cc`, which Linux and macOS need for them.
 
 Snapshots are kept with [Snapshooter](https://github.com/SwissLife-OSS/Snapshooter) in
 `tests/Canonique.Tazel.Tests/__snapshots__/`, through `Snapshots.Match`. A snapshot that differs fails with the lines

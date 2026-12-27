@@ -15,15 +15,15 @@ namespace Canonique.Tazel.Daemon;
 /// Asks the daemon to run a command line. Unlike the other requests it is not JSON: a client is a process of its own for
 /// each command, and setting up a serializer took it longer than everything else before the command began. It is a line,
 /// <c>run VERSION BYTES</c>, and then that many bytes: strings in UTF-8 that each end with a NUL, which no argument and no
-/// variable can hold. A daemon that does not know it finds no JSON in the line and closes the connection.
+/// variable can hold. <c>src/Canonique.Tazel.Client</c> sends it as well. A daemon that does not know it finds no JSON in the line and closes the connection.
 /// </summary>
-/// <param name="AssemblyMvid">The build of the client's Tazel; a daemon of another build declines.</param>
+/// <param name="Build">The build of the client's Tazel (<see cref="DaemonConfig.Build"/>); a daemon of another build declines.</param>
 /// <param name="Arguments">The command line, without the name of the program.</param>
 /// <param name="Directory">The working directory of the client.</param>
 /// <param name="Environment">The environment of the client, which the command and the tools it starts see.</param>
 /// <param name="Terminal">The standard output of the client.</param>
 internal sealed record DaemonRunRequest(
-    string AssemblyMvid, string[] Arguments, string Directory, Dictionary<string, string> Environment, DaemonTerminal Terminal)
+    string Build, string[] Arguments, string Directory, Dictionary<string, string> Environment, DaemonTerminal Terminal)
 {
     /// <summary>The version of this request and of the frames that answer it.</summary>
     public const int Version = 1;
@@ -35,7 +35,7 @@ internal sealed record DaemonRunRequest(
     public byte[] ToBytes()
     {
         var text = new StringBuilder();
-        Add(AssemblyMvid);
+        Add(Build);
         Add(Directory);
         Add(Terminal.IsTerminal ? "1" : "0");
         Add(Terminal.Width.ToString(CultureInfo.InvariantCulture));

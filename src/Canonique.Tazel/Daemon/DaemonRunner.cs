@@ -60,7 +60,7 @@ internal static class DaemonRunner
         var stream = new NetworkStream(socket, ownsSocket: false);
         await using (stream.ConfigureAwait(false))
         {
-            var request = new DaemonRunRequest(config.AssemblyMvid, arguments, directory, OwnEnvironment(), DaemonTerminal.Current());
+            var request = new DaemonRunRequest(config.Build, arguments, directory, OwnEnvironment(), DaemonTerminal.Current());
             return await RunAsync(stream, request, output, errors, cancel).ConfigureAwait(false);
         }
     }

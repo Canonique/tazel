@@ -356,7 +356,7 @@ public sealed class DaemonRunTests : IAsyncLifetime
             var (line, rest) = await DaemonProtocol.ReadLineAsync(stream, Cancel);
             Assert.True(DaemonRunRequest.IsBegunBy(line));
             var (got, trailing) = await DaemonRunRequest.ReadAsync(stream, line, rest, Cancel);
-            Assert.Equal((sent.AssemblyMvid, sent.Directory, sent.Terminal), (got!.AssemblyMvid, got.Directory, got.Terminal));
+            Assert.Equal((sent.Build, sent.Directory, sent.Terminal), (got!.Build, got.Directory, got.Terminal));
             Assert.Equal(sent.Arguments, got.Arguments);
             Assert.Equal(sent.Environment, got.Environment);
             Assert.Equal(size == 1 ? [] : [DaemonRunner.CancelByte], trailing);
@@ -391,6 +391,23 @@ public sealed class DaemonRunTests : IAsyncLifetime
         }
 
         Assert.Equal(0, await RunAsync());
+    }
+
+    [Fact]
+    public void TheStampOfAFileThatIsNoAssemblyHasNoHeader()
+    {
+        var file = Path.Combine(_directory, "some.dll");
+        Assert.Equal("", DaemonConfig.StampOf(file));
+
+        // Too short, without the letters PE, and with a header that would begin behind the bytes that are read.
+        var far = new byte[1024];
+        far[0x3F] = 0xFF;
+        foreach (var bytes in new[] { new byte[10], new byte[1024], far })
+        {
+            File.WriteAllBytes(file, bytes);
+            File.SetLastWriteTimeUtc(file, DateTime.UnixEpoch.AddSeconds(2));
+            Assert.Equal($"{bytes.Length}-20000000-0", DaemonConfig.StampOf(file));
+        }
     }
 
     [Fact]
@@ -439,7 +456,7 @@ public sealed class DaemonRunTests : IAsyncLifetime
     {
         await StartAsync((_, _, _, _, _) => throw new DaemonDeclinedException("no"));
         Assert.Null(await RunAsync());
-        Assert.Null(await DaemonRunner.TryRunAsync(Build, _directory, Config with { AssemblyMvid = "another-build" }, _output, _errors, Cancel));
+        Assert.Null(await DaemonRunner.TryRunAsync(Build, _directory, Config with { Build = "another build" }, _output, _errors, Cancel));
         Assert.Null(await DaemonRunner.TryRunAsync(Build, _directory, Config with { Mode = DaemonMode.Off }, _output, _errors, Cancel));
         Assert.Null(await DaemonRunner.TryRunAsync(["version"], _directory, Config, _output, _errors, Cancel));
         Assert.Null(await DaemonRunner.TryRunAsync(Build, Path.Combine(_directory, "gone"), Config, _output, _errors, Cancel));
@@ -575,7 +592,7 @@ public sealed class DaemonRunTests : IAsyncLifetime
         DaemonRunner.TryRunAsync(Build, _directory, Config, _output, _errors, cancel ?? Cancel);
 
     private DaemonRunRequest Request(string value) =>
-        new(Config.AssemblyMvid, Build, _directory, new() { ["TAZEL_TEST_CLIENT"] = value }, new DaemonTerminal(false, 80, 24));
+        new(Config.Build, Build, _directory, new() { ["TAZEL_TEST_CLIENT"] = value }, new DaemonTerminal(false, 80, 24));
 
     private static async Task<DaemonRunRequest?> ReadRequestAsync(Stream stream)
     {

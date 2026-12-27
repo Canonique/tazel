@@ -9,6 +9,7 @@
 | --- | --- |
 | `src/Canonique.Tazel.Dsl` | the types project files are written against; scripts reference this assembly alone |
 | `src/Canonique.Tazel` | the `tazel` command |
+| `src/Canonique.Tazel.Client` | what a user starts as `tazel` on Linux and macOS, in C11: it hands `build`, `test` and `query` to a running daemon, and starts `tazel-net`, the program of `src/Canonique.Tazel`, for everything else |
 | `src/Canonique.Tazel.PluginApi` | the API of plugins and their build steps (NuGet `Canonique.Tazel.PluginApi`) |
 | `src/Canonique.Tazel.PluginSdk` | the MSBuild project SDK of plugins and the task that packs them |
 | `src/Canonique.Tazel.PluginTemplates` | `dotnet new tazel-plugin` |

@@ -16,6 +16,8 @@
   again. Once a day the graph is written whole, without what nothing has asked for in 30 days.
 - A command reaches the daemon sooner. The client sent its request as JSON, and setting that up took it longer than all else
   before the command began.
+- On Linux and macOS `tazel` is now a small program in C that hands `build`, `test` and `query` to a running daemon without
+  starting .NET first. For everything else it starts Tazel itself, `tazel-net` in the same directory.
 - Looking for `tazel_options.txt` and the other configuration files is much cheaper: a place without one no longer costs an
   exception, of which every command had dozens.
 - A pipe on the output of `tazel dotnet daemon start` ends with that command, no longer with the daemon, and Ctrl+C in the
