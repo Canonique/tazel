@@ -29,6 +29,10 @@ internal sealed class ActionGraph
     public const string RelativePath = "graph/graph.sqlite3";
 
     private const string FileKind = "file";
+
+    /// <summary>The kind of a source or header of which only the code counts, not the comments; its name is that of the file.</summary>
+    private const string CodeKind = "code";
+
     private const string KeyKind = "actionkey";
     private const string ActionKind = "action";
 
@@ -73,7 +77,9 @@ internal sealed class ActionGraph
         _planner = new PlanGraph(_engine);
         // Reading a file's state is cheap enough that cancellation is not checked.
         _engine.RegisterInputResolver(FileKind, (key, previousStamp, previousHash, _) =>
-            ValueTask.FromResult(Resolve(key.Name, previousStamp, previousHash)));
+            ValueTask.FromResult(Resolve(key.Name, previousStamp, previousHash, path => _digests.Of(path) ?? "unreadable")));
+        _engine.RegisterInputResolver(CodeKind, (key, previousStamp, previousHash, _) =>
+            ValueTask.FromResult(Resolve(key.Name, previousStamp, previousHash, CodeOrBytes)));
     }
 
     /// <summary>
@@ -194,7 +200,8 @@ internal sealed class ActionGraph
 
         var dependencies = new List<NodeKey> { KeyOf(action) };
         dependencies.AddRange(action.Prerequisites.Select(NodeOf));
-        dependencies.AddRange(files.Select(file => new NodeKey(FileKind, file)));
+        var code = CodeFilesOf(action, files);
+        dependencies.AddRange(files.Select(file => new NodeKey(code.Contains(file) ? CodeKind : FileKind, file)));
         var outputs = new StringBuilder();
         foreach (var output in action.Outputs.Select(action.Full))
         {
@@ -348,13 +355,50 @@ internal sealed class ActionGraph
         }
     }
 
+    // The sources and headers of the module itself among files, when the action reads nothing but their code. What a build
+    // writes is watched by its bytes, as is a file from elsewhere, which nobody edits between builds.
+    private HashSet<string> CodeFilesOf(BuildAction action, List<string> files)
+    {
+        if (!action.ReadsCode)
+        {
+            return [];
+        }
+
+        var code = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            if (Planner.LanguageOf(file) is null or SourceLanguage.Assembly || !IsOfTheModule(action, file))
+            {
+                continue;
+            }
+
+            if (_digests.CodeOf(file) is { ReadsBytes: true })
+            {
+                // Which files it takes in is not known here.
+                return [];
+            }
+
+            code.Add(file);
+        }
+
+        return code;
+    }
+
+    private static bool IsOfTheModule(BuildAction action, string file) =>
+        Path.GetRelativePath(action.Directory, file).Replace('\\', '/') is var relative && !Path.IsPathRooted(relative) &&
+        !relative.StartsWith("../", StringComparison.Ordinal) && !relative.StartsWith(".tazel/", StringComparison.Ordinal);
+
+    // The two never meet: a digest of the bytes says so.
+    private string CodeOrBytes(string path) => _digests.CodeOf(path)?.Digest ?? "bytes:" + _digests.Of(path);
+
     private static NodeKey KeyOf(BuildAction action) => new(KeyKind, ActionStore.IdOf(action));
 
     // The action's key is an input set by the build itself; the same key as before is no change.
     private void SetKey(BuildAction action) => _engine.SetInput(KeyOf(action), null, ContentHash.FromString(action.Key));
 
     // The file's state by its stamp: the old hash when the stamp did not move, else its digest.
-    private (object? Value, ContentHash Hash, string? Stamp) Resolve(string path, string? previousStamp, ContentHash previousHash)
+    private (object? Value, ContentHash Hash, string? Stamp) Resolve(
+        string path, string? previousStamp, ContentHash previousHash, Func<string, string> digestOf)
     {
         if (FileStamps.Of(path) is not var (stamp, touched))
         {
@@ -367,8 +411,8 @@ internal sealed class ActionGraph
         }
 
         _digests.Forget(path);
-        var digest = _digests.Of(path);
+        var digest = digestOf(path);
         var racy = DateTime.UtcNow - touched < RacyWindow;
-        return (digest, ContentHash.FromString(digest ?? "unreadable"), racy ? null : stamp);
+        return (digest, ContentHash.FromString(digest), racy ? null : stamp);
     }
 }

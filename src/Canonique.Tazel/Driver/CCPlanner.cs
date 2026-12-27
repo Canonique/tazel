@@ -197,6 +197,8 @@ internal sealed partial class Planner
             Depfile = depfile,
             Identity = logical,
             LogFile = $"{directory}/logs/output.txt",
+            // The gcc of macOS is clang by another name.
+            ReadsCode = language != SourceLanguage.Assembly && CodeText.IsEnoughFor(command, !IsGcc(compiler) || OperatingSystem.IsMacOS()),
         };
         compile.Prerequisites.AddRange(context.HeaderActions);
         return compile;
@@ -540,6 +542,10 @@ internal sealed partial class Planner
 
     private static bool IsClang(Tool tool) =>
         Path.GetFileNameWithoutExtension(tool.Program).Contains("clang", StringComparison.Ordinal);
+
+    private static bool IsGcc(Tool tool) =>
+        Path.GetFileNameWithoutExtension(tool.Program) is var name && !name.Contains("clang", StringComparison.Ordinal) &&
+        (name.Contains("gcc", StringComparison.Ordinal) || name.Contains("g++", StringComparison.Ordinal));
 
     private static bool TargetsMinGW(Tool tool) =>
         Path.GetFileNameWithoutExtension(tool.Program).Contains("mingw", StringComparison.Ordinal) ||
