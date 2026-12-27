@@ -67,6 +67,32 @@
    Their logs and recorded passes live in `testlogs/` of the configuration directory, keyed by `OutputLayout.TestKey`
    of the canonical label.
 
+## The client and the daemon
+
+On Linux and macOS, `tazel` is a small program in C11 (`src/Canonique.Tazel.Client`). It knows three commands by name:
+`build`, `test` and `query`. For these it connects to the daemon's Unix socket and sends the words as they were typed, the
+working directory, the environment and the size of the terminal. It then prints what comes back and ends with the exit
+status of the command. It does not read the words any further: the only parser is `CommandLine`, in C#.
+
+For every other command, and when no daemon runs or the daemon does not take the command, the client starts `tazel-net` in
+its own place. That is Tazel itself, the .NET program, in the same directory. On Windows, `tazel.exe` is the .NET program and
+talks to the daemon itself.
+
+`DaemonRunRequest` describes the request and `DaemonFrames` the answer. A client and a daemon of different builds do not work
+together: both compare the size, the time and the header of `tazel.dll`, and the daemon declines when they differ.
+
+### Why the client is written in C
+
+**Why not C#:** a client is a new process for every command, and .NET takes longer to start than a build with nothing to do
+takes in the daemon. With 1,000 sources on a laptop, such a build took 335 ms with the client in C# and 237 ms with this one. The
+work itself stays in C#, in a process that has already started.
+
+**Why not C++:** the client opens a socket, sends a few strings, copies bytes and starts another program. Nothing in it needs
+what C++ adds. It has one buffer that grows, no types with rules to protect, no templates and no exceptions. Without C++ it also
+needs no C++ runtime, and the program for Linux is 40 KB with no shared library.
+
+This holds while the client stays small. What needs more than C offers belongs into the daemon.
+
 ## The archive of a module
 
 `$group.$module-$version.tazel.tar.xz` holds the files of the module below one directory of that name: sorted, owned
