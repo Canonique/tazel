@@ -25,6 +25,9 @@ namespace Canonique.Tazel.Daemon;
 internal sealed record DaemonRunRequest(
     string AssemblyMvid, string[] Arguments, string Directory, Dictionary<string, string> Environment, DaemonTerminal Terminal)
 {
+    /// <summary>The version of this request and of the frames that answer it.</summary>
+    public const int Version = 1;
+
     private const string Prefix = "run ";
 
     /// <summary>The request as it is sent.</summary>
@@ -56,7 +59,7 @@ internal sealed record DaemonRunRequest(
             throw new InvalidDataException($"daemon message exceeds {DaemonProtocol.MaxLineBytes} bytes");
         }
 
-        return Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{Prefix}{DaemonProtocol.ProtocolVersion} {length}\n{strings}"));
+        return Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{Prefix}{Version} {length}\n{strings}"));
 
         void Add(string value) => text.Append(value).Append('\0');
     }
@@ -68,14 +71,14 @@ internal sealed record DaemonRunRequest(
     /// Reads the request that <paramref name="line"/> begins, of which <paramref name="rest"/> has arrived already, and
     /// what came after it.
     /// </summary>
-    /// <returns>The request, or null when it is of another version of the protocol.</returns>
+    /// <returns>The request, or null when it is of another <see cref="Version"/>.</returns>
     /// <exception cref="InvalidDataException">It is not such a request, or too long.</exception>
     /// <exception cref="EndOfStreamException">The connection ended within it.</exception>
     public static async Task<(DaemonRunRequest? Request, byte[] Trailing)> ReadAsync(
         Stream stream, byte[] line, byte[] rest, CancellationToken cancel)
     {
         var header = Encoding.UTF8.GetString(line)[Prefix.Length..].Split(' ');
-        if (header[0] != DaemonProtocol.ProtocolVersion.ToString(CultureInfo.InvariantCulture))
+        if (header[0] != Version.ToString(CultureInfo.InvariantCulture))
         {
             return (null, []);
         }

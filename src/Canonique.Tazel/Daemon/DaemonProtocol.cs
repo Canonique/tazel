@@ -15,7 +15,11 @@ namespace Canonique.Tazel.Daemon;
 /// <summary>Versioned, bounded JSON-line framing for daemon control requests and replies; see <see cref="DaemonRunRequest"/> for commands.</summary>
 internal static class DaemonProtocol
 {
-    public const int ProtocolVersion = 3;
+    /// <summary>
+    /// The version of <c>status</c> and <c>shutdown</c>, as Tazel 0.8.3 speaks it. It stays while they do: a new Tazel has to
+    /// find the daemon of the one it replaced, and to end it. Running commands has <see cref="DaemonRunRequest.Version"/>.
+    /// </summary>
+    public const int ProtocolVersion = 1;
 
     /// <summary>The most bytes of one message. A request to run a command holds the whole environment.</summary>
     public const int MaxLineBytes = 4 * 1024 * 1024;

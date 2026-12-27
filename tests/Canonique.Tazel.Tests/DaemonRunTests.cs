@@ -366,11 +366,11 @@ public sealed class DaemonRunTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("run 3\n")] // No length.
-    [InlineData("run 3 x\n")]
-    [InlineData("run 3 -1\n")]
-    [InlineData("run 3 4194305\n")] // Beyond the limit.
-    [InlineData("run 3 99\nb\0")] // It ends early.
+    [InlineData("run 1\n")] // No length.
+    [InlineData("run 1 x\n")]
+    [InlineData("run 1 -1\n")]
+    [InlineData("run 1 4194305\n")] // Beyond the limit.
+    [InlineData("run 1 99\nb\0")] // It ends early.
     [InlineData("abc\0")] // Too few strings.
     [InlineData("b\0/\00\080\024\0")]
     [InlineData("b\0/\00\080\024\00\0x")] // The last string has no end.
@@ -384,7 +384,7 @@ public sealed class DaemonRunTests : IAsyncLifetime
         using (var socket = await ConnectAsync())
         {
             await using var stream = new NetworkStream(socket);
-            var text = request.StartsWith("run ", StringComparison.Ordinal) ? request : $"run 3 {request.Length}\n{request}";
+            var text = request.StartsWith("run ", StringComparison.Ordinal) ? request : $"run 1 {request.Length}\n{request}";
             await stream.WriteAsync(Encoding.UTF8.GetBytes(text), Cancel);
             socket.Shutdown(SocketShutdown.Send);
             Assert.Null(await DaemonFrames.ReadAsync(stream, Cancel));
