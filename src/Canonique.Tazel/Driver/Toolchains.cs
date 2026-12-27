@@ -353,13 +353,9 @@ internal sealed class ToolchainChooser(Workspace workspace, Platform platform)
         var found = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var toolchain in workspace.Registered)
         {
-            var (names, sysroot) = toolchain.Settings switch
-            {
-                CCToolchainSettings cc =>
-                    (new[] { cc.Tools.CCompiler, cc.Tools.CppCompiler, cc.Tools.Linker, cc.Tools.Archiver }, cc.Sysroot),
-                ZigToolchainSettings zig => ([zig.Tools.Zig], zig.Sysroot),
-                _ => ([], null),
-            };
+            var (names, sysroot) = toolchain.Settings is ZigToolchainSettings zig
+                ? ([zig.Tools.Zig], zig.Sysroot)
+                : NamesOf((CCToolchainSettings)toolchain.Settings);
             // The path in an archive is that of its SHA-256, which the settings have.
             foreach (var name in names.OfType<string>().Where(name => !ToolchainArchives.IsReference(name)))
             {
@@ -380,6 +376,9 @@ internal sealed class ToolchainChooser(Workspace workspace, Platform platform)
 
         return found;
     }
+
+    private static (string?[] Tools, string? Sysroot) NamesOf(CCToolchainSettings cc) =>
+        ([cc.Tools.CCompiler, cc.Tools.CppCompiler, cc.Tools.Linker, cc.Tools.Archiver], cc.Sysroot);
 
     // Every program that HostClang, HostGcc, HostZig and the defaults of a registered toolchain look for.
     private static readonly string[] HostToolNames = ["clang", "clang++", "llvm-ar", "ar", "gcc", "g++", "gcc-ar", "zig"];
