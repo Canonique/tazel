@@ -264,6 +264,31 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
     }
 
     [Fact]
+    public async Task TheThirdCtrlCDoesNotWaitForADaemonThatHangs()
+    {
+        using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        listener.Bind(new UnixDomainSocketEndPoint(Config.SocketPath));
+        listener.Listen(1);
+        using var client = Start(["build"]);
+        using var peer = await listener.AcceptAsync(Cancel);
+        await using var stream = new NetworkStream(peer);
+        var (line, rest) = await DaemonProtocol.ReadLineAsync(stream, Cancel);
+        await DaemonRunRequest.ReadAsync(stream, line, rest, Cancel);
+        var asked = new byte[1];
+        for (var press = 0; press < 2; press++)
+        {
+            await InterruptAsync(client);
+            await stream.ReadExactlyAsync(asked, Cancel);
+            Assert.False(client.HasExited);
+        }
+
+        await InterruptAsync(client);
+        await client.WaitForExitAsync(Cancel);
+        Assert.Equal(130, client.ExitCode);
+        Assert.Contains("stopped waiting for the daemon", await client.StandardError.ReadToEndAsync(Cancel), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AnAssemblyOfTheSameSizeAndTimeIsStillAnotherBuild()
     {
         var assembly = Path.Combine(_directory, "tazel.dll");

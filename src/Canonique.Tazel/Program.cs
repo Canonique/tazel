@@ -35,11 +35,8 @@ internal static class Program
         }
 
         using var cancel = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, press) =>
-        {
-            press.Cancel = true;
-            cancel.Cancel();
-        };
+        var presses = 0;
+        Console.CancelKeyPress += (_, press) => press.Cancel = Interrupt(cancel, ref presses);
         if (serves)
         {
             var socketPath = arguments[1];
@@ -57,6 +54,16 @@ internal static class Program
         var directory = Directory.GetCurrentDirectory();
         return await RunInDaemonAsync(arguments, directory, cancel.Token).ConfigureAwait(false) ??
             await RunAsync(arguments, directory, null, cancel.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Cancels the command. Returns false at the third Ctrl+C, which ends the process at once: something that hangs, such as
+    /// the daemon, may never answer the cancellation.
+    /// </summary>
+    internal static bool Interrupt(CancellationTokenSource cancel, ref int presses)
+    {
+        cancel.Cancel();
+        return Interlocked.Increment(ref presses) < 3;
     }
 
     private static async Task<int?> RunInDaemonAsync(string[] arguments, string directory, CancellationToken cancel)

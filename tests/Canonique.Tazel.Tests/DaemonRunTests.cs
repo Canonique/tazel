@@ -398,6 +398,17 @@ public sealed class DaemonRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public void TheThirdCtrlCEndsTheProcess()
+    {
+        using var cancel = new CancellationTokenSource();
+        var presses = 0;
+        Assert.True(Program.Interrupt(cancel, ref presses));
+        Assert.True(cancel.IsCancellationRequested);
+        Assert.True(Program.Interrupt(cancel, ref presses));
+        Assert.False(Program.Interrupt(cancel, ref presses));
+    }
+
+    [Fact]
     public void TheStampOfAFileThatIsNoAssemblyHasNoHeader()
     {
         var file = Path.Combine(_directory, "some.dll");
