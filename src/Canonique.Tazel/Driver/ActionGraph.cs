@@ -177,7 +177,8 @@ internal sealed class ActionGraph
     public void Save(DateTimeOffset? now = null)
     {
         var seconds = (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
-        if (_loaded is not null && _engine.Changes == _asStored && !IsOverdue(_loaded, seconds) && File.Exists(_path))
+        if (_loaded is not null && _engine.Changes == _asStored && !IsOverdue(_loaded, seconds) &&
+            !_commands.Exists(command => IsForgotten(command.Seconds, seconds)) && File.Exists(_path))
         {
             // Nothing to compare: a build in which nothing changed does not walk the graph to find that out.
             KeepForNext(this);
@@ -248,9 +249,12 @@ internal sealed class ActionGraph
     // tazel clean removed it.
     private bool IsAsStored() => _loaded is { Generation: not 0 } && CadreCelesteStore.GenerationOf(_path) == _loaded.Generation;
 
+    // Whether a command ran so long ago that what only it asked for goes.
+    private static bool IsForgotten(long command, long now) => now - command >= (long)UnusedFor.TotalSeconds;
+
     private GraphSnapshot Pruned(GraphSnapshot snapshot, long now)
     {
-        _commands.RemoveAll(command => now - command.Seconds >= (long)UnusedFor.TotalSeconds);
+        _commands.RemoveAll(command => IsForgotten(command.Seconds, now));
         var recent = _commands;
         // An action or plan node last verified before the first recent command was not asked for by any of them.
         var cutoff = recent.Count == 0 ? long.MaxValue : recent.Min(command => command.Revision);

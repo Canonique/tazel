@@ -234,6 +234,29 @@ public sealed class WarmGraphsTests : IDisposable
     }
 
     [Fact]
+    public async Task AnIdleCommandForgetsWhatIsAMonthOldEvenSoonAfterAWrite()
+    {
+        var other = Path.Combine(_state, "other.txt");
+        Write(other, "another output", TimeSpan.FromHours(1));
+        var first = DateTimeOffset.UtcNow - TimeSpan.FromDays(31);
+        var graph = ActionGraph.Open(_state, new Digests(), now: first);
+        await graph.RecordAsync(Action(), Cancel);
+        await graph.RecordAsync(Action(other), Cancel);
+        graph.Save(first);
+
+        // The month ends five hours after the graph was written last, less than the day after which it is written anyway.
+        foreach (var (after, isKept) in new[] { (TimeSpan.FromDays(30) - TimeSpan.FromHours(4), true), (TimeSpan.FromDays(30) + TimeSpan.FromHours(1), false) })
+        {
+            graph = ActionGraph.Open(_state, new Digests(), now: first + after);
+            Assert.True(await graph.IsCurrentAsync(Action(), Cancel));
+            graph.Save(first + after);
+            var stored = CadreCelesteStore.Load(GraphFile).Nodes.Select(node => node.Key).ToList();
+            Assert.Contains(ActionGraph.NodeOf(Action()), stored);
+            Assert.Equal(isKept, stored.Contains(ActionGraph.NodeOf(Action(other))));
+        }
+    }
+
+    [Fact]
     public async Task OnlyTheGraphsUsedLastAreKept()
     {
         var states = Enumerable.Range(0, WarmGraphs.Capacity + 1).Select(i => Path.Combine(_state, $"module{i}")).ToList();
