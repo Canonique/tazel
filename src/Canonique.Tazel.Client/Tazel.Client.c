@@ -40,6 +40,7 @@
 #define TAZEL_CLIENT_MAX_REQUEST   (4U * 1024U * 1024U)
 #define TAZEL_CLIENT_MAX_FRAME     (1024U * 1024U)
 #define TAZEL_CLIENT_HEADER        5U
+#define TAZEL_CLIENT_HEAD          1024U
 #define TAZEL_CLIENT_CHUNK         4096U
 #define TAZEL_CLIENT_BLOCKED_LIMIT 3000
 #define TAZEL_CLIENT_POLL_STEP     250
@@ -218,6 +219,19 @@ ReadAll(int aDescriptor, char* aOut_pData, size_t aSize)
 }
 
 /**
+ * @brief Reads four bytes as a number, the lowest first.
+ *
+ * @param[in] aIn_pBytes The bytes.
+ * @return The number.
+ */
+static uint32_t
+ReadNumber(const unsigned char* aIn_pBytes)
+{
+        return ((uint32_t) aIn_pBytes[ 0 ] | (uint32_t) aIn_pBytes[ 1 ] << 8
+                | (uint32_t) aIn_pBytes[ 2 ] << 16 | (uint32_t) aIn_pBytes[ 3 ] << 24);
+}
+
+/**
  * @brief Writes output of the command.
  *
  * A reader that is gone is no failure: the daemon ends the command as it sees fit. After a
@@ -327,6 +341,29 @@ FindVariable(const char* aIn_pName)
 }
 
 /**
+ * @brief Whether @c TAZEL_DAEMON says @c off, with or without spaces around it.
+ *
+ * Any other word means as much as none; @c start without a daemon is for Tazel itself.
+ *
+ * @return true for @c off.
+ */
+static bool
+IsDaemonOff(void)
+{
+        static const char sSpaces[] = " \t\r\n\v\f";
+
+        const char* pMode = FindVariable("TAZEL_DAEMON");
+
+        if(pMode == NULL)
+                return (false);
+
+        pMode += strspn(pMode, sSpaces);
+
+        return (strncasecmp(pMode, "off", 3U) == 0
+                && pMode[ 3U + strspn(pMode + 3, sSpaces) ] == '\x00');
+}
+
+/**
  * @brief Whether the locale's characters are UTF-8, as they are when it names none.
  *
  * @return true for UTF-8.
@@ -428,7 +465,42 @@ FindSocket(const char* aIn_pProgram, struct sockaddr_un* aOut_pAddress)
 }
 
 /**
- * @brief Tells the installed build of Tazel from others by the size and time of @c tazel.dll.
+ * @brief Reads the time stamp in the header of an assembly.
+ *
+ * The C# compiler writes a hash of the assembly there, not a time.
+ *
+ * @param[in] aIn_pPath The path of the assembly.
+ * @return The stamp, or 0 when the file has no such header.
+ */
+static uint32_t
+ReadHeaderStamp(const char* aIn_pPath)
+{
+        unsigned char header[ TAZEL_CLIENT_HEAD ];
+
+        int descriptor = open(aIn_pPath, O_RDONLY | O_CLOEXEC);
+
+        if(descriptor < 0)
+                return (0U);
+
+        ssize_t got = read(descriptor, header, sizeof(header));
+
+        (void) close(descriptor);
+
+        if(got < (ssize_t) sizeof(header))
+                return (0U);
+
+        /* The DOS header says where the PE header begins; the stamp is 8 bytes into that. */
+        uint32_t at = ReadNumber(header + 0x3C);
+
+        if(at > sizeof(header) - 12U || memcmp(header + at, "PE\x00", 4U) != 0)
+                return (0U);
+
+        return (ReadNumber(header + at + 8U));
+}
+
+/**
+ * @brief Tells the installed build of Tazel from others by the size, time and header of its
+ *        assembly, @c tazel.dll.
  *
  * DaemonConfig.StampOf gives the daemon the same text for the assembly it was started from.
  *
@@ -453,7 +525,12 @@ FindBuild(const char* aIn_pDirectory, char* aOut_pBuild, size_t aSize)
         long long ticks = (long long) state.st_mtime * 10000000LL
                 + TAZEL_CLIENT_NANOSECONDS(state) / 100;
 
-        length = snprintf(aOut_pBuild, aSize, "%lld-%lld", (long long) state.st_size, ticks);
+        length = snprintf(aOut_pBuild,
+                          aSize,
+                          "%lld-%lld-%lu",
+                          (long long) state.st_size,
+                          ticks,
+                          (unsigned long) ReadHeaderStamp(path));
         return (length > 0 && (size_t) length < aSize);
 }
 
@@ -530,8 +607,7 @@ FollowCommand(int aSocket, int* aOut_pStatus)
 
         while(ReadAll(aSocket, (char*) header, sizeof(header)))
         {
-                uint32_t size = (uint32_t) header[ 1 ] | (uint32_t) header[ 2 ] << 8
-                        | (uint32_t) header[ 3 ] << 16 | (uint32_t) header[ 4 ] << 24;
+                uint32_t size = ReadNumber(header + 1);
 
                 if(size > sizeof(sPayload) || !ReadAll(aSocket, sPayload, size))
                         break;
@@ -558,7 +634,9 @@ FollowCommand(int aSocket, int* aOut_pStatus)
                         break;
 
                 case kFrameDeclined:
-                        return (false);
+                        /* After Ctrl+C it must not run here instead. */
+                        *aOut_pStatus = TAZEL_CLIENT_CANCELLED;
+                        return (gsWasCancelled != 0);
 
                 case kFrameAccepted:
                         wasAccepted = true;
@@ -610,13 +688,10 @@ TryDaemon(const char*  aIn_pProgram,
         char build[ 64 ];
         char line[ 48 ];
 
-        const char* pMode = FindVariable("TAZEL_DAEMON");
-
         bool wasRun = false;
 
-        /* Any other word means as much as none; `start` without a daemon is for Tazel itself. */
-        if((pMode != NULL && strcasecmp(pMode, "off") == 0) || !CanDaemonTake(aIn_ppWords)
-           || !IsUtf8() || !FindSocket(aIn_pProgram, &address)
+        if(IsDaemonOff() || !CanDaemonTake(aIn_ppWords) || !IsUtf8()
+           || !FindSocket(aIn_pProgram, &address)
            || !FindBuild(aIn_pDirectory, build, sizeof(build)))
                 return (false);
 

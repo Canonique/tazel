@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
@@ -66,8 +67,9 @@ internal sealed record DaemonConfig(
     }
 
     /// <summary>
-    /// The size of a file and the time it was written, in steps of 100 ns since 1970, or nothing when there is no such file.
-    /// <c>FindBuild</c> in <c>Tazel.Client.c</c> makes the same text.
+    /// The size of an assembly, the time it was written in steps of 100 ns since 1970, and the time stamp in its header, in
+    /// which the compiler puts a hash of the assembly; nothing when there is no such file. <c>FindBuild</c> in
+    /// <c>Tazel.Client.c</c> makes the same text.
     /// </summary>
     public static string StampOf(string path)
     {
@@ -77,7 +79,23 @@ internal sealed record DaemonConfig(
         }
 
         var file = new FileInfo(path);
-        return string.Create(CultureInfo.InvariantCulture, $"{file.Length}-{(file.LastWriteTimeUtc - DateTime.UnixEpoch).Ticks}");
+        var ticks = (file.LastWriteTimeUtc - DateTime.UnixEpoch).Ticks;
+        return string.Create(CultureInfo.InvariantCulture, $"{file.Length}-{ticks}-{HeaderStampOf(path)}");
+    }
+
+    private static uint HeaderStampOf(string path)
+    {
+        Span<byte> header = stackalloc byte[1024];
+        using var file = File.OpenRead(path);
+        if (file.ReadAtLeast(header, header.Length, throwOnEndOfStream: false) < header.Length)
+        {
+            return 0;
+        }
+
+        var at = BinaryPrimitives.ReadUInt32LittleEndian(header[0x3C..]);
+        return at <= header.Length - 12 && header[(int)at..].StartsWith("PE\0\0"u8)
+            ? BinaryPrimitives.ReadUInt32LittleEndian(header[((int)at + 8)..])
+            : 0;
     }
 
     /// <summary>Returns the first 16 lowercase hex characters of SHA-256 of <paramref name="installPath"/>.</summary>

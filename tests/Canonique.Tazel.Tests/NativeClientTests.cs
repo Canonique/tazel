@@ -188,6 +188,8 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
         Assert.Equal(0, (await RunAsync(["build"])).Status);
         Assert.Equal((LeftToTazel, "itself: <build> <x>", ""), await RunAsync(["build", "x"]));
         Assert.Equal(LeftToTazel, (await RunAsync(["build"], new() { ["TAZEL_DAEMON"] = "off" })).Status);
+        Assert.Equal(LeftToTazel, (await RunAsync(["build"], new() { ["TAZEL_DAEMON"] = " Off\t" })).Status);
+        Assert.Equal(0, (await RunAsync(["build"], new() { ["TAZEL_DAEMON"] = "offline" })).Status);
         Assert.Equal(LeftToTazel, (await RunAsync(["build"], new() { ["LC_ALL"] = "tr_TR.ISO-8859-9" })).Status);
         Assert.Equal(0, (await RunAsync(["build"], new() { ["LC_ALL"] = "tr_TR.utf8@x" })).Status);
         Assert.Equal(0, (await RunAsync(["build"], new() { ["LC_ALL"] = "C" })).Status);
@@ -239,6 +241,43 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
         await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), Cancel);
         await client.WaitForExitAsync(Cancel);
         Assert.Equal(130, client.ExitCode);
+    }
+
+    [Fact]
+    public async Task WhatIsDeclinedAfterCtrlCDoesNotRunHere()
+    {
+        using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        listener.Bind(new UnixDomainSocketEndPoint(Config.SocketPath));
+        listener.Listen(1);
+        using var client = Start(["build"]);
+        using var peer = await listener.AcceptAsync(Cancel);
+        await using var stream = new NetworkStream(peer);
+        var (line, rest) = await DaemonProtocol.ReadLineAsync(stream, Cancel);
+        await DaemonRunRequest.ReadAsync(stream, line, rest, Cancel);
+        await InterruptAsync(client);
+        var asked = new byte[1];
+        await stream.ReadExactlyAsync(asked, Cancel);
+        Assert.Equal(DaemonRunner.CancelByte, asked[0]);
+        DaemonFrames.Write(stream, DaemonFrameKind.Declined, []);
+        await client.WaitForExitAsync(Cancel);
+        Assert.Equal((130, ""), (client.ExitCode, await client.StandardOutput.ReadToEndAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task AnAssemblyOfTheSameSizeAndTimeIsStillAnotherBuild()
+    {
+        var assembly = Path.Combine(_directory, "tazel.dll");
+        File.Copy(typeof(DaemonConfig).Assembly.Location, assembly, overwrite: true);
+        var time = File.GetLastWriteTimeUtc(assembly);
+        Assert.DoesNotMatch("-0$", Config.Build);
+        await ServeAsync((_, _, _, _, _) => Task.FromResult(0));
+        Assert.Equal(0, (await RunAsync(["build"])).Status);
+
+        var bytes = File.ReadAllBytes(assembly);
+        bytes[BitConverter.ToInt32(bytes, 0x3C) + 8] ^= 1;
+        File.WriteAllBytes(assembly, bytes);
+        File.SetLastWriteTimeUtc(assembly, time);
+        Assert.Equal(LeftToTazel, (await RunAsync(["build"])).Status);
     }
 
     [Fact]
