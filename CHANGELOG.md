@@ -6,9 +6,12 @@
 
 ## Unreleased
 
+## 0.8.4 - 2026-12-27
+
 - The .NET daemon runs `build`, `test` and `query`. Until now it started and answered `tazel log daemon`, but ran no command,
-  and `TAZEL_DAEMON` did nothing. A build with nothing to do takes less than half the time. The output and the exit
-  status are the same, Ctrl+C cancels the command in the daemon, and it sees the environment and directory of its client.
+  and `TAZEL_DAEMON` did nothing. With 1,000 sources, a build with nothing to do takes about a tenth of the time it took with
+  0.8.3. The output and the exit status are the same, Ctrl+C cancels the command in the daemon, and it sees the environment
+  and directory of its client. `tazel dotnet daemon start` starts it, and so does every such command with `TAZEL_DAEMON=start`.
 - The daemon keeps the graph of the modules it built last in memory; before, every command read it from the disk again. With and without
   the daemon, a build in which nothing changed no longer writes the graph. The daemon also knows that nothing changed without
   comparing the graph with its file, which took a tenth of the time of such a build with 1,000 sources.
