@@ -232,12 +232,7 @@ internal sealed partial class Planner
         var action = new BuildAction
         {
             Kind = ActionKind.CompileAndLink,
-            WithCompilerCache = fresh =>
-            {
-                var forced = command.ToList();
-                forced[cacheAt] = fresh;
-                return forced;
-            },
+            WithCompilerCache = WithCache(command, cacheAt),
             Description = $"{(target.Kind == TargetKind.Test ? "Building test" : "Compiling")} {target.Label}",
             Target = target.Label.ToString(),
             Command = command,
@@ -377,4 +372,12 @@ internal sealed partial class Planner
 
         return names;
     }
+
+    // Of its own, so that it holds the command only: an action the daemon keeps must not keep the module with it.
+    private static Func<string, IReadOnlyList<string>> WithCache(List<string> command, int cacheAt) => fresh =>
+    {
+        var forced = command.ToList();
+        forced[cacheAt] = fresh;
+        return forced;
+    };
 }

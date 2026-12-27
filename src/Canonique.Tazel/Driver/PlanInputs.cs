@@ -14,6 +14,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Canonique.Tazel.CadreCeleste;
 using Canonique.Tazel.Dsl.Build.Prelude;
+using Canonique.Tazel.Dsl.Common;
 using Canonique.Tazel.PluginApi.Steps;
 using Canonique.Tazel.Project;
 
@@ -44,6 +45,8 @@ internal static class PlanInputs
         // The fingerprint takes the features as sets; their order is part of the plan.
         Append(text, options.FeaturesOn);
         Append(text, options.FeaturesOff);
+        // Its fingerprint names the platform; what its CPU says to a compiler is part of the plan too.
+        Append(text, options.Platform);
         Append(text, planner.ActionEnvironment);
         foreach (var toolchain in planner.Workspace.Registered)
         {
@@ -51,6 +54,9 @@ internal static class PlanInputs
             Append(text, toolchain.Family);
             Append(text, toolchain.Settings);
         }
+
+        // The tools these names stand for now: one that is installed, removed or found earlier on PATH changes the plan.
+        Append(text, planner.Toolchains.ToolsFound());
 
         // Its hash, not the text: every target of the planner takes it in.
         return ContentHash.FromString(text.ToString()).ToString();
@@ -90,6 +96,13 @@ internal static class PlanInputs
         {
             Field(text, edge.Target.Label.ToString());
             Append(text, edge.Transition);
+            if (edge.Transition.Kind != DependencyTransitionKind.None)
+            {
+                // The label of a platform can stand for another platform than before.
+                var layout = planner.ResolveDependency(edge, target).Owner.Layout;
+                Field(text, layout.ConfigurationName);
+                Field(text, layout.Fingerprint);
+            }
         }
 
         foreach (var (alias, module) in target.ZigImports.OrderBy(entry => entry.Key, StringComparer.Ordinal))

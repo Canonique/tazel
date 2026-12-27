@@ -721,7 +721,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
                 : selected.Select(target => (Target: target, Products: planner.Plan(target))).ToList();
             planner.CheckCommandLineFeatures(planner.AllUsedCCToolchains);
             var sliceGoals = planned.Select(entry => entry.Products.Main).OfType<BuildAction>().Distinct().ToList();
-            if (OutputChecks.Problems(sliceGoals, planner.Layout) is { Count: > 0 } collisions)
+            if ((graph?.OutputProblems(sliceGoals, planner.Layout) ?? OutputChecks.Problems(sliceGoals, planner.Layout)) is { Count: > 0 } collisions)
             {
                 throw new ProjectException("the outputs of the build collide, so nothing ran:\n  " + string.Join("\n  ", collisions));
             }
@@ -997,7 +997,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             : selected.Select(target => (Target: target, Products: planner.Plan(target))).ToList();
         planner.CheckCommandLineFeatures(planner.AllUsedCCToolchains);
         var goals = planned.Select(entry => entry.Products.Main).OfType<BuildAction>().Distinct().ToList();
-        if (OutputChecks.Problems(goals, planner.Layout) is { Count: > 0 } collisions)
+        if ((graph?.OutputProblems(goals, planner.Layout) ?? OutputChecks.Problems(goals, planner.Layout)) is { Count: > 0 } collisions)
         {
             throw new ProjectException("the outputs of the build collide, so nothing ran:\n  " + string.Join("\n  ", collisions));
         }
