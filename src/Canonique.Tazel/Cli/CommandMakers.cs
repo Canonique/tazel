@@ -870,6 +870,7 @@ internal static class CommandMakers
             WorkingSet = workingSet,
             WorkingSetDisabled = workingSetDisabled,
             WorkingSetStrict = workingSetStrict,
+            SourceDigests = SourceDigestsOf(scanned),
             CpuLoadScheduling = scanned.Has("cpu-load-scheduling"),
             MemoryLoadScheduling = scanned.Has("memory-load-scheduling"),
             IoPriority = scanned.Last("io-priority") switch
@@ -915,6 +916,14 @@ internal static class CommandMakers
         flags.BuildSettings.AddRange(scanned.Settings);
         return flags;
     }
+
+    // The last of the two wins; without either, tazel_options.txt decides.
+    private static bool? SourceDigestsOf(ScannedCommand scanned) => LastOf(scanned, "source-digests", "nosource-digests") switch
+    {
+        "source-digests" => true,
+        "nosource-digests" => false,
+        _ => null,
+    };
 
     private static List<BuildMode> ModesOf(IEnumerable<string> raw)
     {

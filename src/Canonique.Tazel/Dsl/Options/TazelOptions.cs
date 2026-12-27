@@ -85,6 +85,12 @@ public sealed record TazelOptions
     /// default false. Valid only when merged options specify a non-empty <c>working-set</c>.
     /// </summary>
     public bool WorkingSetStrict { get; init; }
+
+    /// <summary>
+    /// <c>source-digests</c>: whether Clang writes a digest of each source into debug information, before
+    /// <c>--source-digests</c> and <c>--nosource-digests</c>; default false, so that an edited comment compiles nothing.
+    /// </summary>
+    public bool SourceDigests { get; init; }
 }
 
 /// <summary>The options that hold in a directory, with the layer each came from and the layers read.</summary>
@@ -168,7 +174,7 @@ public static class TazelOptionsFile
 
     private static readonly string[] Keys =
         ["sandboxing-with-microvm", "microvm-network", "microvm-memory", "microvm-cpus", "platform", "message-language",
-            "dotnet-settings", "local-resources", "trash-max-age", "trash-max-size", "working-set", "working-set-strict"];
+            "dotnet-settings", "local-resources", "trash-max-age", "trash-max-size", "working-set", "working-set-strict", "source-digests"];
 
     /// <summary>The options only the user's own <c>tazel_options.txt</c> may set: a project cannot change them.</summary>
     public static IReadOnlyList<string> UserOnly { get; } = ["trash-max-age", "trash-max-size"];
@@ -337,6 +343,7 @@ public static class TazelOptionsFile
                     "trash-max-size" => merged with { TrashMaxSizeMiB = options.TrashMaxSizeMiB },
                     "working-set" => merged with { WorkingSet = options.WorkingSet },
                     "working-set-strict" => merged with { WorkingSetStrict = options.WorkingSetStrict },
+                    "source-digests" => merged with { SourceDigests = options.SourceDigests },
                     _ => merged,
                 };
             }
@@ -446,6 +453,7 @@ public static class TazelOptionsFile
                     "trash-max-age" => options with { TrashMaxAgeDays = Whole(value, 0, MaxTrashAgeDays, "days") },
                     "trash-max-size" => options with { TrashMaxSizeMiB = Whole(value, 0, MaxTrashSizeMiB, "MiB") },
                     "working-set-strict" => options with { WorkingSetStrict = Boolean(value) },
+                    "source-digests" => options with { SourceDigests = Boolean(value) },
                     "message-language" => options with { MessageLanguage = MessageLanguageOf(value) },
                     _ => options with { Platform = PlatformOf(value) },
                 };

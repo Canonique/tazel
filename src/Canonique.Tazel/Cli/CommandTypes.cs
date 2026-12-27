@@ -89,6 +89,9 @@ internal sealed record BuildFlags
     /// <summary><c>--working-set-strict</c>: fail immediately when an external edit intersects the verification set.</summary>
     public bool WorkingSetStrict { get; init; }
 
+    /// <summary><c>--source-digests</c> or <c>--nosource-digests</c>; null for what <c>tazel_options.txt</c> says.</summary>
+    public bool? SourceDigests { get; init; }
+
     public bool KeepGoing { get; init; }
 
     /// <summary><c>--recompile</c>: every compilation runs.</summary>

@@ -77,6 +77,9 @@ internal sealed class ConfigurationCommands(Reporter reporter, string workingDir
             "Focus Celeste working-set paths (or \"auto\" to derive from requested target packages), applied before --working-set."),
         new("working-set-strict", "true or false", "false",
             "Fail the build immediately when an external edit intersects the Focus Celeste verification set. Valid only with a non-empty working-set."),
+        new("source-digests", "true or false", "false",
+            "Whether Clang writes a digest of each source into debug information. A debugger sees by it that a source is not " +
+            "the one of the program. With it, an edited comment compiles every file that reads it again. GCC writes none."),
     ];
 
     public int Options(OptionsCommand command) => command.Action switch
@@ -192,6 +195,7 @@ internal sealed class ConfigurationCommands(Reporter reporter, string workingDir
         "working-set" => options.WorkingSet.Count == 0 ? "none"
             : "[ " + string.Join(' ', options.WorkingSet.Select(entry => $"\"{entry}\"")) + " ]",
         "working-set-strict" => options.WorkingSetStrict ? "true" : "false",
+        "source-digests" => options.SourceDigests ? "true" : "false",
         _ => options.DotnetSettings.Count == 0 ? "none"
             : "[ " + string.Join(' ', Runtime.DotnetSettings.Effective(options.DotnetSettings, []).Values.Select(s => $"\"{s.Name}={Value(s)}\"")) + " ]",
     };

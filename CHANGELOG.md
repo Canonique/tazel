@@ -8,10 +8,12 @@
 
 - **A changed comment compiles nothing.** Tazel looks at the code of the module's C, C++ and Objective-C files and no longer at their
   bytes, so an edited comment in a header leaves the files that include it alone, and so does one added at its end. A comment that
-  moves code to another line or column still counts, because `__LINE__`, assertions and debug information say where code is. Clang
-  writes a digest of each source into debug information, so with Clang and `-g`, as in the mode `debug`, every edit compiles as
-  before; `-gdwarf-4` has no such digest. The same holds for coverage. A file that compilers might read in two ways is compared by
-  its bytes.
+  moves code to another line or column still counts, because `__LINE__`, assertions and debug information say where code is. With
+  coverage every edit compiles as before. A file that compilers might read in two ways is compared by its bytes.
+- **Debug information of Clang no longer holds a digest of each source,** so that an edited comment compiles nothing in the mode
+  `debug` either. A debugger such as LLDB then cannot tell that a source is not the one of the program; all else in it is the same.
+  `source-digests: true;` in `tazel_options.txt`, or `--source-digests`, has the digests back. Tazel tries once whether a Clang can
+  leave them out, and changes nothing where it cannot.
 - **Programs and shared libraries on Linux are linked with LLD where it is installed,** so their bytes differ from before. Linking
   takes a fraction of the time. Tazel tries it once with each GCC or Clang and the linker options given, and leaves the linker to
   the compiler as before when that fails, for link-time optimization, with linker or version scripts, with archives that the build

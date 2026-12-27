@@ -76,6 +76,8 @@ internal static class CommandLine
         new("local-resources", OptionKind.ListAlways, null, [.. Building, "dump"]),
         new("working-set", OptionKind.ListAlways, null, Building),
         new("working-set-strict", OptionKind.Flag, null, Building),
+        new("source-digests", OptionKind.Flag, null, Building),
+        new("nosource-digests", OptionKind.Flag, null, Building),
         new("io-priority", OptionKind.Value, ["normal", "low", "idle"], Building),
         new("cpu-load-scheduling", OptionKind.Flag, null, Building),
         new("memory-load-scheduling", OptionKind.Flag, null, Building),
