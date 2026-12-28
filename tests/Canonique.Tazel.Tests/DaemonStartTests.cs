@@ -143,7 +143,7 @@ public sealed class DaemonStartTests : IDisposable
         var config = Config("exit 7") with { Build = "b1" };
         DaemonReply Reply(string mvid, string? build) => new(1, true, 1, mvid, "0.9.0", ".NET", 0, 0, 0, null, null, build);
         Assert.True(DaemonClient.IsOfThisBuild(Reply("this-build", "b1"), config));
-        Assert.True(DaemonClient.IsOfThisBuild(Reply("this-build", null), config));
+        Assert.False(DaemonClient.IsOfThisBuild(Reply("this-build", null), config));
         Assert.False(DaemonClient.IsOfThisBuild(Reply("this-build", "b2"), config));
         Assert.False(DaemonClient.IsOfThisBuild(Reply("another", null), config));
     }

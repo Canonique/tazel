@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -21,7 +22,9 @@ internal static class DaemonClient
 {
     private static readonly TimeSpan PingTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan TerminateTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>How long a daemon that was asked to end may take for the command it runs.</summary>
+    internal static TimeSpan TerminateTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
     /// <summary>Returns the live daemon's status if reachable, or <c>null</c> without starting one.</summary>
     public static async Task<DaemonReply?> TryStatusAsync(DaemonConfig config, CancellationToken cancel)
@@ -48,11 +51,11 @@ internal static class DaemonClient
 
     /// <summary>
     /// Whether a daemon was started from the files that are installed now. The same version installed again is another build
-    /// to it, and it declines every command; daemons before 0.9.0 do not say their build.
+    /// to it, and it declines every command. Daemons before 0.9.0 do not say their build, and are of another one.
     /// </summary>
     public static bool IsOfThisBuild(DaemonReply reply, DaemonConfig config) =>
         string.Equals(reply.AssemblyMvid, config.AssemblyMvid, StringComparison.Ordinal) &&
-        (reply.Build is null || string.Equals(reply.Build, config.Build, StringComparison.Ordinal));
+        string.Equals(reply.Build, config.Build, StringComparison.Ordinal);
 
     /// <summary>Starts the daemon if not already running; replaces a daemon from a different Tazel build.</summary>
     public static async Task<DaemonActionResult> StartAsync(DaemonConfig config, CancellationToken cancel) =>
@@ -87,7 +90,7 @@ internal static class DaemonClient
     }
 
     // An open file that nobody else may open; the system lets go of it when this process ends, however it ends.
-    private static FileStream? TryGate(DaemonConfig config)
+    internal static FileStream? TryGate(DaemonConfig config)
     {
         try
         {
@@ -109,12 +112,47 @@ internal static class DaemonClient
                 return new DaemonActionResult(true, $"daemon already running (pid {existing.Pid})", existing.Pid);
             }
 
-            await TerminateAsync(config, cancel).ConfigureAwait(false);
+            var stopped = await TerminateAsync(config, cancel).ConfigureAwait(false);
+            if (!stopped.Ok)
+            {
+                return stopped;
+            }
         }
 
         CleanupStale(config);
 
-        var process = SpawnDaemon(config);
+        using var process = SpawnDaemon(config);
+        var isUp = false;
+        try
+        {
+            var result = await UntilUpAsync(config, process, cancel).ConfigureAwait(false);
+            isUp = result.Ok;
+            return result;
+        }
+        finally
+        {
+            // One that comes up after all would take the socket from the next that is started.
+            if (!isUp)
+            {
+                KillQuietly(process);
+            }
+        }
+    }
+
+    private static void KillQuietly(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception)
+        {
+            // It has ended by itself.
+        }
+    }
+
+    private static async Task<DaemonActionResult> UntilUpAsync(DaemonConfig config, Process process, CancellationToken cancel)
+    {
         var deadline = DateTimeOffset.UtcNow + StartTimeout;
         while (DateTimeOffset.UtcNow < deadline)
         {
@@ -176,11 +214,14 @@ internal static class DaemonClient
             // Socket may close immediately as the daemon shuts down.
         }
 
-        var exited = await WaitForExitAsync(existing.Pid, TerminateTimeout, cancel).ConfigureAwait(false);
-        CleanupStale(config);
-        return exited
-            ? new DaemonActionResult(true, $"daemon terminated (pid {existing.Pid})", existing.Pid)
-            : new DaemonActionResult(false, $"daemon (pid {existing.Pid}) did not exit within 60 seconds; use 'tazel dotnet daemon kill'");
+        if (await WaitForExitAsync(existing.Pid, TerminateTimeout, cancel).ConfigureAwait(false))
+        {
+            CleanupStale(config);
+            return new DaemonActionResult(true, $"daemon terminated (pid {existing.Pid})", existing.Pid);
+        }
+
+        // Its record stays: that is how kill finds it.
+        return new DaemonActionResult(false, $"daemon (pid {existing.Pid}) did not exit within 60 seconds; use 'tazel dotnet daemon kill'");
     }
 
     /// <summary>Stops the daemon process immediately.</summary>

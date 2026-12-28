@@ -49,7 +49,7 @@ public sealed class DaemonClientTests : IDisposable
         SkipWithoutShell();
         using var old = Sleeper();
         var config = Config("exit 7");
-        using var daemon = new StandIn(config.SocketPath, "another-build", old);
+        using var daemon = new StandIn(config, "another-build", old);
 
         var result = await DaemonClient.StartAsync(config, Cancel);
 
@@ -61,12 +61,75 @@ public sealed class DaemonClientTests : IDisposable
     }
 
     [Fact]
+    public async Task ADaemonThatDoesNotEndIsNotReplaced()
+    {
+        SkipWithoutShell();
+        using var old = Sleeper();
+        var config = Config($"echo x >> '{_root}/runs'");
+        await File.WriteAllTextAsync(config.MetadataPath, $$"""{"pid":{{old.Id}}}""", Cancel);
+        using var daemon = new StandIn(config, "another-build", old, ends: false);
+        var patience = DaemonClient.TerminateTimeout;
+        DaemonClient.TerminateTimeout = TimeSpan.FromMilliseconds(200);
+        try
+        {
+            var result = await DaemonClient.StartAsync(config, Cancel);
+            Assert.False(result.Ok);
+            Assert.Contains("did not exit", result.Message, StringComparison.Ordinal);
+            Assert.False(File.Exists(Path.Combine(_root, "runs")));
+            // What the message advises finds it.
+            Assert.Equal($"daemon killed (pid {old.Id})", (await DaemonClient.KillAsync(config, Cancel)).Message);
+            Assert.True(old.HasExited);
+        }
+        finally
+        {
+            DaemonClient.TerminateTimeout = patience;
+        }
+    }
+
+    [Fact]
+    public async Task ACancelledStartLeavesNoDaemonBehind()
+    {
+        SkipWithoutShell();
+        var config = Config($"echo $$ > '{_root}/pid'; exec sleep 60");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        var starting = DaemonClient.StartAsync(config, stop.Token);
+        var pid = "";
+        while (pid.Length == 0)
+        {
+            await Task.Delay(10, Cancel);
+            pid = File.Exists(Path.Combine(_root, "pid")) ? (await File.ReadAllTextAsync(Path.Combine(_root, "pid"), Cancel)).Trim() : "";
+        }
+
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => starting);
+        for (var i = 0; i < 200 && IsThere(pid); i++)
+        {
+            await Task.Delay(10, Cancel);
+        }
+
+        Assert.False(IsThere(pid));
+    }
+
+    private static bool IsThere(string pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(int.Parse(pid, System.Globalization.CultureInfo.InvariantCulture));
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    [Fact]
     public async Task ADaemonOfThisBuildIsLeftRunning()
     {
         SkipWithoutShell();
         using var running = Sleeper();
         var config = Config("exit 7");
-        using var daemon = new StandIn(config.SocketPath, "this-build", running);
+        using var daemon = new StandIn(config, "this-build", running);
 
         var result = await DaemonClient.StartAsync(config, Cancel);
 
@@ -117,9 +180,9 @@ public sealed class DaemonClientTests : IDisposable
     {
         private readonly Socket _listener = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
 
-        public StandIn(string path, string build, Process process)
+        public StandIn(DaemonConfig config, string mvid, Process process, bool ends = true)
         {
-            _listener.Bind(new UnixDomainSocketEndPoint(path));
+            _listener.Bind(new UnixDomainSocketEndPoint(config.SocketPath));
             _listener.Listen();
             _ = Task.Run(async () =>
             {
@@ -132,9 +195,9 @@ public sealed class DaemonClientTests : IDisposable
                         var request = await DaemonProtocol.ReadAsync<DaemonRequest>(stream, CancellationToken.None);
                         Requests.Enqueue(request!.Kind);
                         await DaemonProtocol.WriteAsync(stream,
-                            new DaemonReply(1, request.Version == 1, process.Id, build, "0.0.0", "10", 0, 0, 0, null, null),
+                            new DaemonReply(1, request.Version == 1, process.Id, mvid, "0.0.0", "10", 0, 0, 0, null, null, config.Build),
                             CancellationToken.None);
-                        if (request.Kind == "shutdown")
+                        if (request.Kind == "shutdown" && ends)
                         {
                             process.Kill();
                         }

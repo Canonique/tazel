@@ -420,7 +420,7 @@ tazel dotnet what-is CLI
   - a command under `sudo` or `nice`: the daemon has the user and the priority it was started with. Its tools have its other limits
     too (`ulimit`, `umask`, control group), and not those of the terminal.
 
-  The daemon is not started where the variable `CI` is set, since a job runs few commands. `start-daemon: false;` in
+  The daemon is not started where the variable `CI` is set to anything but `0` or `false`, since a job runs few commands. `start-daemon: false;` in
   `$TAZEL_HOME/User/tazel_options.txt` keeps commands from starting it for good:
 
   ```text
