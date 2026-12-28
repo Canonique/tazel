@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -259,6 +260,7 @@ internal sealed partial class RegistriesParser
         _entries.Add(new RegistryEntry(priority, section.Name, address, section.IsPortal, section.Line)
         {
             Enabled = enabled,
+            IsRelative = section.Keys.TryGetValue("URI", out var uri) && IsRelative(uri.Text),
             Groups = GroupsOf(section, priority),
         });
     }
@@ -331,9 +333,20 @@ internal sealed partial class RegistriesParser
             throw Fail(section.Line, 1, $"the registry {section.Name} has no URI", "add URI=https://...");
         }
 
-        if (!Uri.TryCreate(given.Text, UriKind.Absolute, out var uri))
+        if (IsRelative(given.Text))
         {
-            throw Fail(given.Line, given.Column, $"'{given.Text}' is no address", "write one such as https://modules.example.com");
+            return new Uri(Path.TrimEndingDirectorySeparator(Path.GetFullPath(given.Text, Path.GetDirectoryName(Path.GetFullPath(_file))!)));
+        }
+
+        if (!Uri.TryCreate(given.Text, UriKind.Absolute, out var uri) || !given.Text.Contains(':', StringComparison.Ordinal))
+        {
+            throw Fail(given.Line, given.Column, $"'{given.Text}' is no address",
+                "write one such as https://modules.example.com, file:///home/user/registry or ../registry");
+        }
+
+        if (uri.IsFile)
+        {
+            return DirectoryOf(given, uri);
         }
 
         if (uri.Scheme != Uri.UriSchemeHttps)
@@ -342,7 +355,7 @@ internal sealed partial class RegistriesParser
             {
                 "http" or "tazel" => "that is not encrypted; use https://",
                 "tazels" => "this Tazel does not speak the TazelS Protocol yet; use https://",
-                _ => "use https://",
+                _ => "use https://, or file:// for a directory",
             });
         }
 
@@ -355,6 +368,23 @@ internal sealed partial class RegistriesParser
             ? new Uri(uri.AbsoluteUri.TrimEnd('/'))
             : throw Fail(given.Line, given.Column, "the address of a registry has no user and no password",
                 $"this file is in Git; put the token into {TazelRegistriesFile.TokenEnvironmentVariableFor(section.Name) ?? "a variable"}");
+    }
+
+    private static bool IsRelative(string address) =>
+        address.StartsWith("./", StringComparison.Ordinal) || address.StartsWith("../", StringComparison.Ordinal);
+
+    // Opening \\server\share can send the user's credentials to that server, so an address with a host is no directory.
+    private Uri DirectoryOf(Value given, Uri uri)
+    {
+        if (uri.IsUnc || uri.Host.Length > 0)
+        {
+            throw Fail(given.Line, given.Column, $"'{given.Text}' names a host, and a directory of this machine has none",
+                "write three slashes before the path, as in file:///home/user/registry");
+        }
+
+        return uri.Query.Length == 0 && uri.Fragment.Length == 0 && Path.IsPathFullyQualified(uri.LocalPath)
+            ? new Uri(Path.TrimEndingDirectorySeparator(Path.GetFullPath(uri.LocalPath)))
+            : throw Fail(given.Line, given.Column, $"'{given.Text}' is no directory of this machine", "write its whole path, with %23 for # and %3F for ?");
     }
 
     // Until 0.8 a registry was a number with a name and, indented below it, an address in quotes.

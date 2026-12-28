@@ -51,11 +51,11 @@ internal static class ModuleResolution
     }
 
     /// <summary>
-    /// Resolves <paramref name="requests"/> of the root module: the manifests of every module they reach are read
+    /// Resolves <paramref name="requests"/> of the root module: the indexes of every module they reach are read
     /// (from vendor/ first, then from the registries in priority order: <see cref="Registries"/>), each version a candidate with its dependencies as
     /// implications; the versions of <paramref name="existing"/> stay candidates, yanked or not; local modules carry the
     /// requests of their own <c>MODULE.csx</c> (<paramref name="locals"/>). Z3 chooses, and the archive SHA-256 of each
-    /// chosen registry version is read from its <c>.sha256sums</c>.
+    /// chosen registry version is read from its manifest.
     /// </summary>
     public static async Task<LockDocument> ResolveAsync(
         LoadedModule root,
@@ -108,8 +108,8 @@ internal static class ModuleResolution
         foreach (var module in document.Modules)
         {
             modules.Add(module.SourceKind == "registry" && string.IsNullOrEmpty(module.ArchiveSha256)
-                ? module with { ArchiveSha256 = await registries.ClientOf(module.Group, module.Module, module.Registry)
-                    .ArchiveSha256Async(module.Group, module.Module, module.Version, cancel).ConfigureAwait(false) }
+                ? module with { ArchiveSha256 = RegistryClient.ArchiveOf((await registries.ManifestAsync(
+                    module.Group, module.Module, NuGetVersion.Parse(module.Version), module.Registry, cancel).ConfigureAwait(false)).Manifest).Sha256 }
                 : module);
         }
 
@@ -198,34 +198,30 @@ internal static class ModuleResolution
         {
             var key = $"{next.Group}:{next.Module}";
             var pin = pinned.GetValueOrDefault(key);
-            var read = await registries.ManifestAsync(next.Group, next.Module, pin, cancel).ConfigureAwait(false)
+            var read = await registries.IndexAsync(
+                next.Group, next.Module, pin, catalog.GetValueOrDefault(key)?.Values.FirstOrDefault()?.Registry, cancel).ConfigureAwait(false)
                 ?? throw new ProjectException(pin is null
                     ? $"{next.Why}: no registry has the module {key} (asked: {registries.AskedFor(next.Group)})"
                     : $"{next.Why}: the registry {pin} has no module {key}");
-            foreach (var entry in read.Manifest.Versions)
+            foreach (var entry in read.Index.Versions)
             {
-                if (!NuGetVersion.TryParse(entry.Version, out var version))
+                var version = NuGetVersion.Parse(entry.Version);
+                var edges = new List<LockEdge>();
+                foreach (var dependency in entry.Dependencies ?? [])
                 {
-                    throw new ProjectException($"the manifest of {key} names the version '{entry.Version}', which is not one");
-                }
-
-                var edges = new List<LockEdge>(entry.Dependencies.Count);
-                foreach (var dependency in entry.Dependencies)
-                {
-                    PortalNames.Check(dependency.Group, dependency.Module, $"the manifest of {key}");
-                    edges.Add(new LockEdge(next.Group, next.Module, dependency.Group, dependency.Module, dependency.Version));
-                    if (seen.Add($"{dependency.Group}:{dependency.Module}"))
+                    edges.Add(new LockEdge(next.Group, next.Module, dependency.Group, dependency.Name, dependency.Version));
+                    if (seen.Add($"{dependency.Group}:{dependency.Name}"))
                     {
-                        pending.Enqueue((dependency.Group, dependency.Module, $"{key} {entry.Version}"));
+                        pending.Enqueue((dependency.Group, dependency.Name, $"{key} {entry.Version}"));
                     }
                 }
 
-                // The manifest is authoritative over the lock (Resolution.md §6), but a locked version keeps its archive sum.
+                // The index is authoritative over the lock (Resolution.md §6), but a locked version keeps its archive sum.
                 var archive = catalog.TryGetValue(key, out var known) && known.TryGetValue(version, out var locked)
                     ? locked.ArchiveSha256
                     : Unread;
                 Add(catalog, new CandidateModuleVersion(next.Group, next.Module, version, entry.Yanked, edges, "registry",
-                    read.From.Name, archive, read.Sha256, null), replace: true);
+                    read.From.Name, archive, entry.Manifest.Sha256, null), replace: true);
             }
         }
     }

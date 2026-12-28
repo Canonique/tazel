@@ -16,13 +16,16 @@ namespace Canonique.Tazel.Dsl.Registries;
 /// <summary>One module registry of <c>tazel_registries.txt</c>.</summary>
 /// <param name="Priority">From 1 to 100, with the highest asked first; 0 for one that is asked only when a module names it.</param>
 /// <param name="Name">The NFC-normalized registry name, or <c>portal-modules</c> for the built-in Tazel Portal Modules registry.</param>
-/// <param name="Address">The base repository URI without a trailing slash.</param>
+/// <param name="Address">Where it is, without a slash at the end: https, or file for a directory of this machine.</param>
 /// <param name="IsBuiltIn">Whether this entry refers to the built-in <c>portal-modules</c> registry.</param>
 /// <param name="Line">The 1-based line number in the source file, or 0 for the implicit built-in default.</param>
 public sealed record RegistryEntry(int Priority, string Name, Uri Address, bool IsBuiltIn, int Line)
 {
     /// <summary>Whether modules come from it at all.</summary>
     public bool Enabled { get; init; } = true;
+
+    /// <summary>Whether its address is a path from the directory of the file, which is right on every computer that has the module.</summary>
+    public bool IsRelative { get; init; }
 
     /// <summary>
     /// The groups that come from this registry and from no other: <c>com.example</c>, or <c>com.example.*</c> for it and all

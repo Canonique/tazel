@@ -165,6 +165,44 @@ public sealed class RegistriesTests
     }
 
     [Fact]
+    public void ADirectoryIsNamedByItsWholePathOrFromTheFile()
+    {
+        var root = OperatingSystem.IsWindows() ? "C:/" : "/";
+        var file = Path.GetFullPath(root + "home/user/module/tazel_registries.txt");
+        var entries = TazelRegistriesFile.Parse($"""
+            [whole]
+            URI=file:///{root.TrimStart('/')}srv/my%20registry%23/
+            Priority=9
+            [beside]
+            URI=../registry
+            Priority=8
+            [below]
+            URI="./a b/c#d/"
+            Priority=7
+            """, file);
+
+        Assert.Equal([root + "srv/my registry#", root + "home/user/registry", root + "home/user/module/a b/c#d"],
+            entries.Take(3).Select(entry => entry.Address.LocalPath.Replace('\\', '/')));
+        Assert.All(entries.Take(3), entry => Assert.True(entry.Address.IsFile));
+        Assert.Equal([false, true, true, false], entries.Select(entry => entry.IsRelative));
+        Assert.Equal(4, entries.Select(entry => entry.CacheKey).Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData("file://server/share", "names a host")]
+    [InlineData("file:////server/share", "names a host")]
+    [InlineData("file://localhost/srv/registry", "names a host")]
+    [InlineData("file:///srv/registry?x=1", "is no directory of this machine")]
+    [InlineData("/srv/registry", "is no address")]
+    [InlineData("registry", "is no address")]
+    [InlineData("..\\registry", "is no address")]
+    public void AnAddressThatIsNoDirectoryOfThisMachineIsRefused(string address, string message)
+    {
+        var error = Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse($"[a]\nPriority=5\nURI={address}\n"));
+        Assert.Contains(message, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ANameThatIsTooLongIsRefused()
     {
         var error = Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse($"[{new string('a', TazelRegistriesFile.MaxNameLength + 1)}]"));
@@ -234,7 +272,8 @@ public sealed class RegistriesTests
             await File.WriteAllTextAsync(Path.Combine(dir, "MODULE.csx"), """
                 module = Module.Define(new() { Group = "com.example", Name = "demo", Version = "0.1.0" });
                 """, TestContext.Current.CancellationToken);
-            await File.WriteAllTextAsync(Path.Combine(dir, "tazel_registries.txt"), """
+            var drive = OperatingSystem.IsWindows() ? "C:/" : "";
+            await File.WriteAllTextAsync(Path.Combine(dir, "tazel_registries.txt"), $"""
                 [corp]
                 URI=https://tazel.example.com/reg
                 Priority=100
@@ -242,6 +281,12 @@ public sealed class RegistriesTests
                 [trial]
                 URI=https://trial.example.com
                 Priority=0
+                [beside]
+                URI=../registry
+                Priority=3
+                [here]
+                URI=file:///{drive}srv/registry
+                Priority=2
                 [portal-modules]
                 Enabled=false
                 """, TestContext.Current.CancellationToken);
@@ -251,9 +296,14 @@ public sealed class RegistriesTests
 
             Assert.Equal(0, status);
             var text = output.ToString();
-            Assert.Contains("""
+            var beside = Path.Combine(Path.GetDirectoryName(dir)!, "registry");
+            var here = Path.GetFullPath($"/{drive}srv/registry".Replace("/C:", "C:", StringComparison.Ordinal));
+            Assert.Contains($"""
                 corp  https://tazel.example.com/reg  priority 100
                   com.example.* from here alone
+                beside  {beside}  priority 3
+                here  {here}  priority 2
+                  this path is on this computer only; a path from the module, such as ../registry, is right on others too
                 trial  https://trial.example.com  only by name
                 portal-modules (built-in)  https://modules.tazel.net  off
                 """, text.ReplaceLineEndings("\n"), StringComparison.Ordinal);

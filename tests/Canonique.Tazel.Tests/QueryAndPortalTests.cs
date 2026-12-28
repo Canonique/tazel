@@ -188,7 +188,6 @@ public sealed class PortalCommandLineTests
 internal sealed class FakePortal : IDisposable
 {
     private readonly HttpListener _listener = new();
-    private readonly Dictionary<(string, string), List<Dictionary<string, object>>> _versions = [];
     private readonly CancellationTokenSource _stop = new();
     private bool _disposed;
 
@@ -206,47 +205,9 @@ internal sealed class FakePortal : IDisposable
 
     public string Address { get; }
 
-    /// <summary>Puts a module with these versions and dependencies on the portal, its archive with its .sha256sums.</summary>
-    public void Push(string group, string module, string version, string build, params (string Group, string Module, string Version)[] dependencies)
-    {
-        var source = Path.Combine(Directory, "sources", $"{module}-{version}");
-        System.IO.Directory.CreateDirectory(source);
-        File.WriteAllText(Path.Combine(source, "MODULE.csx"), $$"""
-            using Canonique.Tazel.Dsl.Module.Prelude;
-            module = Module.Define(new() { Group = "{{group}}", Name = "{{module}}", Version = "{{version}}" });
-            """);
-        File.WriteAllText(Path.Combine(source, "BUILD.csx"), build);
-        var name = ModuleArchive.BaseName(group, module, version);
-        var directory = Path.Combine(Directory, group, module, version);
-        var archive = Path.Combine(directory, name + ModuleArchive.Extension);
-        ModuleArchive.Write(source, name, archive, ["BUILD.csx", "MODULE.csx"]);
-        File.WriteAllText(archive + ".sha256sums", Sha256Sums.SumsLine(archive));
-        if (!_versions.TryGetValue((group, module), out var versions))
-        {
-            versions = [];
-            _versions[(group, module)] = versions;
-        }
-
-        versions.Add(new Dictionary<string, object>
-        {
-            ["version"] = version,
-            ["pushed"] = "2026-11-20T10:00:00Z",
-            ["yanked"] = false,
-            ["dependencies"] = dependencies.Select(d => new Dictionary<string, object>
-            {
-                ["group"] = d.Group,
-                ["module"] = d.Module,
-                ["version"] = d.Version,
-            }).ToList(),
-        });
-        File.WriteAllText(Path.Combine(Directory, group, module, $"{group}.{module}-manifest.json"), System.Text.Json.JsonSerializer.Serialize(
-            new Dictionary<string, object> { ["group"] = group, ["module"] = module, ["versions"] = versions }));
-    }
-
-    public void Catalog(params (string Group, string Module, string Latest, string Description)[] modules) =>
-        File.WriteAllText(Path.Combine(Directory, "index.json"),
-            "{\"modules\":[" + string.Join(",", modules.Select(m =>
-                $$"""{"group":"{{m.Group}}","module":"{{m.Module}}","latest":"{{m.Latest}}","description":"{{m.Description}}"}""")) + "]}");
+    /// <summary>Puts a module with this version and these dependencies on the portal.</summary>
+    public void Push(string group, string module, string version, string build, params (string Group, string Module, string Version)[] dependencies) =>
+        RegistryLayout.Push(Directory, group, module, version, build, dependencies);
 
     public void Dispose()
     {
@@ -339,7 +300,7 @@ public sealed class PortalTests
 
         var (status, output) = await module.TazelAsync(".", "vendor");
         Assert.True(status == 0, output);
-        Assert.True(File.Exists(Path.Combine(module.Root, "vendor", "com.example.json-2.0.0.tazel.tar.xz.sha256sums")));
+        Assert.True(File.Exists(RegistryLayout.ArchivePath(Path.Combine(module.Root, "vendor"), "com.example", "json", "2.0.0")));
 
         // With vendor/ and no state, nothing is downloaded: the portal may be gone.
         System.IO.Directory.Delete(Path.Combine(module.Root, ".tazel"), recursive: true);
@@ -414,7 +375,7 @@ public sealed class PortalTests
         Assert.Equal("registry", json.SourceKind);
         Assert.Equal("portal-modules", json.Registry);
         Assert.Matches("^[0-9a-f]{64}$", json.ManifestSha256);
-        var archive = Path.Combine(served.Root, "com.example", "json", "2.0.0", "com.example.json-2.0.0.tazel.tar.xz");
+        var archive = RegistryLayout.ArchivePath(served.Root, "com.example", "json", "2.0.0");
         Assert.Equal(Archive.Sha256Sums.Sha256(archive), json.ArchiveSha256);
 
         // A newer base on the portal: builds keep what the lock says ...
@@ -446,59 +407,174 @@ public sealed class PortalTests
         await module.LoadAsync();
         var locked = Lock.Lockfile.Read(Path.Combine(module.Root, Lock.Lockfile.FileName)).Modules.Single().ArchiveSha256;
 
-        const string Name = "com.example.base-1.0.0.tazel.tar.xz";
-        var changed = Path.Combine(served.Root, "com.example", "base", "1.0.0", Name);
-        var (right, rightSums) = (await File.ReadAllBytesAsync(changed, Cancel), await File.ReadAllTextAsync(changed + ".sha256sums", Cancel));
+        var vendor = Path.Combine(module.Root, "vendor");
+        var kept = RegistryLayout.ArchivePath(vendor, "com.example", "base", "1.0.0");
+        using var right = new TemporaryModule();
+        CopyDirectory(Path.Combine(served.Root, "com.example"), Path.Combine(right.Root, "com.example"));
 
-        // The registry has another archive for the same version now, with a sum that fits it.
+        // The registry has another archive for the same version now, and its manifest and its index fit it.
         portal.Push("com.example", "base", "1.0.0", Library + "\n// changed\n");
-        Assert.NotEqual(locked, Archive.Sha256Sums.Sha256(changed));
+        Assert.NotEqual(locked, Archive.Sha256Sums.Sha256(RegistryLayout.ArchivePath(served.Root, "com.example", "base", "1.0.0")));
 
         // What is unpacked already is the locked one, and nothing is asked for it.
         await module.LoadAsync();
         System.IO.Directory.Delete(Path.Combine(module.Root, ".tazel"), recursive: true);
         if (vendored)
         {
-            var vendor = System.IO.Directory.CreateDirectory(Path.Combine(module.Root, "vendor")).FullName;
-            File.Copy(changed, Path.Combine(vendor, Name));
-            File.Copy(changed + ".sha256sums", Path.Combine(vendor, Name + ".sha256sums"));
+            CopyDirectory(Path.Combine(served.Root, "com.example"), Path.Combine(vendor, "com.example"));
         }
 
         var error = await Assert.ThrowsAsync<Project.ProjectException>(() => module.LoadAsync());
         Assert.Contains("is not the one LOCK.sqlite3 has", error.Message, StringComparison.Ordinal);
         Assert.Contains(locked, error.Message, StringComparison.Ordinal);
-        Assert.Contains(vendored ? "vendor/" : "portal-modules", error.Message, StringComparison.Ordinal);
-        Assert.False(File.Exists(Path.Combine(module.Root, ".tazel", "downloads", Name)));
+        Assert.Contains(vendored ? "vendor/" : "the registry portal-modules", error.Message, StringComparison.Ordinal);
+        Assert.False(System.IO.Directory.Exists(Path.Combine(module.Root, ".tazel", "downloads")));
 
         var (status, output) = await module.TazelAsync(".", "vendor");
         Assert.True(status != 0, output);
         Assert.Contains("is not the one LOCK.sqlite3 has", output, StringComparison.Ordinal);
-        Assert.Equal(vendored, File.Exists(Path.Combine(module.Root, "vendor", Name)));
+        Assert.Equal(vendored, File.Exists(kept));
 
         // With the right archive back in the registry, tazel vendor puts it in the place of the other.
-        await File.WriteAllBytesAsync(changed, right, Cancel);
-        await File.WriteAllTextAsync(changed + ".sha256sums", rightSums, Cancel);
+        System.IO.Directory.Delete(Path.Combine(served.Root, "com.example"), recursive: true);
+        CopyDirectory(Path.Combine(right.Root, "com.example"), Path.Combine(served.Root, "com.example"));
         (status, output) = await module.TazelAsync(".", "vendor");
         Assert.True(status == 0, output);
-        Assert.Equal(locked, Archive.Sha256Sums.Sha256(Path.Combine(module.Root, "vendor", Name)));
+        Assert.Contains("vendored com.example:base 1.0.0", output, StringComparison.Ordinal);
+        Assert.Equal(locked, Archive.Sha256Sums.Sha256(kept));
 
-        // The sum beside an archive that is right is written again when it is gone or wrong.
-        var sums = Path.Combine(module.Root, "vendor", Name + ".sha256sums");
-        if (vendored)
+        // It is a registry of its own: the same files as there.
+        foreach (var file in System.IO.Directory.EnumerateFiles(served.Root, "*", SearchOption.AllDirectories))
         {
-            await File.WriteAllTextAsync(sums, $"{new string('0', 64)}  {Name}\n", Cancel);
-        }
-        else
-        {
-            File.Delete(sums);
+            Assert.Equal(await File.ReadAllBytesAsync(file, Cancel), await File.ReadAllBytesAsync(Path.Combine(vendor, Path.GetRelativePath(served.Root, file)), Cancel));
         }
 
+        // A manifest that is gone or damaged is written again.
+        var manifest = Path.Combine(Path.GetDirectoryName(kept)!, "manifest.json");
+        await File.AppendAllTextAsync(manifest, " ", Cancel);
         error = await Assert.ThrowsAsync<Project.ProjectException>(() => module.LoadAsync());
-        Assert.Contains("run tazel vendor again", error.Message, StringComparison.Ordinal);
+        Assert.Contains("vendor/: ", error.Message, StringComparison.Ordinal);
         (status, output) = await module.TazelAsync(".", "vendor");
         Assert.True(status == 0, output);
-        Assert.Equal(rightSums, await File.ReadAllTextAsync(sums, Cancel));
+        Assert.DoesNotContain("vendored com.example", output, StringComparison.Ordinal);
+        portal.Dispose();
         Assert.Single((await module.LoadAsync()).PortalModules);
+    }
+
+    [Fact]
+    public async Task VendorWritesThroughNoLinkAndKeepsTheRegistryOfTheLock()
+    {
+        using var both = new TemporaryModule();
+        RegistryLayout.Push(Path.Combine(both.Root, "second"), "com.example", "base", "1.0.0", Library);
+        System.IO.Directory.CreateDirectory(Path.Combine(both.Root, "first"));
+        both.Write("app/MODULE.csx", TemporaryModule.ModuleFile + """
+
+                dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "base", Version = "1.0.0" }));
+                """)
+            .Write("app/BUILD.csx", "")
+            .Write("app/tazel_registries.txt", "[first]\nURI=../first\nPriority=9\n[second]\nURI=../second\nPriority=8\n[portal-modules]\nEnabled=false\n");
+        string? Registry() => Lock.Lockfile.Read(Path.Combine(both.Root, "app", Lock.Lockfile.FileName)).Modules.Single().Registry;
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var elsewhere = System.IO.Directory.CreateDirectory(Path.Combine(both.Root, "elsewhere")).FullName;
+            System.IO.Directory.CreateDirectory(Path.Combine(both.Root, "app", "vendor"));
+            var link = Path.Combine(both.Root, "app", "vendor", "com.example");
+            System.IO.Directory.CreateSymbolicLink(link, elsewhere);
+            var (refused, said) = await both.TazelAsync("app", "vendor");
+            Assert.True(refused != 0, said);
+            Assert.Contains("is a symbolic link", said, StringComparison.Ordinal);
+            Assert.Empty(System.IO.Directory.EnumerateFileSystemEntries(elsewhere));
+            System.IO.Directory.Delete(link);
+        }
+
+        var (status, output) = await both.TazelAsync("app", "vendor");
+        Assert.True(status == 0, output);
+        Assert.Equal("second", Registry());
+        // Resolved again from vendor/, which does not say where it came from.
+        (status, output) = await both.TazelAsync("app", "update");
+        Assert.True(status == 0, output);
+        Assert.Equal("second", Registry());
+    }
+
+    [Fact]
+    public async Task AVersionThatIsNotVendoredComesFromTheRegistry()
+    {
+        using var both = new TemporaryModule();
+        var registry = Path.Combine(both.Root, "registry");
+        RegistryLayout.Push(registry, "com.example", "base", "1.0.0", Library);
+        both.Write("app/MODULE.csx", TemporaryModule.ModuleFile + """
+
+                dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "base", Version = "1.0.0" }));
+                """)
+            .Write("app/BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"app\", new() { Depends = [\"@base//:lib\"] });")
+            .Write("app/tazel_registries.txt", "[beside]\nURI=../registry\nPriority=50\n[portal-modules]\nEnabled=false\n");
+        var app = Path.Combine(both.Root, "app");
+        var vendor = Path.Combine(app, "vendor");
+        string Version() => Lock.Lockfile.Read(Path.Combine(app, Lock.Lockfile.FileName)).Modules.Single().Version;
+
+        var (status, output) = await both.TazelAsync("app", "vendor");
+        Assert.True(status == 0, output);
+        Assert.Equal("1.0.0", Version());
+        Assert.True(File.Exists(RegistryLayout.ArchivePath(vendor, "com.example", "base", "1.0.0")));
+
+        // The index in vendor/ names 1.1.0 too, and its files are only in the registry.
+        RegistryLayout.Push(registry, "com.example", "base", "1.1.0", Library);
+        File.Copy(Path.Combine(registry, "com.example", "base", "index.json"), Path.Combine(vendor, "com.example", "base", "index.json"), overwrite: true);
+        (status, output) = await both.TazelAsync("app", "update");
+        Assert.True(status == 0, output);
+        Assert.Equal("1.1.0", Version());
+        (status, output) = await both.TazelAsync("app", "fetch");
+        Assert.True(status == 0, output);
+
+        // What a fetch that broke off left behind has no marker, and is unpacked again.
+        var unpacked = System.IO.Directory.GetDirectories(Path.Combine(app, ".tazel", "external"), "*-1.1.0-*").Single();
+        System.IO.Directory.Delete(unpacked, recursive: true);
+        System.IO.Directory.CreateDirectory(unpacked);
+        await File.WriteAllTextAsync(Path.Combine(unpacked, "half"), "", Cancel);
+        (status, output) = await both.TazelAsync("app", "fetch");
+        Assert.True(status == 0, output);
+        Assert.False(File.Exists(Path.Combine(unpacked, "half")));
+
+        using var registries = Portal.Registries.For(app, vendor, offline: false);
+        var error = await Assert.ThrowsAsync<Project.ProjectException>(
+            () => registries.ManifestAsync("com.example", "base", NuGet.Versioning.NuGetVersion.Parse("9.0.0"), "beside", Cancel));
+        Assert.Equal("the registry beside has no version 9.0.0 of com.example:base", error.Message);
+        // Nothing is locked: what vendor/ has counts as from the first registry that is asked.
+        Assert.Equal("beside", (await registries.IndexAsync("com.example", "base", null, null, Cancel))!.Value.From.Name);
+        Assert.Equal("vendor/", (await registries.ManifestAsync("com.example", "base", NuGet.Versioning.NuGetVersion.Parse("1.0.0"), "beside", Cancel)).From.Name);
+    }
+
+    private static void CopyDirectory(string from, string to)
+    {
+        foreach (var file in System.IO.Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            var destination = Path.Combine(to, Path.GetRelativePath(from, file));
+            System.IO.Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(file, destination, overwrite: true);
+        }
+    }
+
+    [Fact]
+    public async Task ADirectoryBesideTheModuleIsARegistryWithoutANetwork()
+    {
+        using var both = new TemporaryModule();
+        var registry = Path.Combine(both.Root, "registry");
+        RegistryLayout.Push(registry, "com.example", "base", "1.0.0", Library);
+        RegistryLayout.Push(registry, "com.example", "json", "2.0.0", Library, ("com.example", "base", "1.0.0"));
+        both.Write("app/MODULE.csx", TemporaryModule.ModuleFile + """
+
+                dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "json", Version = "2.0.0" }));
+                """)
+            .Write("app/BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"app\", new() { Depends = [\"@json//:lib\"] });")
+            .Write("app/tazel_registries.txt", "[beside]\nURI=../registry\nPriority=50\n[portal-modules]\nEnabled=false\n");
+
+        var (status, output) = await both.TazelAsync("app", "modules", "resolve", "--offline");
+        Assert.True(status == 0, output);
+        (status, output) = await both.TazelAsync("app", "fetch", "@json//...");
+        Assert.True(status == 0, output);
+        Assert.Contains("fetched 1 module (1 of Tazel Portal Modules)", output, StringComparison.Ordinal);
+        Assert.All(Lock.Lockfile.Read(Path.Combine(both.Root, "app", Lock.Lockfile.FileName)).Modules, module => Assert.Equal("beside", module.Registry));
     }
 
     [Fact]
@@ -518,22 +594,6 @@ public sealed class PortalTests
 
         portal.Dispose();
         Assert.Single((await module.LoadAsync()).PortalModules);
-    }
-
-    [Fact]
-    public async Task AnOfflineClientReadsVendorOnlyAndRefusesTheNetwork()
-    {
-        using var vendored = new TemporaryModule();
-        var name = Archive.ModuleArchive.BaseName("com.example", "base", "1.0.0") + Archive.ModuleArchive.Extension;
-        File.WriteAllText(Path.Combine(vendored.Root, name + ".sha256sums"), $"{new string('a', 64)}  {name}\n");
-        using var client = new Portal.PortalModulesClient(new Uri("http://127.0.0.1:9"), vendor: vendored.Root, offline: true);
-        Assert.True(client.Offline);
-
-        Assert.Equal(new string('a', 64),
-            await client.ArchiveSha256Async("com.example", "base", "1.0.0", TestContext.Current.CancellationToken));
-        var error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => client.ManifestAsync("com.example", "base", TestContext.Current.CancellationToken));
-        Assert.Contains("offline", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -572,9 +632,9 @@ public sealed class PortalTests
     }
 
     [Theory]
-    [InlineData("com.example", "..", "is not the name of a module")]
-    [InlineData("../etc", "json", "is not a group")]
-    [InlineData("Com.Example", "json", "is not a group")]
+    [InlineData("com.example", "..", "is not a valid module name")]
+    [InlineData("../etc", "json", "is not a valid module group")]
+    [InlineData("Com.Example", "json", "is not a valid module group")]
     public async Task ANameThatIsNotOneIsRefusedBeforeItBecomesAPath(string group, string name, string message)
     {
         using var module = new TemporaryModule();
@@ -600,7 +660,7 @@ public sealed class PortalTests
             """);
         using var address = new EnvironmentVariable("TAZEL_PORTAL_MODULES_URL", portal.Address);
         var error = await Assert.ThrowsAsync<Project.ProjectException>(() => module.LoadAsync());
-        Assert.Contains("the manifest of com.example:json: '..' is not the name of a module", error.Message, StringComparison.Ordinal);
+        Assert.Contains("com.example/json/index.json: '..' is not a valid module name", error.Message, StringComparison.Ordinal);
     }
 
 }

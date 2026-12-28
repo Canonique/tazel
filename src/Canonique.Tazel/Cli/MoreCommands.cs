@@ -352,27 +352,10 @@ internal sealed partial class Commands
         var vendor = Path.Combine(main.Root, PortalDependencies.VendorDirectory);
         foreach (var module in modules)
         {
-            // The manifest too, so that a build with vendor/ resolves without the network.
-            var client = registries.ClientOf(module.Group, module.Module, module.Registry);
-            var manifest = await client.ManifestTextAsync(module.Group, module.Module, cancel).ConfigureAwait(false);
-            var manifestPath = Path.Combine(vendor, PortalModulesClient.ManifestPath(module.Group, module.Module));
-            Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
-            await File.WriteAllTextAsync(manifestPath, manifest, cancel).ConfigureAwait(false);
-            var name = module.BaseName + ModuleArchive.Extension;
-            var archive = Path.Combine(vendor, name);
-            if (File.Exists(archive) && (module.LockedSha256.Length == 0 || Archive.Sha256Sums.Sha256(archive) == module.LockedSha256))
+            if (await PortalDependencies.VendorAsync(vendor, module, registries, cancel).ConfigureAwait(false))
             {
-                // A build compares the two, so the sum has to be there and right.
-                if (module.LockedSha256.Length > 0)
-                {
-                    await File.WriteAllTextAsync(archive + ".sha256sums", $"{module.LockedSha256}  {name}\n", cancel).ConfigureAwait(false);
-                }
-
-                continue;
+                reporter.Status($"vendored {module.Key} {module.Version}");
             }
-
-            await PortalDependencies.DownloadAsync(client, module, vendor, cancel).ConfigureAwait(false);
-            reporter.Status($"vendored {module.Key} {module.Version}");
         }
 
         reporter.Success(modules.Count == 0

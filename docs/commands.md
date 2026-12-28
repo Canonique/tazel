@@ -583,19 +583,19 @@ allow; a yanked version takes part only when `LOCK.sqlite3` already holds it. A 
 while it matches `MODULE.csx`, reading no manifest; otherwise it resolves and writes it, with the SHA-256 of each
 manifest and archive. `--locked` and `--frozen` refuse a lock that does not match instead, `tazel modules resolve`
 writes it the same way, and `tazel update` resolves again to the newest versions the requests allow. Each archive is
-checked against its `.sha256sums` and against the SHA-256 in the lock, and unpacked once below `.tazel/external`; one that is not
-the locked one is an error, from a registry and from `vendor/` alike. `tazel vendor` copies the archives and
-the manifests into `vendor/`, and resolution and fetching read `vendor/` first, so a module with it builds offline.
+checked against the SHA-256 in its manifest and in the lock, and unpacked once below `.tazel/external`; one that is not
+the locked one is an error, from a registry and from `vendor/` alike. `tazel vendor` copies the versions
+that are used into `vendor/`, which has the layout of a registry, and resolution and fetching read `vendor/` first, so a module with it builds offline.
 
 The registries are those of [`tazel_registries.txt`](#tazel_registriestxt) by their priority (the module's, else the user's,
-else the built-in `portal-modules`). A module comes from the highest-priority registry that has its manifest; only a 404 for
-the manifest sends Tazel to the next one. Any other answer is an error naming the registry, never a fallback: 401 and
+else the built-in `portal-modules`). A module comes from the highest-priority registry that has its index; only an index
+that is not there sends Tazel to the next one. Any other answer is an error naming the registry, never a fallback: 401 and
 403 ask for credentials, other 4xx answers stop, and a timeout or a 5xx is retried twice with backoff before it stops
 (connecting may take 10 s, a request 30 s). `Registry =` in `Module.From` asks that registry alone, and two different
 pins of one module are refused. The lock records each module's registry. A registry's token is read from
-`TAZEL_REGISTRY_<NAME>_TOKEN` and sent as a bearer token. Manifests are kept in
-`$TAZEL_HOME/Cache/registries/<key>/` with their ETag, revalidated with `If-None-Match` on each resolution, and read
-without asking under `--offline`. Registries are reached over `https://`.
+`TAZEL_REGISTRY_<NAME>_TOKEN` and sent as a bearer token. Indexes and manifests from HTTPS are kept in
+`$TAZEL_HOME/Cache/registries/<key>/`, an index with its ETag, which is revalidated with `If-None-Match` on each resolution, and
+read without asking under `--offline`.
 
 ## tazel_registries.txt
 
@@ -618,7 +618,12 @@ Enabled=true
 Priority=1
 ```
 
-- **`URI`** is required, starts with `https://`, and has no query, fragment or password. `portal-modules` has none.
+- **`URI`** is required, except for `portal-modules`, which has none. It is one of these:
+  - `https://`, without a query, a fragment or a password.
+  - `file:///home/user/registry`, or `file:///C:/registry`, a directory of this machine. An address with a host, such as
+    `file://server/share`, is refused, since opening one can send a user's credentials to that server.
+  - `../registry` or `./registry`, from the directory of the file. In a module's own file that is the better one, because an
+    absolute path is right on one computer only.
 - **`Priority`** is a number from 0 to 100, and required. The registry with the highest one is asked first, and no two have the
   same. One with 0 is never chosen by itself, only when `Module.From` names it with `Registry =`; more than one may have 0.
 - **`Enabled`** is `true` or `false`, and `true` when it is left out.
@@ -627,6 +632,18 @@ Priority=1
   `com.example` that group alone, and the closest entry counts. It may be repeated. A registry that is off keeps its groups.
 - A value may stand in single or double quotes, and spaces around `=` do not matter. `#` starts a comment at the start of a
   line or after a space.
+
+A registry has the same files behind HTTPS and in a directory, so a directory can be copied to a web server as it is. The names
+of the archives come from the manifest:
+
+```text
+com.example/json/index.json
+com.example/json/versions/1.4.2/manifest.json
+com.example/json/versions/1.4.2/com.example.json-1.4.2.tazel.tar.xz
+```
+
+A directory is read where it is, also with `--offline`, and nothing of it is kept in the cache. When it is not there, or a file in
+it is a symbolic link or cannot be read, that is an error, and Tazel does not go on to the next registry.
 
 `tazel log registries` shows what counts. Tazel 0.8 and older wrote this file as a numbered list; Tazel shows such a file in the
 new form.

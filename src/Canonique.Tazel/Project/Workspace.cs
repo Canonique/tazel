@@ -412,7 +412,7 @@ internal sealed class Workspace
         var document = await LockedOrResolvedAsync(tazelVersion, registries, System.Threading.CancellationToken.None).ConfigureAwait(false);
         foreach (var module in PortalOf(document))
         {
-            await FetchPortalModuleAsync(module, registries, offline, tazelVersion).ConfigureAwait(false);
+            await FetchPortalModuleAsync(module, registries, tazelVersion).ConfigureAwait(false);
         }
     }
 
@@ -428,11 +428,9 @@ internal sealed class Workspace
 
     /// <summary>Fetches <paramref name="module"/> and runs its MODULE.csx.</summary>
     private async Task<LoadedModule> FetchPortalModuleAsync(
-        ResolvedModule module, Portal.Registries registries, bool offline, Version tazelVersion)
+        ResolvedModule module, Portal.Registries registries, Version tazelVersion)
     {
-        var root = await PortalDependencies.FetchAsync(Main.Root, module,
-            offline ? null : () => registries.ClientOf(module.Group, module.Module, module.Registry),
-            System.Threading.CancellationToken.None).ConfigureAwait(false);
+        var root = await PortalDependencies.FetchAsync(Main.Root, module, registries, System.Threading.CancellationToken.None).ConfigureAwait(false);
         var loaded = await LoadModuleAsync(root, module.Repository, tazelVersion, Main.Root, _target).ConfigureAwait(false);
         External[module.Repository] = loaded;
         PortalModules.Add(module);
@@ -472,7 +470,7 @@ internal sealed class Workspace
             if (repository is not null && pending.Remove(repository, out var module))
             {
                 report($"fetching {module.Key} {module.Version}");
-                var loaded = await workspace.FetchPortalModuleAsync(module, registries, offline: false, tazelVersion).ConfigureAwait(false);
+                var loaded = await workspace.FetchPortalModuleAsync(module, registries, tazelVersion).ConfigureAwait(false);
                 await workspace.LoadPackagesAsync(loaded, build, report).ConfigureAwait(false);
             }
         }

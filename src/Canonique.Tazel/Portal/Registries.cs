@@ -10,16 +10,18 @@ using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Dsl.Configuration;
 using Canonique.Tazel.Dsl.Registries;
+using Canonique.Tazel.Portal.ModulesProtocol;
 using Canonique.Tazel.Project;
+using NuGet.Versioning;
 
 namespace Canonique.Tazel.Portal;
 
 /// <summary>A registry with a client that asks it.</summary>
-internal sealed record RegistrySource(RegistryEntry Entry, PortalModulesClient Client);
+internal sealed record RegistrySource(RegistryEntry Entry, RegistryClient Client);
 
 /// <summary>
 /// The module registries of <c>tazel_registries.txt</c>, as resolution asks them (Resolution.md §2): a module comes from the
-/// registry with the highest priority that has its manifest, and only a 404 for that manifest sends Tazel to the next one.
+/// registry with the highest priority that has its index, and only an index that is not there sends Tazel to the next one.
 /// Any other failure is an error naming the registry, never a fallback, since falling through on an error is how a
 /// dependency-confusion attack wins. A request with <c>Registry =</c> asks that registry alone, and a module whose group
 /// belongs to a registry comes from there or from nowhere.
@@ -28,23 +30,30 @@ internal sealed class Registries : IDisposable
 {
     private readonly List<RegistrySource> _sources;
 
-    private Registries(List<RegistrySource> sources) => _sources = sources;
+    // The versions the module brings along, which are taken before any registry is asked.
+    private readonly RegistryClient? _vendor;
+
+    private Registries(List<RegistrySource> sources, string? vendor)
+    {
+        _sources = sources;
+        _vendor = vendor is not null && Directory.Exists(vendor) ? Vendor(vendor) : null;
+    }
 
     /// <summary>Registries made of <paramref name="clients"/>, asked in that order; for tests.</summary>
-    internal static Registries Of(params PortalModulesClient[] clients) => Of(
+    internal static Registries Of(params RegistryClient[] clients) => Of(
         [.. clients.Select((client, at) => new RegistrySource(new RegistryEntry(100 - at, client.Name, client.Address, IsBuiltIn: false, Line: 0), client))]);
 
     /// <summary>Registries made of <paramref name="sources"/>, which stand in the order they are asked in; for tests.</summary>
-    internal static Registries Of(params RegistrySource[] sources) => new([.. sources]);
+    internal static Registries Of(params RegistrySource[] sources) => new([.. sources], null);
 
     /// <summary>The registries that are on, the one asked first at the front.</summary>
-    public IReadOnlyList<PortalModulesClient> Clients => [.. _sources.Where(source => source.Entry.Enabled).Select(source => source.Client)];
+    public IReadOnlyList<RegistryClient> Clients => [.. _sources.Where(source => source.Entry.Enabled).Select(source => source.Client)];
 
     /// <summary>
     /// The registries of the module at <paramref name="moduleRoot"/>: its <c>tazel_registries.txt</c>, the user's, or
-    /// the built-in <c>portal-modules</c>, whose address <c>TAZEL_PORTAL_MODULES_URL</c> may replace. Each reads
-    /// <paramref name="vendor"/> first, keeps its manifests in <c>$TAZEL_HOME/Cache/registries/&lt;key&gt;/</c>, and sends
-    /// the token of <c>TAZEL_REGISTRY_&lt;NAME&gt;_TOKEN</c> when it is set.
+    /// the built-in <c>portal-modules</c>, whose address <c>TAZEL_PORTAL_MODULES_URL</c> may replace, and before them
+    /// what <paramref name="vendor"/> holds. One behind HTTPS keeps its indexes and manifests in
+    /// <c>$TAZEL_HOME/Cache/registries/&lt;key&gt;/</c> and sends the token of <c>TAZEL_REGISTRY_&lt;NAME&gt;_TOKEN</c> when it is set.
     /// </summary>
     public static Registries For(string moduleRoot, string? vendor, bool offline)
     {
@@ -60,21 +69,35 @@ internal sealed class Registries : IDisposable
             cacheRoot = null;
         }
 
-        return new Registries([.. TazelRegistriesFile.Load(moduleRoot).Entries.Select(entry => new RegistrySource(entry, new PortalModulesClient(
-            AddressOf(entry), vendor: vendor, offline: offline, name: entry.Name,
-            token: entry.TokenEnvironmentVariable is { } variable ? Environment.GetEnvironmentVariable(variable) : null,
-            cache: cacheRoot is null ? null : Path.Combine(cacheRoot, entry.CacheKey))))]);
+        var sources = TazelRegistriesFile.Load(moduleRoot).Entries.Select(entry =>
+        {
+            var address = AddressOf(entry);
+            IRegistryFiles files = address.IsFile
+                ? new DirectoryRegistryFiles(entry.Name, address.LocalPath)
+                : new HttpRegistryFiles(entry.Name, address,
+                    token: entry.TokenEnvironmentVariable is { } variable ? Environment.GetEnvironmentVariable(variable) : null);
+            return new RegistrySource(entry, new RegistryClient(entry.Name, address, files, offline,
+                cacheRoot is null ? null : Path.Combine(cacheRoot, entry.CacheKey)));
+        }).ToList();
+        return new Registries(sources, vendor);
+    }
+
+    /// <summary>The registry a <c>vendor/</c> is.</summary>
+    internal static RegistryClient Vendor(string directory)
+    {
+        const string Name = PortalDependencies.VendorDirectory + "/";
+        return new RegistryClient(Name, new Uri(Path.GetFullPath(directory)), new DirectoryRegistryFiles(Name, Path.GetFullPath(directory)), isVendor: true);
     }
 
     /// <summary>The registry named <paramref name="name"/> when it is on, or null.</summary>
-    public PortalModulesClient? Find(string? name) =>
+    public RegistryClient? Find(string? name) =>
         name is null ? null : Clients.FirstOrDefault(client => client.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The registry <paramref name="group"/>:<paramref name="module"/> was locked to, or the first one asked for it when the
     /// lock names none. One that is gone, off, or no longer the one the group belongs to is an error.
     /// </summary>
-    public PortalModulesClient ClientOf(string group, string module, string? registry) => registry is null
+    public RegistryClient ClientOf(string group, string module, string? registry) => registry is null
         ? AskedOf(group).FirstOrDefault()?.Client ?? throw new ProjectException($"{group}:{module} comes from no registry: {AskedFor(group)}")
         : Named(group, $"{group}:{module} is locked to the registry {registry}", registry, "; run tazel update to resolve it again");
 
@@ -84,22 +107,48 @@ internal sealed class Registries : IDisposable
         : "none, since each has Priority=0 or Enabled=false";
 
     /// <summary>
-    /// The manifest of <paramref name="group"/>:<paramref name="module"/> from the first registry that has it, with the
-    /// registry; from <paramref name="pinned"/> alone when it is given. Null when no registry has the module.
+    /// The index of <paramref name="group"/>:<paramref name="module"/> from <c>vendor/</c>, else from the first registry that
+    /// has it, with that registry; from <paramref name="pinned"/> alone when it is given. Null when no registry has the module.
+    /// What is in <c>vendor/</c> came from <paramref name="locked"/>, the registry the lock names for the module.
     /// </summary>
-    public async Task<(ModuleManifest Manifest, string Sha256, PortalModulesClient From)?> ManifestAsync(
-        string group, string module, string? pinned, CancellationToken cancel)
+    public async Task<(ModuleIndex Index, RegistryClient From)?> IndexAsync(
+        string group, string module, string? pinned, string? locked, CancellationToken cancel)
     {
-        var asked = pinned is null ? AskedOf(group).Select(source => source.Client) : [Named(group, $"{group}:{module} asks for the registry {pinned}", pinned, "")];
+        List<RegistryClient> asked = pinned is null
+            ? [.. AskedOf(group).Select(source => source.Client)]
+            : [Named(group, $"{group}:{module} asks for the registry {pinned}", pinned, "")];
+        if (_vendor is not null && asked.Count > 0 && await _vendor.IndexAsync(group, module, cancel).ConfigureAwait(false) is var (vendored, _))
+        {
+            return (vendored, asked.Find(client => client.Name.Equals(locked, StringComparison.OrdinalIgnoreCase)) ?? asked[0]);
+        }
+
         foreach (var client in asked)
         {
-            if (await client.ManifestAsync(group, module, cancel).ConfigureAwait(false) is { } found)
+            if (await client.IndexAsync(group, module, cancel).ConfigureAwait(false) is var (index, _))
             {
-                return (found.Manifest, found.Sha256, client);
+                return (index, client);
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The manifest of one version, from <c>vendor/</c> or else from <paramref name="registry"/>, the one it is locked to, with
+    /// its path there and who has it.
+    /// </summary>
+    public async Task<(ModuleManifest Manifest, string Path, RegistryClient From)> ManifestAsync(
+        string group, string module, NuGetVersion version, string? registry, CancellationToken cancel)
+    {
+        if (_vendor is not null && await _vendor.ManifestAsync(group, module, version, cancel).ConfigureAwait(false) is var (vendored, there, _))
+        {
+            return (vendored, there, _vendor);
+        }
+
+        var client = ClientOf(group, module, registry);
+        return await client.ManifestAsync(group, module, version, cancel).ConfigureAwait(false) is var (manifest, path, _)
+            ? (manifest, path, client)
+            : throw new ProjectException($"{client.Shown} has no version {version} of {group}:{module}");
     }
 
     public void Dispose()
@@ -108,6 +157,8 @@ internal sealed class Registries : IDisposable
         {
             source.Client.Dispose();
         }
+
+        _vendor?.Dispose();
     }
 
     private static bool IsChosenByItself(RegistrySource source) => source.Entry is { Enabled: true, Priority: > 0 };
@@ -115,7 +166,7 @@ internal sealed class Registries : IDisposable
     private List<RegistrySource> AskedOf(string group) => OwnerOf(group) is { } owner ? [owner] : _sources.FindAll(IsChosenByItself);
 
     // The registry called name, which must be on and not leave out the group.
-    private PortalModulesClient Named(string group, string says, string name, string hint)
+    private RegistryClient Named(string group, string says, string name, string hint)
     {
         var client = Find(name) ?? throw new ProjectException(
             _sources.Exists(source => source.Client.Name.Equals(name, StringComparison.OrdinalIgnoreCase))

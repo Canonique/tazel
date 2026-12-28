@@ -45,81 +45,90 @@ internal sealed record ResolvedModule(string Repository, string Group, string Mo
 }
 
 /// <summary>
-/// Fetching the modules of Tazel Portal Modules a resolution chose (<see cref="ModuleResolution"/>): from vendor/ when
-/// their archives are there, else from the portal, each checked against its <c>.sha256sums</c>.
+/// Fetching the modules of registries that a resolution chose (<see cref="ModuleResolution"/>): from <c>vendor/</c> when they
+/// are there, else from their registry, and in either case the archive the lock has.
 /// </summary>
 internal static class PortalDependencies
 {
-    /// <summary>The directory below the main module whose archives a build takes before it downloads.</summary>
+    /// <summary>The directory below the main module that is asked before any registry; it has the layout of one.</summary>
     public const string VendorDirectory = "vendor";
 
-    /// <summary>
-    /// The root of <paramref name="module"/>, unpacked once below the state directory: from <c>vendor/</c> when its
-    /// archive is there, or downloaded, and in either case the archive the lock has.
-    /// </summary>
-    public static async Task<string> FetchAsync(
-        string mainRoot, ResolvedModule module, Func<PortalModulesClient>? client, CancellationToken cancel)
+    /// <summary>The root of <paramref name="module"/>, unpacked once below the state directory.</summary>
+    public static async Task<string> FetchAsync(string mainRoot, ResolvedModule module, Registries registries, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(registries);
         if (module.LockedSha256.Length > 0 && ModuleArchive.FromMarker(DestinationOf(mainRoot, module, module.LockedSha256)) is { } present)
         {
             return present;
         }
 
-        var name = module.BaseName + ModuleArchive.Extension;
-        var vendored = Path.Combine(mainRoot, VendorDirectory, name);
-        string archive;
-        string sha;
-        if (File.Exists(vendored))
-        {
-            var sums = vendored + ".sha256sums";
-            var expected = File.Exists(sums)
-                ? Sha256Sums.SumFor(await File.ReadAllTextAsync(sums, cancel).ConfigureAwait(false), name, $"vendor/{name}.sha256sums")
-                : null;
-            sha = Sha256Sums.Sha256(vendored);
-            if (expected is null || !string.Equals(expected, sha, StringComparison.Ordinal))
-            {
-                throw new ProjectException($"vendor/{name} does not match its .sha256sums; run tazel vendor again");
-            }
-
-            module.CheckLocked(sha, "vendor/");
-            archive = vendored;
-        }
-        else
-        {
-            if (client is null)
-            {
-                throw new ProjectException($"{module.Key} {module.Version} is not in vendor/ and nothing may be downloaded");
-            }
-
-            (archive, sha) = await DownloadAsync(client(), module, Path.Combine(mainRoot, ModuleFiles.StateDirectory, "downloads"), cancel)
-                .ConfigureAwait(false);
-        }
-
-        var destination = DestinationOf(mainRoot, module, sha);
+        var (manifest, path, from) = await registries.ManifestAsync(module.Group, module.Module, module.Version, module.Registry, cancel)
+            .ConfigureAwait(false);
+        var file = RegistryClient.ArchiveOf(manifest);
+        module.CheckLocked(file.Sha256, from.Shown);
+        var destination = DestinationOf(mainRoot, module, file.Sha256);
         if (ModuleArchive.FromMarker(destination) is { } unpacked)
         {
             return unpacked;
         }
 
-        if (Directory.Exists(destination))
+        // A name of its own, since another command may fetch the same module.
+        var archive = Path.Combine(mainRoot, ModuleFiles.StateDirectory, "downloads", $"{Guid.NewGuid():N}{ModuleArchive.Extension}");
+        try
         {
-            Directory.Delete(destination, recursive: true);
-        }
+            await from.CopyAsync(path, file, archive, check: null, cancel).ConfigureAwait(false);
+            if (Directory.Exists(destination))
+            {
+                Directory.Delete(destination, recursive: true);
+            }
 
-        var root = ModuleArchive.Unpack(archive, destination);
-        ModuleArchive.WriteMarker(destination, root);
-        return root;
+            var root = ModuleArchive.Unpack(archive, destination);
+            ModuleArchive.WriteMarker(destination, root);
+            return root;
+        }
+        finally
+        {
+            File.Delete(archive);
+        }
     }
 
-    /// <summary>Downloads the archive of <paramref name="module"/> into <paramref name="directory"/> when it is the one the lock has.</summary>
-    public static Task<(string Archive, string Sha256)> DownloadAsync(
-        PortalModulesClient client, ResolvedModule module, string directory, CancellationToken cancel)
+    /// <summary>
+    /// Puts <paramref name="module"/> into <paramref name="vendor"/> as its registry has it: the files of its version, then its
+    /// manifest, and the index last. Files that are right already stay; returns whether one was written.
+    /// </summary>
+    public static async Task<bool> VendorAsync(string vendor, ResolvedModule module, Registries registries, CancellationToken cancel)
     {
-        ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(module);
-        return client.DownloadAsync(module.Group, module.Module, module.Version.ToNormalizedString(), directory,
-            sha256 => module.CheckLocked(sha256, $"the registry {client.Name}"), cancel);
+        ArgumentNullException.ThrowIfNull(registries);
+        var (manifest, path, from) = await registries.ManifestAsync(module.Group, module.Module, module.Version, module.Registry, cancel)
+            .ConfigureAwait(false);
+        module.CheckLocked(RegistryClient.ArchiveOf(manifest).Sha256, from.Shown);
+        var written = false;
+        foreach (var file in manifest.Files)
+        {
+            var destination = InVendor(vendor, RegistryClient.PathOf(path, file));
+            if (!File.Exists(destination) || Sha256Sums.Sha256(destination) != file.Sha256)
+            {
+                await from.CopyAsync(path, file, destination, check: null, cancel).ConfigureAwait(false);
+                written = true;
+            }
+        }
+
+        // A version never changes, so what is read again here is the same.
+        var (_, manifestPath, text) = (await from.ManifestAsync(module.Group, module.Module, module.Version, cancel).ConfigureAwait(false))!.Value;
+        await File.WriteAllTextAsync(InVendor(vendor, manifestPath), text, cancel).ConfigureAwait(false);
+        var (_, index) = (await from.IndexAsync(module.Group, module.Module, cancel).ConfigureAwait(false))!.Value;
+        await File.WriteAllTextAsync(InVendor(vendor, RegistryClient.IndexPath(module.Group, module.Module)), index, cancel).ConfigureAwait(false);
+        return written;
+    }
+
+    // Where path is in vendor/. A project from elsewhere could have a link there, or in its place, and the files would be
+    // written where it leads.
+    private static string InVendor(string vendor, string path)
+    {
+        _ = DirectoryRegistryFiles.Walk("vendor", Path.GetDirectoryName(vendor)!, $"{Path.GetFileName(vendor)}/{path}");
+        return Path.Combine(vendor, path);
     }
 
     // Two archives with the same 16 digits at the front are quickly found, and then one could stand for the other; with 32
