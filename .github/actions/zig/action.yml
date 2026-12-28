@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+# SPDX-License-Identifier: MIT
+
+name: Install Zig
+description: Zig for x86_64 Linux, first on PATH; checked against the SHA-256 that ziglang.org publishes.
+runs:
+  using: composite
+  steps:
+    - name: Install Zig
+      shell: bash
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+        echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+        mkdir -p "$RUNNER_TEMP/zig"
+        tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
+        echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"

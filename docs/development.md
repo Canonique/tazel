@@ -65,4 +65,7 @@ dotnet run -c Release --project benchmarks/Canonique.Tazel.Benchmarks -- --filte
 | `dependency-review.yml` | the dependencies a pull request adds |
 | `zizmor.yml` | the security of the workflows |
 
+What several of them do is in `.github/actions`: `dotnet` sets up the .NET SDK, `zig` installs Zig, and `test-tools` installs what the
+tests need on each system. A workflow takes one with `uses: $/.github/actions/<name>`, at its own commit.
+
 Renovate proposes updates of the NuGet packages, the tools and the actions once a week, a week after their release.
