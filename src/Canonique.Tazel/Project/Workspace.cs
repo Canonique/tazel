@@ -430,7 +430,7 @@ internal sealed class Workspace
     private async Task<LoadedModule> FetchPortalModuleAsync(
         ResolvedModule module, Portal.Registries registries, bool offline, Version tazelVersion)
     {
-        var client = registries.Find(module.Registry) ?? registries.Clients[0];
+        var client = registries.ClientOf(module.Registry);
         var root = await PortalDependencies.FetchAsync(Main.Root, module, offline ? null : client,
             System.Threading.CancellationToken.None).ConfigureAwait(false);
         var loaded = await LoadModuleAsync(root, module.Repository, tazelVersion, Main.Root, _target).ConfigureAwait(false);

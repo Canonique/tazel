@@ -586,16 +586,49 @@ writes it the same way, and `tazel update` resolves again to the newest versions
 checked against its `.sha256sums` and unpacked once below `.tazel/external`. `tazel vendor` copies the archives and
 the manifests into `vendor/`, and resolution and fetching read `vendor/` first, so a module with it builds offline.
 
-The registries are those of `tazel_registries.txt` in priority order (the module's, else the user's, else the
-built-in `portal-modules`). A module comes from the highest-priority registry that has its manifest; only a 404 for
+The registries are those of [`tazel_registries.txt`](#tazel_registriestxt) by their priority (the module's, else the user's,
+else the built-in `portal-modules`). A module comes from the highest-priority registry that has its manifest; only a 404 for
 the manifest sends Tazel to the next one. Any other answer is an error naming the registry, never a fallback: 401 and
 403 ask for credentials, other 4xx answers stop, and a timeout or a 5xx is retried twice with backoff before it stops
 (connecting may take 10 s, a request 30 s). `Registry =` in `Module.From` asks that registry alone, and two different
 pins of one module are refused. The lock records each module's registry. A registry's token is read from
 `TAZEL_REGISTRY_<NAME>_TOKEN` and sent as a bearer token. Manifests are kept in
 `$TAZEL_HOME/Cache/registries/<key>/` with their ETag, revalidated with `If-None-Match` on each resolution, and read
-without asking under `--offline`. Registries are reached over `https://` and `tazel+https://`; `tazel+ssh://` and
-`tazel://` come with the Tazel protocol.
+without asking under `--offline`. Registries are reached over `https://`.
+
+## tazel_registries.txt
+
+Where modules come from. The file stands beside `MODULE.csx`, or in `$TAZEL_HOME/User/` for all projects of a user; the first
+one found counts alone.
+
+```ini
+[ours]
+URI=https://modules.example.com
+Priority=100
+Groups=com.example.*
+Groups=org.example.*
+
+[trial]
+URI="https://trial.example.com"
+Priority=0        # asked only when a module names it
+
+[portal-modules]  # built in; without the section it is as here
+Enabled=true
+Priority=1
+```
+
+- **`URI`** is required, starts with `https://`, and has no query, fragment or password. `portal-modules` has none.
+- **`Priority`** is a number from 0 to 100, and required. The registry with the highest one is asked first, and no two have the
+  same. One with 0 is never chosen by itself, only when `Module.From` names it with `Registry =`; more than one may have 0.
+- **`Enabled`** is `true` or `false`, and `true` when it is left out.
+- **`Groups`** names groups that come from this registry and from no other, even when a module is missing there. So nobody can
+  put a module of the same name into a registry that is asked later. `com.example.*` is `com.example` and all below it,
+  `com.example` that group alone, and the closest entry counts. It may be repeated. A registry that is off keeps its groups.
+- A value may stand in single or double quotes, and spaces around `=` do not matter. `#` starts a comment at the start of a
+  line or after a space.
+
+`tazel log registries` shows what counts. Tazel 0.8 and older wrote this file as a numbered list; Tazel shows such a file in the
+new form.
 
 ## tazel_envs.txt
 

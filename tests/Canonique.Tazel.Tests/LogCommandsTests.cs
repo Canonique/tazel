@@ -67,7 +67,7 @@ public sealed class LogCommandsTests
                 "using Canonique.Tazel.Dsl.Module.Prelude;\nmodule = Module.Define(new() { Group = \"com.example\", Name = \"logdemo\", Version = \"0.1.0\", License = \"MIT\" });\n",
                 TestContext.Current.CancellationToken);
             await File.WriteAllTextAsync(Path.Combine(dir, "tazel_registries.txt"),
-                "1. portal-modules\n2. corp\n  \"https://tazel.example.com\"\n",
+                "[corp]\nURI=https://tazel.example.com\nPriority=50\n",
                 TestContext.Current.CancellationToken);
             var logsDir = Path.Combine(dir, ".tazel", "out", "linux-amd64-debug", "0123456789abcdef", "testlogs");
             foreach (var (key, label) in new[] { ("pass-1", "//:pass"), ("fail-2", "//pkg:fail") })

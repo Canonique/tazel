@@ -107,7 +107,7 @@ internal static class ModuleResolution
         var modules = new List<LockModule>(document.Modules.Count);
         foreach (var module in document.Modules)
         {
-            var from = registries.Find(module.Registry) ?? registries.Clients[0];
+            var from = registries.ClientOf(module.Registry);
             modules.Add(module.SourceKind == "registry" && string.IsNullOrEmpty(module.ArchiveSha256)
                 ? module with { ArchiveSha256 = await from.ArchiveSha256Async(module.Group, module.Module, module.Version, cancel).ConfigureAwait(false) }
                 : module);
@@ -196,7 +196,7 @@ internal static class ModuleResolution
             var pin = pinned.GetValueOrDefault(key);
             var read = await registries.ManifestAsync(next.Group, next.Module, pin, cancel).ConfigureAwait(false)
                 ?? throw new ProjectException(pin is null
-                    ? $"{next.Why}: no registry has the module {key} (asked: {string.Join(", ", registries.Clients.Select(c => c.Name))})"
+                    ? $"{next.Why}: no registry has the module {key} (asked: {registries.AskedFor(next.Group)})"
                     : $"{next.Why}: the registry {pin} has no module {key}");
             foreach (var entry in read.Manifest.Versions)
             {

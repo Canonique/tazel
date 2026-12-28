@@ -353,7 +353,7 @@ internal sealed partial class Commands
         foreach (var module in modules)
         {
             // The manifest too, so that a build with vendor/ resolves without the network.
-            var client = registries.Find(module.Registry) ?? registries.Clients[0];
+            var client = registries.ClientOf(module.Registry);
             var manifest = await client.ManifestTextAsync(module.Group, module.Module, cancel).ConfigureAwait(false);
             var manifestPath = Path.Combine(vendor, PortalModulesClient.ManifestPath(module.Group, module.Module));
             Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);

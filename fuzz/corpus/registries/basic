@@ -1,5 +1,8 @@
 # Default and custom module registries
-1. portal-modules
+[custom]
+URI="https://tazel.example.com" # ours
+Priority = 100
+Groups=com.example.*
 
-2. custom
-  "https://tazel.example.com"
+[portal-modules]
+Enabled=true
