@@ -109,9 +109,10 @@ public sealed class NetworkTests
         using var ownCache = new EnvironmentVariable("TAZEL_HOME", home.Root);
         using var address = new EnvironmentVariable("TAZEL_PORTAL_MODULES_URL", portal.Address);
 
-        foreach (var command in new[] { "fetch", "build" })
+        string[][] commands = [["fetch"], ["build"], ["test"], ["coverage"], ["dist", "//:app"], ["run", "//:app"], ["modules", "resolve"], ["update"]];
+        foreach (var command in commands)
         {
-            var (refused, said) = await module.TazelAsync(".", command, "--offline");
+            var (refused, said) = await module.TazelAsync(".", [.. command, "--offline"]);
             Assert.True(refused != 0, said);
             Assert.Contains("base/index.json is needed", said, StringComparison.Ordinal);
         }
