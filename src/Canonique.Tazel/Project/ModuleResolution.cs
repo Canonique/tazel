@@ -124,7 +124,11 @@ internal static class ModuleResolution
     {
         ArgumentNullException.ThrowIfNull(document);
         var resolved = document.Modules.Where(m => m.SourceKind == "registry")
-            .Select(m => new ResolvedModule(m.Alias ?? m.Module, m.Group, m.Module, NuGetVersion.Parse(m.Version)) { Registry = m.Registry })
+            .Select(m => new ResolvedModule(m.Alias ?? m.Module, m.Group, m.Module, NuGetVersion.Parse(m.Version))
+            {
+                Registry = m.Registry,
+                LockedSha256 = m.ArchiveSha256,
+            })
             .OrderBy(m => m.Key, StringComparer.Ordinal).ToList();
         var clash = resolved.GroupBy(m => m.Repository, StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1);
         return clash is null

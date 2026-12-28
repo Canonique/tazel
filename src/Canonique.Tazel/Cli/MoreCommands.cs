@@ -359,13 +359,19 @@ internal sealed partial class Commands
             Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
             await File.WriteAllTextAsync(manifestPath, manifest, cancel).ConfigureAwait(false);
             var name = module.BaseName + ModuleArchive.Extension;
-            if (File.Exists(Path.Combine(vendor, name)))
+            var archive = Path.Combine(vendor, name);
+            if (File.Exists(archive) && (module.LockedSha256.Length == 0 || Archive.Sha256Sums.Sha256(archive) == module.LockedSha256))
             {
+                // A build compares the two, so the sum has to be there and right.
+                if (module.LockedSha256.Length > 0)
+                {
+                    await File.WriteAllTextAsync(archive + ".sha256sums", $"{module.LockedSha256}  {name}\n", cancel).ConfigureAwait(false);
+                }
+
                 continue;
             }
 
-            await client.DownloadAsync(module.Group, module.Module, module.Version.ToNormalizedString(), vendor, cancel)
-                .ConfigureAwait(false);
+            await PortalDependencies.DownloadAsync(client, module, vendor, cancel).ConfigureAwait(false);
             reporter.Status($"vendored {module.Key} {module.Version}");
         }
 

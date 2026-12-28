@@ -274,9 +274,18 @@ internal sealed class PortalModulesClient : IDisposable
     /// Downloads the archive of a version into <paramref name="directory"/>, checks it against its
     /// <c>.sha256sums</c>, and returns its path and SHA-256.
     /// </summary>
+    public Task<(string Archive, string Sha256)> DownloadAsync(
+        string group, string module, string version, string directory, CancellationToken cancel) =>
+        DownloadAsync(group, module, version, directory, static _ => { }, cancel);
+
+    /// <summary>
+    /// The same, and <paramref name="check"/> may refuse the SHA-256 with an exception before the archive takes the place of
+    /// one that is there.
+    /// </summary>
     public async Task<(string Archive, string Sha256)> DownloadAsync(
-        string group, string module, string version, string directory, CancellationToken cancel)
+        string group, string module, string version, string directory, Action<string> check, CancellationToken cancel)
     {
+        ArgumentNullException.ThrowIfNull(check);
         PortalNames.Check(group, module, "Tazel Portal Modules");
         PortalNames.CheckVersion(version, $"{group}:{module}");
         var name = $"{ModuleArchive.BaseName(group, module, version)}{ModuleArchive.Extension}";
@@ -308,6 +317,16 @@ internal sealed class PortalModulesClient : IDisposable
         {
             File.Delete(partial);
             throw new ProjectException($"{Base}/{path} has the SHA-256 {actual}, and its .sha256sums says {expected}");
+        }
+
+        try
+        {
+            check(actual);
+        }
+        catch
+        {
+            File.Delete(partial);
+            throw;
         }
 
         File.Move(partial, file, overwrite: true);

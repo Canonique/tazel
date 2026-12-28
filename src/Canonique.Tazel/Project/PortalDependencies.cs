@@ -23,6 +23,22 @@ internal sealed record ResolvedModule(string Repository, string Group, string Mo
     /// <summary>The registry it was resolved from, as the lock records it; null for the first one.</summary>
     public string? Registry { get; init; }
 
+    /// <summary>The SHA-256 of its archive in the lock; empty when the lock has none.</summary>
+    public string LockedSha256 { get; init; } = "";
+
+    /// <summary>
+    /// Refuses an archive that is not the one the lock has, also when it fits the sum beside it: whoever can change the one
+    /// can change the other. <paramref name="where"/> says where it came from.
+    /// </summary>
+    public void CheckLocked(string sha256, string where)
+    {
+        if (LockedSha256.Length > 0 && !string.Equals(sha256, LockedSha256, StringComparison.Ordinal))
+        {
+            throw new ProjectException($"the archive of {Key} {Version} from {where} is not the one {Lock.Lockfile.FileName} has: its SHA-256 is " +
+                $"{sha256}, and the lock says {LockedSha256}. A version never changes once it is pushed, so ask whoever pushed it before you use it");
+        }
+    }
+
     public string Key => $"{Group}:{Module}";
 
     public string BaseName => ModuleArchive.BaseName(Group, Module, Version.ToNormalizedString());
@@ -39,12 +55,17 @@ internal static class PortalDependencies
 
     /// <summary>
     /// The root of <paramref name="module"/>, unpacked once below the state directory: from <c>vendor/</c> when its
-    /// archive is there, checked against its <c>.sha256sums</c>, or downloaded.
+    /// archive is there, or downloaded, and in either case the archive the lock has.
     /// </summary>
     public static async Task<string> FetchAsync(
         string mainRoot, ResolvedModule module, PortalModulesClient? client, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(module);
+        if (module.LockedSha256.Length > 0 && ModuleArchive.FromMarker(DestinationOf(mainRoot, module, module.LockedSha256)) is { } present)
+        {
+            return present;
+        }
+
         var name = module.BaseName + ModuleArchive.Extension;
         var vendored = Path.Combine(mainRoot, VendorDirectory, name);
         string archive;
@@ -61,6 +82,7 @@ internal static class PortalDependencies
                 throw new ProjectException($"vendor/{name} does not match its .sha256sums; run tazel vendor again");
             }
 
+            module.CheckLocked(sha, "vendor/");
             archive = vendored;
         }
         else
@@ -70,11 +92,11 @@ internal static class PortalDependencies
                 throw new ProjectException($"{module.Key} {module.Version} is not in vendor/ and nothing may be downloaded");
             }
 
-            (archive, sha) = await client.DownloadAsync(module.Group, module.Module, module.Version.ToNormalizedString(),
-                Path.Combine(mainRoot, ModuleFiles.StateDirectory, "downloads"), cancel).ConfigureAwait(false);
+            (archive, sha) = await DownloadAsync(client, module, Path.Combine(mainRoot, ModuleFiles.StateDirectory, "downloads"), cancel)
+                .ConfigureAwait(false);
         }
 
-        var destination = Path.Combine(mainRoot, ModuleFiles.StateDirectory, "external", $"{module.BaseName}-{sha[..16]}");
+        var destination = DestinationOf(mainRoot, module, sha);
         if (ModuleArchive.FromMarker(destination) is { } unpacked)
         {
             return unpacked;
@@ -89,4 +111,19 @@ internal static class PortalDependencies
         ModuleArchive.WriteMarker(destination, root);
         return root;
     }
+
+    /// <summary>Downloads the archive of <paramref name="module"/> into <paramref name="directory"/> when it is the one the lock has.</summary>
+    public static Task<(string Archive, string Sha256)> DownloadAsync(
+        PortalModulesClient client, ResolvedModule module, string directory, CancellationToken cancel)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(module);
+        return client.DownloadAsync(module.Group, module.Module, module.Version.ToNormalizedString(), directory,
+            sha256 => module.CheckLocked(sha256, $"the registry {client.Name}"), cancel);
+    }
+
+    // Two archives with the same 16 digits at the front are quickly found, and then one could stand for the other; with 32
+    // they are not, and the paths stay short enough for Windows.
+    private static string DestinationOf(string mainRoot, ResolvedModule module, string sha256) =>
+        Path.Combine(mainRoot, ModuleFiles.StateDirectory, "external", $"{module.BaseName}-{sha256[..32]}");
 }
