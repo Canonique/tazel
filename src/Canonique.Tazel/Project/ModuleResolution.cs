@@ -198,7 +198,8 @@ internal static class ModuleResolution
         {
             var key = $"{next.Group}:{next.Module}";
             var pin = pinned.GetValueOrDefault(key);
-            var read = await registries.IndexAsync(next.Group, next.Module, pin, cancel).ConfigureAwait(false)
+            var read = await registries.IndexAsync(
+                next.Group, next.Module, pin, catalog.GetValueOrDefault(key)?.Values.FirstOrDefault()?.Registry, cancel).ConfigureAwait(false)
                 ?? throw new ProjectException(pin is null
                     ? $"{next.Why}: no registry has the module {key} (asked: {registries.AskedFor(next.Group)})"
                     : $"{next.Why}: the registry {pin} has no module {key}");

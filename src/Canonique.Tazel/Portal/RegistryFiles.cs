@@ -89,18 +89,48 @@ internal sealed class DirectoryRegistryFiles(string name, string root) : IRegist
             throw new ProjectException($"the registry {name}: there is no directory {root}");
         }
 
+        return Walk($"the registry {name}", root, path);
+    }
+
+    /// <summary>
+    /// The file at <paramref name="path"/> below <paramref name="root"/>, or null when it is not there. What lies on the way has
+    /// to be a directory that can be read, and nothing a symbolic link: a link may lead out of <paramref name="root"/>, and
+    /// what cannot be looked at is no absence.
+    /// </summary>
+    public static string? Walk(string shown, string root, string path)
+    {
         var at = root;
-        foreach (var part in path.Split('/'))
+        var parts = path.Split('/');
+        for (var index = 0; index < parts.Length; index++)
         {
-            at = Path.Combine(at, part);
-            FileSystemInfo entry = Directory.Exists(at) ? new DirectoryInfo(at) : new FileInfo(at);
-            if (entry.LinkTarget is not null)
+            at = Path.Combine(at, parts[index]);
+            FileAttributes attributes;
+            try
             {
-                throw new ProjectException($"the registry {name}: {at} is a symbolic link, which may lead out of the registry; put the file there itself");
+                attributes = File.GetAttributes(at);
+            }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return null;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                throw new ProjectException($"{shown}: {at} cannot be read: {error.Message}", error);
+            }
+
+            if (attributes.HasFlag(FileAttributes.ReparsePoint) && new FileInfo(at).LinkTarget is not null)
+            {
+                throw new ProjectException($"{shown}: {at} is a symbolic link, which may lead somewhere else; put what it stands for there itself");
+            }
+
+            var isLast = index == parts.Length - 1;
+            if (attributes.HasFlag(FileAttributes.Directory) == isLast)
+            {
+                throw new ProjectException($"{shown}: {at} is {(isLast ? "a directory and not a file" : "a file and not a directory")}");
             }
         }
 
-        return File.Exists(at) ? at : null;
+        return at;
     }
 
     private ProjectException CannotRead(string file, Exception error) => new($"the registry {name}: {file} cannot be read: {error.Message}", error);
@@ -217,10 +247,11 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
         await using (output.ConfigureAwait(false))
         {
             var buffer = new byte[81920];
-            for (long written = 0; await input.ReadAsync(buffer, cancel).ConfigureAwait(false) is > 0 and var read;)
+            var left = size;
+            while (await input.ReadAsync(buffer, cancel).ConfigureAwait(false) is > 0 and var read)
             {
-                written += read;
-                if (written > size)
+                left -= read;
+                if (left < 0)
                 {
                     throw new ProjectException($"{shown} is larger than the {size} bytes its manifest says");
                 }

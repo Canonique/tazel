@@ -86,12 +86,12 @@ public sealed class RegistryResolutionTests : IDisposable
         var second = new Stub().Answer(IndexPath, Ok(Index));
         using var registries = Registries.Of(Client("first", first), Client("second", second));
 
-        var found = await registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken);
+        var found = await registries.IndexAsync("com.example", "base", null, null, TestContext.Current.CancellationToken);
         Assert.Equal("second", found!.Value.From.Name);
         Assert.Single(first.Asked);
 
         first.Answer(IndexPath, Ok(Index));
-        found = await registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken);
+        found = await registries.IndexAsync("com.example", "base", null, null, TestContext.Current.CancellationToken);
         Assert.Equal("first", found!.Value.From.Name);
     }
 
@@ -107,7 +107,7 @@ public sealed class RegistryResolutionTests : IDisposable
         using var registries = Registries.Of(Client("first", first), Client("second", second));
 
         var error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken));
+            () => registries.IndexAsync("com.example", "base", null, null, TestContext.Current.CancellationToken));
         Assert.Contains("first", error.Message, StringComparison.Ordinal);
         Assert.Contains(message, error.Message, StringComparison.Ordinal);
         Assert.Empty(second.Asked);
@@ -120,10 +120,10 @@ public sealed class RegistryResolutionTests : IDisposable
         var second = new Stub();
         using var registries = Registries.Of(Client("first", first), Client("second", second));
 
-        Assert.Null(await registries.IndexAsync("com.example", "base", "second", TestContext.Current.CancellationToken));
+        Assert.Null(await registries.IndexAsync("com.example", "base", "second", null, TestContext.Current.CancellationToken));
         Assert.Empty(first.Asked);
         var error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => registries.IndexAsync("com.example", "base", "third", TestContext.Current.CancellationToken));
+            () => registries.IndexAsync("com.example", "base", "third", null, TestContext.Current.CancellationToken));
         Assert.Contains("does not name; it names first, second", error.Message, StringComparison.Ordinal);
     }
 
@@ -159,18 +159,18 @@ public sealed class RegistryResolutionTests : IDisposable
         var (ours, other) = (new Stub(), new Stub().Answer(IndexPath, Status(HttpStatusCode.InternalServerError)));
         using var registries = Registries.Of(Source("other", other, 100), Source("ours", ours, 5, groups: "com.example.*"));
 
-        Assert.Null(await registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken));
+        Assert.Null(await registries.IndexAsync("com.example", "base", null, null, TestContext.Current.CancellationToken));
         Assert.Empty(other.Asked);
         Assert.Single(ours.Asked);
         Assert.Equal("ours", registries.AskedFor("com.example.deep"));
         Assert.Equal("other, ours", registries.AskedFor("com.examples"));
 
         var error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => registries.IndexAsync("com.example", "base", "other", TestContext.Current.CancellationToken));
+            () => registries.IndexAsync("com.example", "base", "other", null, TestContext.Current.CancellationToken));
         Assert.Contains("comes from ours alone", error.Message, StringComparison.Ordinal);
         error = Assert.Throws<Project.ProjectException>(() => registries.ClientOf("com.example", "base", "other"));
         Assert.Contains("comes from ours alone; run tazel update", error.Message, StringComparison.Ordinal);
-        Assert.Null(await registries.IndexAsync("com.example", "base", "ours", TestContext.Current.CancellationToken));
+        Assert.Null(await registries.IndexAsync("com.example", "base", "ours", null, TestContext.Current.CancellationToken));
         Assert.Empty(other.Asked);
     }
 
@@ -194,10 +194,10 @@ public sealed class RegistryResolutionTests : IDisposable
         var other = new Stub();
         using var registries = Registries.Of(Source("other", other, 100), Source("ours", new Stub(), 5, enabled: false, "com.example"));
         var error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken));
+            () => registries.IndexAsync("com.example", "base", null, null, TestContext.Current.CancellationToken));
         Assert.Contains("ours alone, which has Enabled=false", error.Message, StringComparison.Ordinal);
         error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => registries.IndexAsync("org.example", "base", "ours", TestContext.Current.CancellationToken));
+            () => registries.IndexAsync("org.example", "base", "ours", null, TestContext.Current.CancellationToken));
         Assert.Contains("the registry ours, which has Enabled=false", error.Message, StringComparison.Ordinal);
 
         // Nor does a lock that is there already lead elsewhere.
@@ -218,12 +218,12 @@ public sealed class RegistryResolutionTests : IDisposable
     {
         var trial = new Stub().Answer(IndexPath, Ok(Index));
         using var registries = Registries.Of(Source("trial", trial, 0));
-        Assert.Null(await registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken));
+        Assert.Null(await registries.IndexAsync("com.example", "base", null, null, TestContext.Current.CancellationToken));
         Assert.Empty(trial.Asked);
         Assert.StartsWith("none, since", registries.AskedFor("com.example"), StringComparison.Ordinal);
         Assert.Contains("comes from no registry", Assert.Throws<Project.ProjectException>(() => registries.ClientOf("com.example", "base", null)).Message, StringComparison.Ordinal);
 
-        Assert.NotNull(await registries.IndexAsync("com.example", "base", "Trial", TestContext.Current.CancellationToken));
+        Assert.NotNull(await registries.IndexAsync("com.example", "base", "Trial", null, TestContext.Current.CancellationToken));
         Assert.Equal("trial", registries.ClientOf("com.example", "base", "trial").Name);
     }
 

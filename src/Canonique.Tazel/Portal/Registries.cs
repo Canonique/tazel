@@ -109,15 +109,17 @@ internal sealed class Registries : IDisposable
     /// <summary>
     /// The index of <paramref name="group"/>:<paramref name="module"/> from <c>vendor/</c>, else from the first registry that
     /// has it, with that registry; from <paramref name="pinned"/> alone when it is given. Null when no registry has the module.
+    /// What is in <c>vendor/</c> came from <paramref name="locked"/>, the registry the lock names for the module.
     /// </summary>
-    public async Task<(ModuleIndex Index, RegistryClient From)?> IndexAsync(string group, string module, string? pinned, CancellationToken cancel)
+    public async Task<(ModuleIndex Index, RegistryClient From)?> IndexAsync(
+        string group, string module, string? pinned, string? locked, CancellationToken cancel)
     {
         List<RegistryClient> asked = pinned is null
             ? [.. AskedOf(group).Select(source => source.Client)]
             : [Named(group, $"{group}:{module} asks for the registry {pinned}", pinned, "")];
         if (_vendor is not null && asked.Count > 0 && await _vendor.IndexAsync(group, module, cancel).ConfigureAwait(false) is var (vendored, _))
         {
-            return (vendored, asked[0]);
+            return (vendored, asked.Find(client => client.Name.Equals(locked, StringComparison.OrdinalIgnoreCase)) ?? asked[0]);
         }
 
         foreach (var client in asked)

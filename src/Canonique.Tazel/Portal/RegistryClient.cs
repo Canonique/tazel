@@ -170,16 +170,25 @@ internal sealed class RegistryClient(
             return await File.ReadAllBytesAsync(cached, cancel).ConfigureAwait(false);
         }
 
-        if (answer.Bytes is { } bytes)
+        if (answer.Bytes is null)
         {
-            // Without its tag first, so that a break between the two never pairs a tag with another index.
-            Directory.CreateDirectory(Path.GetDirectoryName(tag)!);
-            File.Delete(tag);
-            await KeepAsync(cached, bytes, cancel).ConfigureAwait(false);
-            if (answer.ETag is { } etag)
+            // It is gone, for a command that is offline too.
+            if (File.Exists(cached))
             {
-                await File.WriteAllTextAsync(tag, etag, cancel).ConfigureAwait(false);
+                File.Delete(tag);
+                File.Delete(cached);
             }
+
+            return null;
+        }
+
+        // Without its tag first, so that a break between the two never pairs a tag with another index.
+        Directory.CreateDirectory(Path.GetDirectoryName(tag)!);
+        File.Delete(tag);
+        await KeepAsync(cached, answer.Bytes, cancel).ConfigureAwait(false);
+        if (answer.ETag is { } etag)
+        {
+            await File.WriteAllTextAsync(tag, etag, cancel).ConfigureAwait(false);
         }
 
         return answer.Bytes;

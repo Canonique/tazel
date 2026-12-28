@@ -73,17 +73,24 @@ internal static class PortalDependencies
             return unpacked;
         }
 
-        var archive = Path.Combine(mainRoot, ModuleFiles.StateDirectory, "downloads", module.BaseName + ModuleArchive.Extension);
-        await from.CopyAsync(path, file, archive, check: null, cancel).ConfigureAwait(false);
-        if (Directory.Exists(destination))
+        // A name of its own, since another command may fetch the same module.
+        var archive = Path.Combine(mainRoot, ModuleFiles.StateDirectory, "downloads", $"{Guid.NewGuid():N}{ModuleArchive.Extension}");
+        try
         {
-            Directory.Delete(destination, recursive: true);
-        }
+            await from.CopyAsync(path, file, archive, check: null, cancel).ConfigureAwait(false);
+            if (Directory.Exists(destination))
+            {
+                Directory.Delete(destination, recursive: true);
+            }
 
-        var root = ModuleArchive.Unpack(archive, destination);
-        ModuleArchive.WriteMarker(destination, root);
-        File.Delete(archive);
-        return root;
+            var root = ModuleArchive.Unpack(archive, destination);
+            ModuleArchive.WriteMarker(destination, root);
+            return root;
+        }
+        finally
+        {
+            File.Delete(archive);
+        }
     }
 
     /// <summary>
@@ -100,7 +107,7 @@ internal static class PortalDependencies
         var written = false;
         foreach (var file in manifest.Files)
         {
-            var destination = Path.Combine(vendor, RegistryClient.PathOf(path, file));
+            var destination = InVendor(vendor, RegistryClient.PathOf(path, file));
             if (!File.Exists(destination) || Sha256Sums.Sha256(destination) != file.Sha256)
             {
                 await from.CopyAsync(path, file, destination, check: null, cancel).ConfigureAwait(false);
@@ -110,10 +117,18 @@ internal static class PortalDependencies
 
         // A version never changes, so what is read again here is the same.
         var (_, manifestPath, text) = (await from.ManifestAsync(module.Group, module.Module, module.Version, cancel).ConfigureAwait(false))!.Value;
-        await File.WriteAllTextAsync(Path.Combine(vendor, manifestPath), text, cancel).ConfigureAwait(false);
+        await File.WriteAllTextAsync(InVendor(vendor, manifestPath), text, cancel).ConfigureAwait(false);
         var (_, index) = (await from.IndexAsync(module.Group, module.Module, cancel).ConfigureAwait(false))!.Value;
-        await File.WriteAllTextAsync(Path.Combine(vendor, RegistryClient.IndexPath(module.Group, module.Module)), index, cancel).ConfigureAwait(false);
+        await File.WriteAllTextAsync(InVendor(vendor, RegistryClient.IndexPath(module.Group, module.Module)), index, cancel).ConfigureAwait(false);
         return written;
+    }
+
+    // Where path is in vendor/. A project from elsewhere could have a link there, or in its place, and the files would be
+    // written where it leads.
+    private static string InVendor(string vendor, string path)
+    {
+        _ = DirectoryRegistryFiles.Walk("vendor", Path.GetDirectoryName(vendor)!, $"{Path.GetFileName(vendor)}/{path}");
+        return Path.Combine(vendor, path);
     }
 
     // Two archives with the same 16 digits at the front are quickly found, and then one could stand for the other; with 32

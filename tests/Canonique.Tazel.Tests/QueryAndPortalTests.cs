@@ -461,6 +461,42 @@ public sealed class PortalTests
         Assert.Single((await module.LoadAsync()).PortalModules);
     }
 
+    [Fact]
+    public async Task VendorWritesThroughNoLinkAndKeepsTheRegistryOfTheLock()
+    {
+        using var both = new TemporaryModule();
+        RegistryLayout.Push(Path.Combine(both.Root, "second"), "com.example", "base", "1.0.0", Library);
+        System.IO.Directory.CreateDirectory(Path.Combine(both.Root, "first"));
+        both.Write("app/MODULE.csx", TemporaryModule.ModuleFile + """
+
+                dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "base", Version = "1.0.0" }));
+                """)
+            .Write("app/BUILD.csx", "")
+            .Write("app/tazel_registries.txt", "[first]\nURI=../first\nPriority=9\n[second]\nURI=../second\nPriority=8\n[portal-modules]\nEnabled=false\n");
+        string? Registry() => Lock.Lockfile.Read(Path.Combine(both.Root, "app", Lock.Lockfile.FileName)).Modules.Single().Registry;
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var elsewhere = System.IO.Directory.CreateDirectory(Path.Combine(both.Root, "elsewhere")).FullName;
+            System.IO.Directory.CreateDirectory(Path.Combine(both.Root, "app", "vendor"));
+            var link = Path.Combine(both.Root, "app", "vendor", "com.example");
+            System.IO.Directory.CreateSymbolicLink(link, elsewhere);
+            var (refused, said) = await both.TazelAsync("app", "vendor");
+            Assert.True(refused != 0, said);
+            Assert.Contains("is a symbolic link", said, StringComparison.Ordinal);
+            Assert.Empty(System.IO.Directory.EnumerateFileSystemEntries(elsewhere));
+            System.IO.Directory.Delete(link);
+        }
+
+        var (status, output) = await both.TazelAsync("app", "vendor");
+        Assert.True(status == 0, output);
+        Assert.Equal("second", Registry());
+        // Resolved again from vendor/, which does not say where it came from.
+        (status, output) = await both.TazelAsync("app", "update");
+        Assert.True(status == 0, output);
+        Assert.Equal("second", Registry());
+    }
+
     private static void CopyDirectory(string from, string to)
     {
         foreach (var file in System.IO.Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))

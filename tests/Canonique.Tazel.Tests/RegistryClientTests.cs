@@ -197,6 +197,18 @@ public sealed class RegistryClientTests : IDisposable
     }
 
     [Fact]
+    public async Task AFileInThePlaceOfADirectoryIsNoAbsence()
+    {
+        using var client = Client(local: true);
+        await File.WriteAllTextAsync(At("com.file"), "", Cancel);
+        var error = await Assert.ThrowsAsync<ProjectException>(() => client.IndexAsync("com.file", Module, Cancel));
+        Assert.Contains("is a file and not a directory", error.Message, StringComparison.Ordinal);
+        Directory.CreateDirectory(At("com.directory/util/index.json"));
+        error = await Assert.ThrowsAsync<ProjectException>(() => client.IndexAsync("com.directory", Module, Cancel));
+        Assert.Contains("is a directory and not a file", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AFileThatCannotBeReadIsNoAbsence()
     {
         Assert.SkipWhen(Environment.IsPrivilegedProcess, "the rights of a file do not stop this user");
@@ -214,6 +226,19 @@ public sealed class RegistryClientTests : IDisposable
         File.SetUnixFileMode(At(IndexFile), UnixFileMode.None);
         error = await Assert.ThrowsAsync<ProjectException>(() => client.IndexAsync(Group, Module, Cancel));
         Assert.Contains("cannot be read", error.Message, StringComparison.Ordinal);
+
+        // Nor is what lies in a directory that cannot be looked into.
+        var closed = At(Group);
+        File.SetUnixFileMode(closed, UnixFileMode.None);
+        try
+        {
+            error = await Assert.ThrowsAsync<ProjectException>(() => client.IndexAsync(Group, Module, Cancel));
+            Assert.Contains($"{Path.Combine(closed, Module)} cannot be read", error.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.SetUnixFileMode(closed, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
     }
 
     [Fact]
@@ -266,6 +291,12 @@ public sealed class RegistryClientTests : IDisposable
         await again.IndexAsync(Group, Module, Cancel);
         await again.IndexAsync(Group, Module, Cancel);
         Assert.Null(_server.Conditions[^1]);
+
+        // A module that is gone from the registry is gone from the cache.
+        Assert.NotNull(await offline.IndexAsync(Group, Module, Cancel));
+        File.Delete(At(IndexFile));
+        Assert.Null(await again.IndexAsync(Group, Module, Cancel));
+        await Assert.ThrowsAsync<ProjectException>(() => offline.IndexAsync(Group, Module, Cancel));
     }
 
     [Fact]
