@@ -497,6 +497,54 @@ public sealed class PortalTests
         Assert.Equal("second", Registry());
     }
 
+    [Fact]
+    public async Task AVersionThatIsNotVendoredComesFromTheRegistry()
+    {
+        using var both = new TemporaryModule();
+        var registry = Path.Combine(both.Root, "registry");
+        RegistryLayout.Push(registry, "com.example", "base", "1.0.0", Library);
+        both.Write("app/MODULE.csx", TemporaryModule.ModuleFile + """
+
+                dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "base", Version = "1.0.0" }));
+                """)
+            .Write("app/BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"app\", new() { Depends = [\"@base//:lib\"] });")
+            .Write("app/tazel_registries.txt", "[beside]\nURI=../registry\nPriority=50\n[portal-modules]\nEnabled=false\n");
+        var app = Path.Combine(both.Root, "app");
+        var vendor = Path.Combine(app, "vendor");
+        string Version() => Lock.Lockfile.Read(Path.Combine(app, Lock.Lockfile.FileName)).Modules.Single().Version;
+
+        var (status, output) = await both.TazelAsync("app", "vendor");
+        Assert.True(status == 0, output);
+        Assert.Equal("1.0.0", Version());
+        Assert.True(File.Exists(RegistryLayout.ArchivePath(vendor, "com.example", "base", "1.0.0")));
+
+        // The index in vendor/ names 1.1.0 too, and its files are only in the registry.
+        RegistryLayout.Push(registry, "com.example", "base", "1.1.0", Library);
+        File.Copy(Path.Combine(registry, "com.example", "base", "index.json"), Path.Combine(vendor, "com.example", "base", "index.json"), overwrite: true);
+        (status, output) = await both.TazelAsync("app", "update");
+        Assert.True(status == 0, output);
+        Assert.Equal("1.1.0", Version());
+        (status, output) = await both.TazelAsync("app", "fetch");
+        Assert.True(status == 0, output);
+
+        // What a fetch that broke off left behind has no marker, and is unpacked again.
+        var unpacked = System.IO.Directory.GetDirectories(Path.Combine(app, ".tazel", "external"), "*-1.1.0-*").Single();
+        System.IO.Directory.Delete(unpacked, recursive: true);
+        System.IO.Directory.CreateDirectory(unpacked);
+        await File.WriteAllTextAsync(Path.Combine(unpacked, "half"), "", Cancel);
+        (status, output) = await both.TazelAsync("app", "fetch");
+        Assert.True(status == 0, output);
+        Assert.False(File.Exists(Path.Combine(unpacked, "half")));
+
+        using var registries = Portal.Registries.For(app, vendor, offline: false);
+        var error = await Assert.ThrowsAsync<Project.ProjectException>(
+            () => registries.ManifestAsync("com.example", "base", NuGet.Versioning.NuGetVersion.Parse("9.0.0"), "beside", Cancel));
+        Assert.Equal("the registry beside has no version 9.0.0 of com.example:base", error.Message);
+        // Nothing is locked: what vendor/ has counts as from the first registry that is asked.
+        Assert.Equal("beside", (await registries.IndexAsync("com.example", "base", null, null, Cancel))!.Value.From.Name);
+        Assert.Equal("vendor/", (await registries.ManifestAsync("com.example", "base", NuGet.Versioning.NuGetVersion.Parse("1.0.0"), "beside", Cancel)).From.Name);
+    }
+
     private static void CopyDirectory(string from, string to)
     {
         foreach (var file in System.IO.Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
