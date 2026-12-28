@@ -335,6 +335,7 @@ platform: linux-amd64;
 dotnet-settings: [ "GCHeapHardLimit=512M" 'GCSettings.LatencyMode=Interactive' ];
 local-resources: [ "CPU=host-cpus-1" "Memory=48G" ];
 source-digests: false;    # true: a debugger sees that a source has changed
+start-daemon: true;       # only in $TAZEL_HOME/User/tazel_options.txt
 trash-max-age: 30;        # days; only in $TAZEL_HOME/User/tazel_options.txt
 trash-max-size: 10240;    # MiB; only in $TAZEL_HOME/User/tazel_options.txt
 ```
@@ -407,16 +408,31 @@ tazel dotnet what-is CLI
 - `tazel dotnet daemon start|restart|terminate|kill` manages the persistent .NET daemon of this installation and user.
   `terminate` lets the running command finish (waiting up to 60 seconds); `kill` stops immediately.
 
-  A running daemon takes over `build`, `test` and `query`, which then start much faster. Their output and exit status
+  `build`, `test` and `query` run in the daemon, which keeps what the last ones learned of the module in memory, and the first of
+  them starts it. That one takes a little longer, and the next ones start much faster. Their output and exit status
   are the same, Ctrl+C cancels them (the third press does not wait for the daemon), and they see the environment and the
-  directory of the terminal they are typed in. The
-  daemon runs one command at a time; a second one says that it waits. Commands with `--dotnet-settings`, and modules
-  whose `tazel_options.txt` has `dotnet-settings`, run without it, and so does everything else. Tools started by the
-  daemon have its limits (`ulimit`, control group), not those of the terminal.
+  directory of the terminal they are typed in.
+
+  These run in a process of their own, as every other command does:
+
+  - a `query`, or a command in another module, while the daemon is at work. A `build` or `test` of the same module says that it waits.
+  - a command with `--dotnet-settings` or `--io-priority`, and all in a module whose `tazel_options.txt` has `dotnet-settings`.
+  - a command under `sudo` or `nice`: the daemon has the user and the priority it was started with. Its tools have its other limits
+    too (`ulimit`, `umask`, control group), and not those of the terminal.
+
+  The daemon is not started where the variable `CI` is set, since a job runs few commands. `start-daemon: false;` in
+  `$TAZEL_HOME/User/tazel_options.txt` keeps commands from starting it for good:
+
+  ```text
+  tazel options update start-daemon false --user --create
+  ```
+
+  When it does not start, the command says why and runs without it, and none is started until a day later. `tazel doctor` and
+  `tazel log daemon` tell how it is. A daemon of another version of Tazel is replaced, and one whose Tazel is removed ends.
 
   | Variable | Default | |
   | --- | --- | --- |
-  | `TAZEL_DAEMON` | `auto` | `auto` uses a daemon that runs, `start` starts one when there is none, `off` never uses one |
+  | `TAZEL_DAEMON` | `auto` | `auto` is as said above, `start` starts one in CI and against `start-daemon` too, `off` never uses one |
   | `TAZEL_DAEMON_IDLE_MINUTES` | `180` | when an idle daemon ends; `0` is never |
   | `TAZEL_DAEMON_MAX_HEAP` | `2g` | its limit for managed memory |
   | `TAZEL_DAEMON_DIR` | `$TAZEL_HOME/Daemon` | where its socket is; only the user may enter it |
