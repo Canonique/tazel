@@ -1,0 +1,16 @@
+<!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Tazel's internal settings syntax parser and lossless editor. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Canonique.Tazel.INI</AssemblyName>
+    <RootNamespace>Canonique.Tazel.INI</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Canonique.Tazel" />
+    <InternalsVisibleTo Include="Canonique.Tazel.FermeDeCompilation" />
+    <InternalsVisibleTo Include="Canonique.Tazel.Tests" />
+    <InternalsVisibleTo Include="Canonique.Tazel.Fuzz" />
+  </ItemGroup>
+</Project>
