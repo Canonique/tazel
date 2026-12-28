@@ -54,6 +54,8 @@ public sealed class CodeTextTests : IDisposable
     [InlineData("int VAR = 1; // one\n", "int VAR = 1;\n")]
     [InlineData("#define A 1 \\\n  + 2 // one\n", "#define A 1 \\\n  + 2\n")]
     [InlineData("auto s = \"a\\\n// b\"; // one\n", "auto s = \"a\\\n// b\";\n")]
+    [InlineData("#define A 1 /* a\n b */\nint a;\n", "#define A 1\n\nint a;\n")]
+    [InlineData("/* a\n b */ #define A 1\n", "/* c\n d */ #define A 1\n")]
     public void CommentsAndSpacesAtTheEndOfALineAreNoCode(string one, string other) => Assert.Equal(CodeOf(one), CodeOf(other));
 
     [Theory]
@@ -76,6 +78,11 @@ public sealed class CodeTextTests : IDisposable
     [InlineData("int a\\", "int a")]
     [InlineData("int a; // one\n", "int a; // \u2066one\n")]
     [InlineData("#define A \\ \n1\n", "#define A \\\n1\n")]
+    [InlineData("#define A 1 /*\n*/ + 1\n", "#define A 1\n   + 1\n")]
+    [InlineData("#define A \\\n/*\n*/ + 1\n", "#define A \\\n\n   + 1\n")]
+    [InlineData("#define A /* a\n*/ /*\n*/ + 1\n", "#define A /* a\n*/\n   + 1\n")]
+    [InlineData("#define A 1 /*\r\n*/ + 1\r\n", "#define A 1\r\n   + 1\r\n")]
+    [InlineData("int a; /*\n*/ #define A 1\n", "int a;\n   #define A 1\n")]
     public void WhatACompilerMaySeeIsCode(string one, string other) => Assert.NotEqual(CodeOf(one), CodeOf(other));
 
     [Theory]

@@ -246,7 +246,7 @@ internal static class CodeText
         }
 
         var comment = text.Slice(start, length);
-        if (!IsReadByCompilers(comment))
+        if (!IsReadByCompilers(comment) && !JoinsLines(text, start, start + length))
         {
             for (var at = start; at < start + length; at++)
             {
@@ -258,6 +258,26 @@ internal static class CodeText
         }
 
         return start + length;
+    }
+
+    // A comment over a line end joins what stands before and after it to one line, and a directive ends with its line. With
+    // spaces and a line end in its place the text could mean something else, so such a comment stays as it is.
+    private static bool JoinsLines(ReadOnlySpan<byte> text, int start, int end)
+    {
+        if (text[start..end].IndexOf((byte)'\n') < 0)
+        {
+            return false;
+        }
+
+        var after = text[end..];
+        var next = after.IndexOf((byte)'\n');
+        if ((next < 0 ? after : after[..next]).Trim(" \t\r"u8).IsEmpty)
+        {
+            return false;
+        }
+
+        var line = text[..start].LastIndexOf((byte)'\n') + 1;
+        return !text[line..start].Trim(" \t"u8).IsEmpty || (line > 0 && text[..(line - 1)].TrimEnd(" \t\r"u8) is [.., (byte)'\\']);
     }
 
     // Compilers look for "fall through" in comments and warn about /* in one and about text that shows itself in another
