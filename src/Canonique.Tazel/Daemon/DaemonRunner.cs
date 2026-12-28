@@ -31,9 +31,10 @@ internal static class DaemonRunner
     /// daemon, it is of another build, or the command is not for it.
     /// </summary>
     public static async Task<int?> TryRunAsync(
-        string[] arguments, string directory, DaemonConfig config, Stream output, Stream errors, CancellationToken cancel)
+        string[] arguments, string directory, DaemonConfig config, Stream output, Stream errors, CancellationToken cancel,
+        Func<DaemonWish>? wish = null)
     {
-        if (config.Mode == DaemonMode.Off || !IsForDaemon(arguments) || !IsUtf8())
+        if (config.Mode == DaemonMode.Off || !IsForDaemon(arguments) || !IsUtf8() || DaemonStart.IsOnItsOwn())
         {
             return null;
         }
@@ -45,8 +46,27 @@ internal static class DaemonRunner
                 Say(errors, $"the daemon did not start, so this command runs without it: {problem}");
                 return null;
             }
+
+            return await AskAsync(arguments, directory, config, output, errors, cancel).ConfigureAwait(false);
         }
-        else if (!File.Exists(config.SocketPath))
+
+        if (await AskAsync(arguments, directory, config, output, errors, cancel).ConfigureAwait(false) is { } status)
+        {
+            return status;
+        }
+
+        // Asked only now: most commands find a daemon, and what the wish depends on takes time to read.
+        return wish is not null && !cancel.IsCancellationRequested &&
+            await DaemonStart.TryAsync(config, wish(), message => Say(errors, message), cancel).ConfigureAwait(false)
+            ? await AskAsync(arguments, directory, config, output, errors, cancel).ConfigureAwait(false)
+            : null;
+    }
+
+    /// <summary>Asks the daemon that runs to run the command; null when there is none, or it did nothing.</summary>
+    private static async Task<int?> AskAsync(
+        string[] arguments, string directory, DaemonConfig config, Stream output, Stream errors, CancellationToken cancel)
+    {
+        if (!File.Exists(config.SocketPath))
         {
             return null;
         }

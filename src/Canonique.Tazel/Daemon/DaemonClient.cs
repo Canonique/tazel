@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -20,8 +21,12 @@ internal sealed record DaemonActionResult(bool Ok, string Message, int? Pid = nu
 internal static class DaemonClient
 {
     private static readonly TimeSpan PingTimeout = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan TerminateTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>How long starting a daemon may wait for the gate or for the socket to answer.</summary>
+    internal static TimeSpan StartTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long a daemon that was asked to end may take for the command it runs.</summary>
+    internal static TimeSpan TerminateTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
     /// <summary>Returns the live daemon's status if reachable, or <c>null</c> without starting one.</summary>
     public static async Task<DaemonReply?> TryStatusAsync(DaemonConfig config, CancellationToken cancel)
@@ -46,24 +51,110 @@ internal static class DaemonClient
         }
     }
 
+    /// <summary>
+    /// Whether a daemon was started from the files that are installed now. The same version installed again is another build
+    /// to it, and it declines every command. Daemons before 0.9.0 do not say their build, and are of another one.
+    /// </summary>
+    public static bool IsOfThisBuild(DaemonReply reply, DaemonConfig config) =>
+        string.Equals(reply.AssemblyMvid, config.AssemblyMvid, StringComparison.Ordinal) &&
+        string.Equals(reply.Build, config.Build, StringComparison.Ordinal);
+
     /// <summary>Starts the daemon if not already running; replaces a daemon from a different Tazel build.</summary>
-    public static async Task<DaemonActionResult> StartAsync(DaemonConfig config, CancellationToken cancel)
+    public static async Task<DaemonActionResult> StartAsync(DaemonConfig config, CancellationToken cancel) =>
+        await StartAsync(config, waits: true, cancel).ConfigureAwait(false) ??
+        new DaemonActionResult(false, "another command has been starting the daemon for ten seconds");
+
+    /// <summary>
+    /// <see cref="StartAsync(DaemonConfig, CancellationToken)"/>. Only one process starts a daemon at a time, since each would
+    /// remove the socket of the other's. When another one does, this waits for it, or returns nothing at once.
+    /// </summary>
+    public static async Task<DaemonActionResult?> StartAsync(DaemonConfig config, bool waits, CancellationToken cancel)
+    {
+        config.EnsureDirectory();
+        var deadline = DateTimeOffset.UtcNow + StartTimeout;
+        while (true)
+        {
+            using (var gate = TryGate(config))
+            {
+                if (gate is not null)
+                {
+                    return await StartAloneAsync(config, cancel).ConfigureAwait(false);
+                }
+            }
+
+            if (!waits || DateTimeOffset.UtcNow >= deadline)
+            {
+                return null;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50), cancel).ConfigureAwait(false);
+        }
+    }
+
+    // An open file that nobody else may open; the system lets go of it when this process ends, however it ends.
+    internal static FileStream? TryGate(DaemonConfig config)
+    {
+        try
+        {
+            return new FileStream(Path.ChangeExtension(config.SocketPath, ".start"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<DaemonActionResult> StartAloneAsync(DaemonConfig config, CancellationToken cancel)
     {
         var existing = await TryStatusAsync(config, cancel).ConfigureAwait(false);
         if (existing is not null)
         {
-            if (string.Equals(existing.AssemblyMvid, config.AssemblyMvid, StringComparison.Ordinal))
+            if (IsOfThisBuild(existing, config))
             {
                 return new DaemonActionResult(true, $"daemon already running (pid {existing.Pid})", existing.Pid);
             }
 
-            await TerminateAsync(config, cancel).ConfigureAwait(false);
+            var stopped = await TerminateAsync(config, cancel).ConfigureAwait(false);
+            if (!stopped.Ok)
+            {
+                return stopped;
+            }
         }
 
-        config.EnsureDirectory();
         CleanupStale(config);
 
-        var process = SpawnDaemon(config);
+        using var process = SpawnDaemon(config);
+        var isUp = false;
+        try
+        {
+            var result = await UntilUpAsync(config, process, cancel).ConfigureAwait(false);
+            isUp = result.Ok;
+            return result;
+        }
+        finally
+        {
+            // One that comes up after all would take the socket from the next that is started.
+            if (!isUp)
+            {
+                KillQuietly(process);
+            }
+        }
+    }
+
+    private static void KillQuietly(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception)
+        {
+            // It has ended by itself.
+        }
+    }
+
+    private static async Task<DaemonActionResult> UntilUpAsync(DaemonConfig config, Process process, CancellationToken cancel)
+    {
         var deadline = DateTimeOffset.UtcNow + StartTimeout;
         while (DateTimeOffset.UtcNow < deadline)
         {
@@ -76,6 +167,7 @@ internal static class DaemonClient
             var status = await TryStatusAsync(config, cancel).ConfigureAwait(false);
             if (status is not null)
             {
+                DaemonStart.ForgetFailure(config);
                 return new DaemonActionResult(true, $"daemon started (pid {status.Pid})", status.Pid);
             }
 
@@ -124,11 +216,14 @@ internal static class DaemonClient
             // Socket may close immediately as the daemon shuts down.
         }
 
-        var exited = await WaitForExitAsync(existing.Pid, TerminateTimeout, cancel).ConfigureAwait(false);
-        CleanupStale(config);
-        return exited
-            ? new DaemonActionResult(true, $"daemon terminated (pid {existing.Pid})", existing.Pid)
-            : new DaemonActionResult(false, $"daemon (pid {existing.Pid}) did not exit within 60 seconds; use 'tazel dotnet daemon kill'");
+        if (await WaitForExitAsync(existing.Pid, TerminateTimeout, cancel).ConfigureAwait(false))
+        {
+            CleanupStale(config);
+            return new DaemonActionResult(true, $"daemon terminated (pid {existing.Pid})", existing.Pid);
+        }
+
+        // Its record stays: that is how kill finds it.
+        return new DaemonActionResult(false, $"daemon (pid {existing.Pid}) did not exit within 60 seconds; use 'tazel dotnet daemon kill'");
     }
 
     /// <summary>Stops the daemon process immediately.</summary>
@@ -160,6 +255,8 @@ internal static class DaemonClient
     {
         var start = BuildStartInfo(config);
         start.UseShellExecute = false;
+        // Not the directory of this command, which the daemon would keep from being removed on Windows.
+        start.WorkingDirectory = config.DirectoryPath;
         start.CreateNoWindow = true;
         // Pipes that end with this process, not its own streams: the .NET runtime keeps copies of what it was started
         // with before any code of the daemon runs, and a reader of this command's output would wait for the daemon.
@@ -192,7 +289,8 @@ internal static class DaemonClient
 
     private static readonly JsonSerializerOptions MetadataJsonOptions = new(JsonSerializerDefaults.Web);
 
-    private static int? ReadMetadataPid(DaemonConfig config)
+    /// <summary>The process that the daemon's record names, if there is a record.</summary>
+    internal static int? ReadMetadataPid(DaemonConfig config)
     {
         if (!File.Exists(config.MetadataPath))
         {

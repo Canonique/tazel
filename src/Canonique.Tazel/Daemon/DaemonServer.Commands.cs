@@ -43,6 +43,7 @@ internal sealed class DaemonDeclinedException : Exception
 internal sealed partial class DaemonServer
 {
     private readonly SemaphoreSlim _turn = new(1, 1);
+    private volatile string? _activeModule;
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks",
         Justification = "The watch is awaited in finally, before what it uses is disposed.")]
@@ -67,8 +68,17 @@ internal sealed partial class DaemonServer
         var watch = WatchClientAsync(client, cancel, ended.Token);
         try
         {
+            var module = Project.ModuleFiles.RootOf(request.Directory) ?? request.Directory;
             if (!await _turn.WaitAsync(0, CancellationToken.None).ConfigureAwait(false))
             {
+                // Without a daemon only commands that write the same .tazel/ wait for each other. The others go on in their
+                // own process, so that nobody waits for the tests of another project.
+                if (module != _activeModule || request.Arguments.Contains("query"))
+                {
+                    Send(client, gate, DaemonFrameKind.Declined, []);
+                    return;
+                }
+
                 Send(client, gate, DaemonFrameKind.Waiting, []);
                 using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token, ending);
                 try
@@ -90,6 +100,7 @@ internal sealed partial class DaemonServer
                     return;
                 }
 
+                _activeModule = module;
                 ActiveCommand = "tazel " + string.Join(' ', request.Arguments);
                 await ExecuteAsync(client, gate, request, cancel.Token).ConfigureAwait(false);
             }

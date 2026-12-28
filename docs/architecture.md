@@ -79,6 +79,9 @@ For every other command, and when no daemon runs or the daemon does not take the
 its own place. That is Tazel itself, the .NET program, in the same directory. On Windows, `tazel.exe` is the .NET program and
 talks to the daemon itself.
 
+The client in C never starts the daemon. `tazel-net` does, in `DaemonStart`, after it found none: whether a command may start one
+depends on the user's options, and only C# reads them. A file that one process has open keeps two commands from starting one each.
+
 `DaemonRunRequest` describes the request and `DaemonFrames` the answer. A client and a daemon of different builds do not work
 together: both compare the size, the time and the header of `tazel.dll`, and the daemon declines when they differ.
 

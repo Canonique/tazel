@@ -36,6 +36,18 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
     public Task<int> RunAsync(Command command, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(command);
+        Network.IsForbidden = command switch
+        {
+            BuildCommand build => build.Flags.Offline,
+            TestCommand test => test.Flags.Offline,
+            CoverageCommand coverage => coverage.Flags.Offline,
+            DistCommand dist => dist.Flags.Offline,
+            RunCommand run => run.Flags.Offline,
+            FetchCommand fetch => fetch.Offline,
+            ModulesCommand modules => modules.Offline,
+            UpdateCommand update => update.Offline,
+            _ => false,
+        };
         return command switch
         {
             BuildCommand build => ThenCollectTrash(BuildAsync(build.Labels, build.Flags, BuildKind.Build, null, cancel)),

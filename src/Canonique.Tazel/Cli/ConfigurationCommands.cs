@@ -80,6 +80,9 @@ internal sealed class ConfigurationCommands(Reporter reporter, string workingDir
         new("source-digests", "true or false", "false",
             "Whether Clang writes a digest of each source into debug information. A debugger sees by it that a source is not " +
             "the one of the program. With it, an edited comment compiles every file that reads it again. GCC writes none."),
+        new("start-daemon", "true or false", "true",
+            "Whether build, test and query start the daemon when none runs. One that runs is used all the same; TAZEL_DAEMON=off " +
+            "keeps a command from that. Only the user's own tazel_options.txt may set it."),
     ];
 
     public int Options(OptionsCommand command) => command.Action switch

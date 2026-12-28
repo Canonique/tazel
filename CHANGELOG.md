@@ -20,6 +20,16 @@
   `<group>/<name>/<group>.<name>-manifest.json` and the `.sha256sums` files.
 - **`vendor/` has that layout too.** Run `tazel vendor` again and remove the archives that lie in it directly; Tazel does not look at
   them any more.
+- **`--offline` and `--frozen` keep to it.** `build`, `run`, `test`, `coverage` and `dist` took them and asked registries all the same,
+  and `tazel fetch --offline` said that all was well without looking. Nothing goes over a network now, the remote cache and the
+  executor are left out, and what is missing is named. `--frozen` in CI with a remote cache becomes `--locked`.
+- **The daemon starts by itself.** The first `build`, `test` or `query` starts it and says so once. On a laptop a build with nothing
+  to do took 18 ms instead of 494, and the one that started the daemon 708. It is not started in CI, and
+  `tazel options update start-daemon false --user --create` turns that off. With it:
+  - A command in another module, or a `query`, no longer waits for the one the daemon runs; it runs by itself.
+  - `sudo tazel` and `nice tazel` do not use the daemon, which has another user or priority.
+  - `--io-priority` no longer holds for the commands after it in the daemon.
+  - The same version of Tazel installed again gets a new daemon. The old one declined every command until it was idle for three hours.
 
 ## 0.8.6 - 2026-12-28
 

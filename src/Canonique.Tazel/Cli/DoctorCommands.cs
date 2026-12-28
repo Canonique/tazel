@@ -80,6 +80,8 @@ internal sealed class DoctorCommands(Reporter reporter, Version tazelVersion)
         var status = await DaemonClient.TryStatusAsync(config, cancel).ConfigureAwait(false);
         return status is not null
             ? [".NET Daemon", "running", $"pid {status.Pid}, uptime {status.UptimeSeconds}s, socket {config.SocketPath}"]
-            : [".NET Daemon", "stopped", "start with 'tazel dotnet daemon start' (optional)"];
+            : [".NET Daemon", "stopped", DaemonStart.FailedAt(config) is { } failed
+                ? $"it did not start at {failed.ToLocalTime():yyyy-MM-dd HH:mm}; 'tazel dotnet daemon start' tries again and says why"
+                : "the next build, test or query starts it"];
     }
 }

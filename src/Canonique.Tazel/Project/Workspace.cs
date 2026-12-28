@@ -197,7 +197,7 @@ internal sealed class Workspace
         }
 
         await workspace.LoadDependenciesAsync(main, tazelVersion).ConfigureAwait(false);
-        await workspace.LoadPortalModulesAsync(tazelVersion, offline: false).ConfigureAwait(false);
+        await workspace.LoadPortalModulesAsync(tazelVersion).ConfigureAwait(false);
         foreach (var module in workspace.External.Values)
         {
             await workspace.LoadPackagesAsync(module, build, status ?? (_ => { })).ConfigureAwait(false);
@@ -400,7 +400,7 @@ internal sealed class Workspace
     public List<ResolvedModule> PortalModules { get; } = [];
 
     /// <summary>Resolves the modules of Tazel Portal Modules, then fetches and loads each.</summary>
-    private async Task LoadPortalModulesAsync(Version tazelVersion, bool offline)
+    private async Task LoadPortalModulesAsync(Version tazelVersion)
     {
         if (PortalRequests.Count == 0)
         {
@@ -408,7 +408,7 @@ internal sealed class Workspace
         }
 
         using var registries = Portal.Registries.For(
-            Main.Root, System.IO.Path.Combine(Main.Root, PortalDependencies.VendorDirectory), offline);
+            Main.Root, System.IO.Path.Combine(Main.Root, PortalDependencies.VendorDirectory), Network.IsForbidden);
         var document = await LockedOrResolvedAsync(tazelVersion, registries, System.Threading.CancellationToken.None).ConfigureAwait(false);
         foreach (var module in PortalOf(document))
         {
@@ -460,7 +460,7 @@ internal sealed class Workspace
         }
 
         var main = workspace.Main;
-        using var registries = Portal.Registries.For(main.Root, Path.Combine(main.Root, PortalDependencies.VendorDirectory), offline: false);
+        using var registries = Portal.Registries.For(main.Root, Path.Combine(main.Root, PortalDependencies.VendorDirectory), Network.IsForbidden);
         var document = await workspace.LockedOrResolvedAsync(tazelVersion, registries, System.Threading.CancellationToken.None)
             .ConfigureAwait(false);
         var pending = workspace.PortalOf(document).ToDictionary(module => module.Repository, StringComparer.Ordinal);

@@ -309,12 +309,6 @@ internal sealed partial class Commands
             }
         }
 
-        if (command.Offline || command.Frozen)
-        {
-            reporter.Success("offline fetch check passed (no network requests made)");
-            return 0;
-        }
-
         var (options, _) = TazelOptionsFile.Effective(workingDirectory);
         var platform = options.Platform ?? Host.Platform;
         var build = new BuildContext(BuildMode.Debug, platform);
@@ -340,9 +334,11 @@ internal sealed partial class Commands
     private static string Fetched(Workspace workspace)
     {
         var plugins = workspace.PluginsOf.Values.Sum(list => list.Count);
-        return $"fetched {workspace.External.Count} module{(workspace.External.Count == 1 ? "" : "s")} " +
-            $"({workspace.PortalModules.Count} of Tazel Portal Modules) and {plugins} plugin{(plugins == 1 ? "" : "s")}";
+        var done = Network.IsForbidden ? "found, without a network," : "fetched";
+        return $"{done} {Counted(workspace.External.Count, "module")} ({workspace.PortalModules.Count} of Tazel Portal Modules) and {Counted(plugins, "plugin")}";
     }
+
+    private static string Counted(int number, string noun) => number == 1 ? $"1 {noun}" : $"{number} {noun}s";
 
     private async Task<int> VendorAsync(CancellationToken cancel)
     {

@@ -181,6 +181,14 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
     }
 
     [Fact]
+    public async Task ACommandWithAnotherPriorityKeepsIt()
+    {
+        await ServeAsync((_, _, _, _, _) => Task.FromResult(0));
+        Assert.Equal(0, (await RunAsync(["build"])).Status);
+        Assert.Equal(LeftToTazel, (await RunAsync(["-n", "5", _tazel, "build"], program: "nice")).Status);
+    }
+
+    [Fact]
     public async Task SoIsWhatTheDaemonDoesNotTake()
     {
         Assert.Equal(LeftToTazel, (await RunAsync(["build"])).Status); // There is none.

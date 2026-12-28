@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Archive;
 using Canonique.Tazel.Driver;
+using Canonique.Tazel.Project;
 
 namespace Canonique.Tazel.MicroVM;
 
@@ -195,6 +196,7 @@ internal sealed record MicroVMFiles(string Kernel, string Initramfs, string Moni
 
     private static async Task<string> DownloadAsync(string url, string path, HttpMessageHandler? network, CancellationToken cancel)
     {
+        Network.Check($"the MicroVM's image {url}");
         using var http = network is null ? new HttpClient() : new HttpClient(network, disposeHandler: false);
         http.Timeout = TimeSpan.FromMinutes(10);
         using var response = await http.GetAsync(new Uri(url), HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);

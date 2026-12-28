@@ -81,11 +81,31 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
             }
 
             stop.Dispose();
-            DeleteIfExists(config.SocketPath);
-            DeleteIfExists(config.MetadataPath);
+            RemoveOwnFiles();
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// Removes the socket and the record, unless a command has started or is starting the next daemon, whose files they are then.
+    /// Who starts one holds the gate, and removes what is left by itself.
+    /// </summary>
+    private void RemoveOwnFiles()
+    {
+        try
+        {
+            using var gate = DaemonClient.TryGate(config);
+            if (gate is not null && (DaemonClient.ReadMetadataPid(config) is not { } pid || pid == Environment.ProcessId))
+            {
+                DeleteIfExists(config.SocketPath);
+                DeleteIfExists(config.MetadataPath);
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // The directory was taken away; the next start cleans up.
+        }
     }
 
     internal static TimeSpan ClientTimeout { get; set; } = TimeSpan.FromSeconds(5);
@@ -150,7 +170,8 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
             config.MaxHeapBytes,
             uptime,
             ActiveCommand,
-            message);
+            message,
+            config.Build);
     }
 
     private async Task MonitorLifetimeAsync(CancellationTokenSource stop)
