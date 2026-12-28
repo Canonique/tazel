@@ -97,7 +97,7 @@ A misspelt command, option or value gets a hint that keeps how it was written: `
 | `--jobs <n>` | build, run, test | how many actions run at once |
 | `--io-priority normal\|low\|idle` | build, run, test, coverage | the I/O priority of Tazel and of the compilers, linkers and tests it starts, in place of Bazel's Linux-only `--io_nice_level`: on Linux `ioprio_set` (`low` is best-effort 7, `idle` the idle class) on every thread of Tazel, which a program inherits from the thread that starts it; on macOS `setiopolicy_np` (utility, throttled); on Windows the priority class (below normal, idle), which a child inherits. Where it cannot be set, the build says why and goes on |
 | `--local-resources Name=Value[,...]` | build, run, test, coverage, dump | what local actions may use at once, read as `--dotnet-settings` is (`=`, `:` or whitespace before it, comma-separated, may repeat, `\,` for a comma, the last of a name winning, after `local-resources` of `tazel_options.txt`). Names are case-sensitive: `CPU`, `Memory`, or a resource a target declares (`GPU`, `License.IntelCompiler`). A value is a number (a size with `B`, `K`, `M`, `G` or `T` for `Memory`), or `host-cpus`, `host-cores` (physical) or `host-ram`, optionally followed by `-<number>` or `*<number>`, rounded down; less than 1 is an error. These read what Tazel is given: the cgroup quota on Linux, the Job Object limit on Windows. Defaults: `CPU=host-cpus`, `Memory=host-ram*0.67`; a resource not given is unlimited. Each local action takes one `CPU`, so no more than `CPU` actions run at once, and `--jobs` still caps them. A test takes what its `Resources` declares (one `CPU` by default) and starts only when all of it is free; a test that needs more than a whole limit is an error before anything is built. `tazel dump --executor` shows each limit and where it came from |
-| `--working-set <path>[,...]` | build, run, test, coverage | what you work on: paths below the module root, or `auto` for the packages the command asks for. Focus Celeste then keeps only the part of the graph in memory that edits there can change. It may be repeated, after `working-set` of `tazel_options.txt`; an empty value (`--working-set=`) takes back everything before it. No effect yet: no graph is kept in memory between commands until the daemon does so |
+| `--working-set <path>[,...]` | build, run, test, coverage | what you work on: paths below the module root, or `auto` for the packages the command asks for. Focus Celeste then keeps only the part of the graph in memory that edits there can change. It may be repeated, after `working-set` of `tazel_options.txt`; an empty value (`--working-set=`) takes back everything before it. No effect yet: the daemon keeps the whole graph in memory |
 | `--working-set-strict` | build, run, test, coverage | with `--working-set`: an edit outside it that the pruned part depends on fails the build instead of loading the graph again |
 | `--source-digests`, `--nosource-digests` | build, run, test, coverage | whether Clang writes a digest of each source into debug information, after `source-digests` of `tazel_options.txt`; default: no. A debugger sees by it that a source is not the one of the program, and with it an edited comment compiles its files again. Where Clang cannot leave it out, which Tazel tries once, it stays. GCC writes none |
 | `--cpu-load-scheduling` | build, run, test, coverage | a local action starts when the machine's measured processor load leaves room for it under `CPU` of `--local-resources`: the busy processors averaged over five seconds, sampled four times a second, plus the actions started in the last second, which the load does not show yet. With nothing running, one always starts. Measured on Linux (`/proc/stat`) and Windows; elsewhere the build says it does nothing. `--jobs` still caps the count |
@@ -112,7 +112,7 @@ A misspelt command, option or value gets a hint that keeps how it was written: `
 | `--linker-options <option>` | build, run, test | every link |
 | `--zig-compiler-options <option>` | build, run, test | every zig command |
 | `--//pkg:name=value`, `--//pkg:name:value`, `--//pkg:name`, `--no//pkg:name`, `--@dep//pkg:name=value` | build, run, test, coverage, cquery, aquery, ide, toolchain which | build setting declared in a `BUILD.csx` ([Project files](project-files.md#build-settings)); never takes a whitespace-separated value |
-| `--remote-cache <url>` | build, run, test, coverage | the remote cache of this command, in place of `MODULE.csx`'s ([Remote cache](remote-cache.md#command-line)) |
+| `--remote-cache <url>` | build, run, test, coverage | the remote cache of this command, in place of `MODULE.csx`'s ([Remote cache](remote-cache.md)) |
 | `--remote-executor <url>` | build, run, test, coverage | the REAPI executor of this command, in place of `MODULE.csx`'s |
 | `--noremote` | build, run, test, coverage | neither a remote cache nor a remote executor |
 | `--remote-download-outputs all\|toplevel` | build, run, test, coverage | which outputs of remote actions come to this machine; `toplevel` is the default |
@@ -369,9 +369,10 @@ tazel envs validate [--user | --project | --local]
 `validate` reads each layer, or the one a flag names, and runs nothing. `get` prints the value that holds and the file
 it came from. `update` replaces the value where it stands, or adds the entry, and keeps the rest of the file,
 comments too; it writes beside the file and moves it into place under a lock, needs `--create` for a file that is not
-there, and leaves an option set inside `.if` or in an included file for you to edit. This Tazel has no MicroVM to start, so with `sandboxing-with-microvm: true` it refuses every
-command that would run what a project brings (`build`, `run`, `test`, `package`, `custom`) rather than run it on this
-machine.
+there, and leaves an option set inside `.if` or in an included file for you to edit.
+
+With `sandboxing-with-microvm: true`, `tazel custom` runs in the [MicroVM](microvm.md). The other commands that would run what a
+project brings, such as `build`, `run`, `test` and `package`, cannot do so yet, and stop rather than run it on this machine.
 
 ## The .NET runtime of Tazel
 
@@ -594,7 +595,7 @@ llvm-profdata and llvm-cov are taken beside clang, else from PATH. Zig tests run
 A dependency `Module.From(new() { Group, Name, Version, Alias })` comes from Tazel Portal Modules, at
 `https://modules.tazel.net` or the address in `TAZEL_PORTAL_MODULES_URL`. Its `Version` is a NuGet version or range
 ([Project files](project-files.md)). The Z3 resolver is the only one: it reads the manifest of every module the
-requests reach, `$group/$module/$group.$module-manifest.json`, and chooses as few modules as possible, then the highest
+requests reach, `<group>/<name>/versions/<version>/manifest.json`, and chooses as few modules as possible, then the highest
 version of each in `group:module` order, among the versions every request and every chosen version's dependencies
 allow; a yanked version takes part only when `LOCK.sqlite3` already holds it. A build uses `LOCK.sqlite3` as it is
 while it matches `MODULE.csx`, reading no manifest; otherwise it resolves and writes it, with the SHA-256 of each

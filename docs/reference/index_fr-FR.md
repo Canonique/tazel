@@ -1,3 +1,4 @@
+<!-- translation-of: index.md sha256:25a69d08432913237e729e9991b6eb1af35f5606f24211630f18a93bd534876f -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
 

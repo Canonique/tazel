@@ -58,7 +58,7 @@ dotnet run -c Release --project benchmarks/Canonique.Tazel.Benchmarks -- --filte
 
 | Workflow | What it runs |
 | --- | --- |
-| `ci.yml` | build and tests on Ubuntu 26.04 (with Zig) and Windows Server 2025, the coverage of Linux and Windows to Codecov (`codecov.yml`: 95 %), DocFX |
+| `ci.yml` | build and tests on Ubuntu 26.04 (with Zig) and Windows Server 2025, the coverage of Linux and Windows to Codecov (`codecov.yml`: 95 %), DocFX, and whether the translations of the documentation are up to date |
 | `macos.yml` | build and tests on macOS every night when `main` got commits, and whether an archive for macOS starts |
 | `release.yml` | the archives of a release for Linux, Windows and macOS, all built on Linux, and the NuGet packages |
 | `fuzzing.yml` | each fuzz target for one minute on a pull request and thirty minutes every night |
@@ -70,3 +70,15 @@ What several of them do is in `.github/actions`: `dotnet` sets up the .NET SDK, 
 tests need on each system. A workflow takes one with `uses: $/.github/actions/<name>`, at its own commit.
 
 Renovate proposes updates of the NuGet packages, the tools and the actions once a week, a week after their release.
+
+## Translations
+
+Every document has a French translation beside it: `README.fr.md`, and `docs/<name>_fr-FR.md`. English is the original. The first line of a
+translation has the SHA-256 of the English text it translates, and CI fails when a document has no translation or changed since:
+
+```sh
+python3 helpers/check-translations.py --language fr-FR
+python3 helpers/check-translations.py --language fr-FR --stamp docs/development_fr-FR.md
+```
+
+Change the translation together with the English document, and then write the new hash with `--stamp`.

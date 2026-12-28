@@ -1,3 +1,4 @@
+<!-- translation-of: commands.md sha256:cb3d5060da08713bc6641decaf93ff7e667760547caf9bc9ba7eaae9fdcd5e49 -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
 
@@ -98,7 +99,7 @@ avant `--`. Une commande, une option ou une valeur mal écrite reçoit une sugge
 | `--jobs <n>` | build, run, test | combien d'actions s'exécutent à la fois |
 | `--io-priority normal\|low\|idle` | build, run, test, coverage | la priorité d'entrée-sortie de Tazel et des compilateurs, éditeurs de liens et tests qu'il lance, à la place du `--io_nice_level` de Bazel, réservé à Linux : sous Linux `ioprio_set` (`low` est « best-effort » 7, `idle` la classe « idle ») sur chaque thread de Tazel, dont hérite un programme ; sous macOS `setiopolicy_np` (utility, throttled) ; sous Windows la classe de priorité (inférieure à la normale, inactive), dont hérite un processus enfant. Là où elle ne peut pas être réglée, le build dit pourquoi et continue |
 | `--local-resources Name=Value[,...]` | build, run, test, coverage, dump | ce que les actions locales peuvent utiliser à la fois, lu comme `--dotnet-settings` (`=`, `:` ou une espace avant, séparé par des virgules, répétable, `\,` pour une virgule, le dernier d'un nom l'emportant, après `local-resources` de `tazel_options.txt`). Les noms respectent la casse : `CPU`, `Memory`, ou une ressource qu'une cible déclare (`GPU`, `License.IntelCompiler`). Une valeur est un nombre (une taille avec `B`, `K`, `M`, `G` ou `T` pour `Memory`), ou `host-cpus`, `host-cores` (physiques) ou `host-ram`, suivi au besoin de `-<number>` ou `*<number>`, arrondi vers le bas ; moins de 1 est une erreur. Ces noms lisent ce que Tazel reçoit : le quota du cgroup sous Linux, la limite du Job Object sous Windows. Par défaut : `CPU=host-cpus`, `Memory=host-ram*0.67` ; une ressource non donnée est illimitée. Chaque action locale prend un `CPU` ; il ne s'exécute donc pas plus de `CPU` actions à la fois, et `--jobs` les plafonne toujours. Un test prend ce que déclarent ses `Resources` (un `CPU` par défaut) et ne démarre que lorsque tout est libre ; un test qui demande plus qu'une limite entière est une erreur avant toute construction. `tazel dump --executor` montre chaque limite et son origine |
-| `--working-set <path>[,...]` | build, run, test, coverage | ce sur quoi vous travaillez : des chemins sous la racine du module, ou `auto` pour les paquets que demande la commande. Focus Celeste ne garde alors en mémoire que la partie du graphe que des modifications à cet endroit peuvent changer. Répétable, après `working-set` de `tazel_options.txt` ; une valeur vide (`--working-set=`) annule tout ce qui précède. Sans effet pour l'instant : aucun graphe n'est gardé en mémoire entre les commandes tant que le daemon ne le fait pas |
+| `--working-set <path>[,...]` | build, run, test, coverage | ce sur quoi vous travaillez : des chemins sous la racine du module, ou `auto` pour les paquets que demande la commande. Focus Celeste ne garde alors en mémoire que la partie du graphe que des modifications à cet endroit peuvent changer. Répétable, après `working-set` de `tazel_options.txt` ; une valeur vide (`--working-set=`) annule tout ce qui précède. Sans effet pour l'instant : le daemon garde tout le graphe en mémoire |
 | `--working-set-strict` | build, run, test, coverage | avec `--working-set` : une modification en dehors, dont dépend la partie retirée, fait échouer le build au lieu de charger de nouveau le graphe |
 | `--source-digests`, `--nosource-digests` | build, run, test, coverage | si Clang écrit une empreinte de chaque source dans les informations de débogage, après `source-digests` de `tazel_options.txt` ; par défaut : non. Un débogueur voit par elle qu'une source n'est pas celle du programme, et avec elle un commentaire modifié fait recompiler ses fichiers. Là où Clang ne peut pas l'omettre, ce que Tazel essaie une fois, elle reste. GCC n'en écrit pas |
 | `--cpu-load-scheduling` | build, run, test, coverage | une action locale démarre quand la charge mesurée des processeurs lui laisse de la place sous le `CPU` de `--local-resources` : les processeurs occupés en moyenne sur cinq secondes, relevés quatre fois par seconde, plus les actions démarrées pendant la dernière seconde, que la charge ne montre pas encore. Quand rien ne s'exécute, une action démarre toujours. Mesurée sous Linux (`/proc/stat`) et Windows ; ailleurs, le build dit qu'elle ne fait rien. `--jobs` plafonne toujours le nombre |
@@ -337,6 +338,7 @@ platform: linux-amd64;
 dotnet-settings: [ "GCHeapHardLimit=512M" 'GCSettings.LatencyMode=Interactive' ];
 local-resources: [ "CPU=host-cpus-1" "Memory=48G" ];
 source-digests: false;    # true: a debugger sees that a source has changed
+start-daemon: true;       # only in $TAZEL_HOME/User/tazel_options.txt
 trash-max-age: 30;        # days; only in $TAZEL_HOME/User/tazel_options.txt
 trash-max-size: 10240;    # MiB; only in $TAZEL_HOME/User/tazel_options.txt
 ```
@@ -413,15 +415,31 @@ tazel dotnet what-is CLI
 - `tazel dotnet daemon start|restart|terminate|kill` gère le daemon .NET persistant de cette installation et de cet utilisateur.
   `terminate` laisse finir la commande en cours (en attendant jusqu'à 60 secondes) ; `kill` arrête immédiatement.
 
-  Un daemon qui tourne prend en charge `build`, `test` et `query`, qui démarrent alors bien plus vite. Leur sortie et leur code de sortie
-  sont les mêmes, Ctrl+C les annule (le troisième appui n'attend pas le daemon), et elles voient l'environnement et le répertoire du
-  terminal où elles sont tapées. Le daemon exécute une commande à la fois ; une deuxième dit qu'elle attend. Les commandes avec
-  `--dotnet-settings`, et les modules dont le `tazel_options.txt` a `dotnet-settings`, s'exécutent sans lui, comme tout le reste. Les
-  outils que lance le daemon ont ses limites (`ulimit`, groupe de contrôle), et non celles du terminal.
+  `build`, `test` et `query` s'exécutent dans le daemon, qui garde en mémoire ce que les dernières ont appris du module, et la première d'entre
+  elles le démarre. Celle-là prend un peu plus de temps, et les suivantes démarrent bien plus vite. Leur sortie et leur code de sortie sont les
+  mêmes, Ctrl+C les annule (le troisième appui n'attend pas le daemon), et elles voient l'environnement et le répertoire du terminal où elles sont
+  tapées.
+
+  S'exécutent dans un processus à elles, comme toutes les autres commandes :
+
+  - une `query`, ou une commande dans un autre module, pendant que le daemon travaille. Un `build` ou un `test` du même module dit qu'il attend.
+  - une commande avec `--dotnet-settings` ou `--io-priority`, et toutes dans un module dont le `tazel_options.txt` a `dotnet-settings`.
+  - une commande sous `sudo` ou `nice` : le daemon a l'utilisateur et la priorité avec lesquels il a été démarré. Ses outils ont aussi ses autres
+    limites (`ulimit`, `umask`, groupe de contrôle), et non celles du terminal.
+
+  Le daemon n'est pas démarré là où la variable `CI` vaut autre chose que `0` ou `false`, car une tâche y lance peu de commandes. `start-daemon: false;` dans
+  `$TAZEL_HOME/User/tazel_options.txt` empêche durablement les commandes de le démarrer :
+
+  ```text
+  tazel options update start-daemon false --user --create
+  ```
+
+  Quand il ne démarre pas, la commande dit pourquoi et s'exécute sans lui, et aucun n'est démarré avant le lendemain. `tazel doctor` et
+  `tazel log daemon` disent où il en est. Un daemon d'une autre version de Tazel est remplacé, et celui dont le Tazel est supprimé se termine.
 
   | Variable | Défaut | |
   | --- | --- | --- |
-  | `TAZEL_DAEMON` | `auto` | `auto` utilise un daemon qui tourne, `start` en démarre un quand il n'y en a pas, `off` n'en utilise jamais |
+  | `TAZEL_DAEMON` | `auto` | `auto` est comme dit ci-dessus, `start` en démarre un en CI aussi et malgré `start-daemon`, `off` n'en utilise jamais |
   | `TAZEL_DAEMON_IDLE_MINUTES` | `180` | quand se termine un daemon inactif ; `0` veut dire jamais |
   | `TAZEL_DAEMON_MAX_HEAP` | `2g` | sa limite de mémoire gérée |
   | `TAZEL_DAEMON_DIR` | `$TAZEL_HOME/Daemon` | où se trouve son socket ; seul l'utilisateur peut y entrer |
