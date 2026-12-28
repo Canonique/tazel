@@ -481,6 +481,24 @@ public sealed class PortalTests
         (status, output) = await module.TazelAsync(".", "vendor");
         Assert.True(status == 0, output);
         Assert.Equal(locked, Archive.Sha256Sums.Sha256(Path.Combine(module.Root, "vendor", Name)));
+
+        // The sum beside an archive that is right is written again when it is gone or wrong.
+        var sums = Path.Combine(module.Root, "vendor", Name + ".sha256sums");
+        if (vendored)
+        {
+            await File.WriteAllTextAsync(sums, $"{new string('0', 64)}  {Name}\n", Cancel);
+        }
+        else
+        {
+            File.Delete(sums);
+        }
+
+        error = await Assert.ThrowsAsync<Project.ProjectException>(() => module.LoadAsync());
+        Assert.Contains("run tazel vendor again", error.Message, StringComparison.Ordinal);
+        (status, output) = await module.TazelAsync(".", "vendor");
+        Assert.True(status == 0, output);
+        Assert.Equal(rightSums, await File.ReadAllTextAsync(sums, Cancel));
+        Assert.Single((await module.LoadAsync()).PortalModules);
     }
 
     [Fact]
