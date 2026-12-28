@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+## 0.8.6 - 2026-12-28
+
 - **Security: an archive of a module has to be the one `LOCK.sqlite3` names.** Tazel wrote its SHA-256 into the lock and compared a
   download only with the `.sha256sums` of the same registry, or of `vendor/`, so a version that was replaced after it had been locked
   was built without a word. It is an error now that names both digests. `tazel vendor` replaces an archive that is not the locked one.

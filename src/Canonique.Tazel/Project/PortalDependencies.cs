@@ -122,6 +122,8 @@ internal static class PortalDependencies
             sha256 => module.CheckLocked(sha256, $"the registry {client.Name}"), cancel);
     }
 
+    // Two archives with the same 16 digits at the front are quickly found, and then one could stand for the other; with 32
+    // they are not, and the paths stay short enough for Windows.
     private static string DestinationOf(string mainRoot, ResolvedModule module, string sha256) =>
-        Path.Combine(mainRoot, ModuleFiles.StateDirectory, "external", $"{module.BaseName}-{sha256[..16]}");
+        Path.Combine(mainRoot, ModuleFiles.StateDirectory, "external", $"{module.BaseName}-{sha256[..32]}");
 }
