@@ -661,8 +661,8 @@ new form.
 - What is missing is an error that names it. A build in CI that must not change the lock, and does use a remote cache, takes
   `--locked`.
 
-`tazel fetch` gets everything that is needed, and `tazel fetch --offline` says whether it is there. What a program does that `run` or
-`test` starts is not Tazel's to say; the sandbox decides that.
+`tazel fetch` gets the modules and plugins, and `tazel fetch --offline` says whether they are there. `tazel toolchain fetch` gets the
+toolchain archives. What a program does that `run` or `test` starts is not Tazel's to say; the sandbox decides that.
 
 ## tazel_envs.txt
 

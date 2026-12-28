@@ -828,6 +828,19 @@ internal static class CommandMakers
         }
     }
 
+    /// <summary>Whether the command keeps off every network; a remote that is asked for beside that is a mistake.</summary>
+    private static bool IsOffline(ScannedCommand scanned)
+    {
+        if (!scanned.Has("offline") && !scanned.Has("frozen"))
+        {
+            return false;
+        }
+
+        return Array.Find(["remote-cache", "remote-executor", "remote-required"], scanned.Has) is { } remote
+            ? throw new CommandLineException($"--{(scanned.Has("offline") ? "offline" : "frozen")} cannot be used with --{remote}, which needs a network")
+            : true;
+    }
+
     private static BuildFlags Flags(ScannedCommand scanned)
     {
         int? jobs = null;
@@ -856,11 +869,7 @@ internal static class CommandMakers
             throw new CommandLineException("--noremote cannot be used with --remote-required, which needs a remote executor");
         }
 
-        var offline = scanned.Has("offline") || scanned.Has("frozen");
-        if (offline && Array.Find(["remote-cache", "remote-executor", "remote-required"], scanned.Has) is { } remote)
-        {
-            throw new CommandLineException($"--{(scanned.Has("offline") ? "offline" : "frozen")} cannot be used with --{remote}, which needs a network");
-        }
+        var offline = IsOffline(scanned);
 
         var test = TestOptionsOf(scanned);
         var resources = LocalResourcesOf(scanned);
