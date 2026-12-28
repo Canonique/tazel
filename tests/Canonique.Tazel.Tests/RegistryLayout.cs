@@ -18,6 +18,8 @@ internal static class RegistryLayout
     public static string ArchivePath(string registry, string group, string module, string version) =>
         Path.Combine(registry, group, module, "versions", version, ModuleArchive.BaseName(group, module, version) + ModuleArchive.Extension);
 
+    private static string IndexPath(string registry, string group, string module) => Path.Combine(registry, group, module, "index.json");
+
     /// <summary>Adds a version with a library of <paramref name="build"/>, or puts another in its place.</summary>
     public static void Push(
         string registry, string group, string module, string version, string build, params (string Group, string Module, string Version)[] dependencies)
@@ -52,7 +54,7 @@ internal static class RegistryLayout
                 [new ModuleFileEntry("archive", Path.GetFileName(archive), new FileInfo(archive).Length, Sha256Sums.Sha256(archive))]),
             ModuleProtocolJson.Options));
 
-        var index = Path.Combine(registry, group, module, "index.json");
+        var index = IndexPath(registry, group, module);
         List<ModuleIndexVersion> versions = File.Exists(index)
             ? [.. JsonSerializer.Deserialize<ModuleIndex>(File.ReadAllText(index), ModuleProtocolJson.Options)!.Versions.Where(entry => entry.Version != version)]
             : [];
