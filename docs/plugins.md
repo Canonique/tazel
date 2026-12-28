@@ -1,6 +1,6 @@
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
 
 # Plugins
 
@@ -123,5 +123,6 @@ module's BUILD.csx files and the steps they declare, and sends back what they de
 started again, at most three times in a command, and nothing it made is taken.
 
 **Without the MicroVM, plugins are not isolated.** `tazel-plugin-host` is a separate process for crashes, unloading and
-a stable contract, not a sandbox: a plugin runs with your permissions. With `sandboxing-with-microvm` on, the worker
-runs inside the MicroVM ([microvm.md](microvm.md)).
+a stable contract, not a sandbox: a plugin runs with your permissions. With `sandboxing-with-microvm: true`, this
+Tazel cannot yet isolate builds or plugins in the MicroVM ([microvm.md](microvm.md)), so commands that would run them
+stop rather than execute them unsandboxed on this machine.
