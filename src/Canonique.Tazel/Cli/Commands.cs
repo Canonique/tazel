@@ -43,7 +43,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             CoverageCommand coverage => coverage.Flags.Offline,
             DistCommand dist => dist.Flags.Offline,
             RunCommand run => run.Flags.Offline,
-            FetchCommand fetch => fetch.Offline || fetch.Frozen,
+            FetchCommand fetch => fetch.Offline,
             ModulesCommand modules => modules.Offline,
             UpdateCommand update => update.Offline,
             _ => false,
