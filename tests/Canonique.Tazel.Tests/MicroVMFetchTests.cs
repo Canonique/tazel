@@ -87,6 +87,7 @@ public sealed class MicroVMFetchTests : IDisposable
         Assert.Equal([Cached], Directory.GetFileSystemEntries(Path.GetDirectoryName(Cached)!));
 
         // Once it is there the network is not asked again.
+        Project.Network.IsForbidden = true;
         Assert.Equal(found.Identity, (await FindAsync(said)).Identity);
         Assert.Equal(2, _releases.Asked.Count);
         Assert.Single(said);

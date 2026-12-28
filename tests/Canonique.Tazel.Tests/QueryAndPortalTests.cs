@@ -190,6 +190,7 @@ internal sealed class FakePortal : IDisposable
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _stop = new();
     private bool _disposed;
+    private int _asked;
 
     public FakePortal(string directory)
     {
@@ -204,6 +205,9 @@ internal sealed class FakePortal : IDisposable
     public string Directory { get; }
 
     public string Address { get; }
+
+    /// <summary>How many requests it had.</summary>
+    public int Asked => _asked;
 
     /// <summary>Puts a module with this version and these dependencies on the portal.</summary>
     public void Push(string group, string module, string version, string build, params (string Group, string Module, string Version)[] dependencies) =>
@@ -244,6 +248,7 @@ internal sealed class FakePortal : IDisposable
                 return;
             }
 
+            Interlocked.Increment(ref _asked);
             // The portal serves the files of its own directory, found by listing it: what a request asks for is only
             // compared with them, never made into a path.
             var wanted = context.Request.Url!.AbsolutePath.TrimStart('/');

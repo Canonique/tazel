@@ -196,6 +196,7 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
     /// </summary>
     public async Task<RegistryAnswer> ReadAsync(string path, string? etag, CancellationToken cancel)
     {
+        Network.Check(Show(path));
         var failure = "";
         for (var attempt = 0; attempt <= Backoff.Count; attempt++)
         {
@@ -218,6 +219,7 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
 
     public async Task CopyAsync(string path, string destination, long size, CancellationToken cancel)
     {
+        Network.Check(Show(path));
         try
         {
             using var response = await _http.GetAsync(new Uri(Show(path)), HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);

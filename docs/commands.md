@@ -648,6 +648,22 @@ it is a symbolic link or cannot be read, that is an error, and Tazel does not go
 `tazel log registries` shows what counts. Tazel 0.8 and older wrote this file as a numbered list; Tazel shows such a file in the
 new form.
 
+## Working without a network
+
+`--offline` keeps `build`, `run`, `test`, `coverage`, `dist`, `fetch`, `modules` and `update` from using a network. `--frozen` is
+`--locked` and `--offline` together.
+
+- **Modules** come from `vendor/`, from registries that are a directory, and from what is unpacked in `.tazel/external`. Indexes and
+  manifests of other registries are read from the cache.
+- **Toolchain archives and the MicroVM's image** have to be there already.
+- **The remote cache and the executor are left out,** as with `--noremote`. `--remote-cache`, `--remote-executor` and
+  `--remote-required` are an error beside it.
+- What is missing is an error that names it. A build in CI that must not change the lock, and does use a remote cache, takes
+  `--locked`.
+
+`tazel fetch` gets the modules and plugins, and `tazel fetch --offline` says whether they are there. `tazel toolchain fetch` gets the
+toolchain archives. What a program does that `run` or `test` starts is not Tazel's to say; the sandbox decides that.
+
 ## tazel_envs.txt
 
 ```text
