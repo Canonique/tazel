@@ -1,5 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
 
 # Ferme de Compilation
 

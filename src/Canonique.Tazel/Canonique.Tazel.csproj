@@ -28,7 +28,7 @@
   <ItemGroup>
     <Compile Include="../Shared/*.cs" LinkBase="Shared" />
     <!-- tazel doc prints these offline; embedding them at build time keeps the text and the docs one source. -->
-    <EmbeddedResource Include="../../docs/*.md" LogicalName="docs/%(Filename)%(Extension)" Link="docs/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../docs/*.md" Exclude="../../docs/*_fr-FR.md" LogicalName="docs/%(Filename)%(Extension)" Link="docs/%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Spectre.Console" />
