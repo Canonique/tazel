@@ -81,8 +81,12 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
             }
 
             stop.Dispose();
-            DeleteIfExists(config.SocketPath);
-            DeleteIfExists(config.MetadataPath);
+            // A command that found this daemon ending may have started the next one, whose files these are then.
+            if (DaemonClient.ReadMetadataPid(config) is not { } pid || pid == Environment.ProcessId)
+            {
+                DeleteIfExists(config.SocketPath);
+                DeleteIfExists(config.MetadataPath);
+            }
         }
 
         return 0;
@@ -150,7 +154,8 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
             config.MaxHeapBytes,
             uptime,
             ActiveCommand,
-            message);
+            message,
+            config.Build);
     }
 
     private async Task MonitorLifetimeAsync(CancellationTokenSource stop)

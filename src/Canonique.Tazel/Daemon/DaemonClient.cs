@@ -46,13 +46,65 @@ internal static class DaemonClient
         }
     }
 
+    /// <summary>
+    /// Whether a daemon was started from the files that are installed now. The same version installed again is another build
+    /// to it, and it declines every command; daemons before 0.9.0 do not say their build.
+    /// </summary>
+    public static bool IsOfThisBuild(DaemonReply reply, DaemonConfig config) =>
+        string.Equals(reply.AssemblyMvid, config.AssemblyMvid, StringComparison.Ordinal) &&
+        (reply.Build is null || string.Equals(reply.Build, config.Build, StringComparison.Ordinal));
+
     /// <summary>Starts the daemon if not already running; replaces a daemon from a different Tazel build.</summary>
-    public static async Task<DaemonActionResult> StartAsync(DaemonConfig config, CancellationToken cancel)
+    public static async Task<DaemonActionResult> StartAsync(DaemonConfig config, CancellationToken cancel) =>
+        await StartAsync(config, waits: true, cancel).ConfigureAwait(false) ??
+        new DaemonActionResult(false, "another command has been starting the daemon for ten seconds");
+
+    /// <summary>
+    /// <see cref="StartAsync(DaemonConfig, CancellationToken)"/>. Only one process starts a daemon at a time, since each would
+    /// remove the socket of the other's. When another one does, this waits for it, or returns nothing at once.
+    /// </summary>
+    public static async Task<DaemonActionResult?> StartAsync(DaemonConfig config, bool waits, CancellationToken cancel)
+    {
+        config.EnsureDirectory();
+        var deadline = DateTimeOffset.UtcNow + StartTimeout;
+        while (true)
+        {
+            using (var gate = TryGate(config))
+            {
+                if (gate is not null)
+                {
+                    return await StartAloneAsync(config, cancel).ConfigureAwait(false);
+                }
+            }
+
+            if (!waits || DateTimeOffset.UtcNow >= deadline)
+            {
+                return null;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50), cancel).ConfigureAwait(false);
+        }
+    }
+
+    // An open file that nobody else may open; the system lets go of it when this process ends, however it ends.
+    private static FileStream? TryGate(DaemonConfig config)
+    {
+        try
+        {
+            return new FileStream(Path.ChangeExtension(config.SocketPath, ".start"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<DaemonActionResult> StartAloneAsync(DaemonConfig config, CancellationToken cancel)
     {
         var existing = await TryStatusAsync(config, cancel).ConfigureAwait(false);
         if (existing is not null)
         {
-            if (string.Equals(existing.AssemblyMvid, config.AssemblyMvid, StringComparison.Ordinal))
+            if (IsOfThisBuild(existing, config))
             {
                 return new DaemonActionResult(true, $"daemon already running (pid {existing.Pid})", existing.Pid);
             }
@@ -60,7 +112,6 @@ internal static class DaemonClient
             await TerminateAsync(config, cancel).ConfigureAwait(false);
         }
 
-        config.EnsureDirectory();
         CleanupStale(config);
 
         var process = SpawnDaemon(config);
@@ -76,6 +127,7 @@ internal static class DaemonClient
             var status = await TryStatusAsync(config, cancel).ConfigureAwait(false);
             if (status is not null)
             {
+                DaemonStart.ForgetFailure(config);
                 return new DaemonActionResult(true, $"daemon started (pid {status.Pid})", status.Pid);
             }
 
@@ -160,6 +212,8 @@ internal static class DaemonClient
     {
         var start = BuildStartInfo(config);
         start.UseShellExecute = false;
+        // Not the directory of this command, which the daemon would keep from being removed on Windows.
+        start.WorkingDirectory = config.DirectoryPath;
         start.CreateNoWindow = true;
         // Pipes that end with this process, not its own streams: the .NET runtime keeps copies of what it was started
         // with before any code of the daemon runs, and a reader of this command's output would wait for the daemon.
@@ -192,7 +246,8 @@ internal static class DaemonClient
 
     private static readonly JsonSerializerOptions MetadataJsonOptions = new(JsonSerializerDefaults.Web);
 
-    private static int? ReadMetadataPid(DaemonConfig config)
+    /// <summary>The process that the daemon's record names, if there is a record.</summary>
+    internal static int? ReadMetadataPid(DaemonConfig config)
     {
         if (!File.Exists(config.MetadataPath))
         {

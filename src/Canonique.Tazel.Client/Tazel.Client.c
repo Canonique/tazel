@@ -25,6 +25,7 @@
 #include <poll.h>
 #include <strings.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -387,6 +388,21 @@ IsDaemonOff(void)
 }
 
 /**
+ * @brief Whether a daemon would not do what this process was started to do.
+ *
+ * It runs as the user who started it and with the priority it was started with, so a command under @c sudo or @c nice
+ * would get neither. @c DaemonStart.IsOnItsOwn says the same.
+ *
+ * @return true when the command has to run in a process of its own.
+ */
+static bool
+IsOnItsOwn(void)
+{
+        return ((geteuid() == 0 && FindVariable("SUDO_UID") != NULL)
+                || getpriority(PRIO_PROCESS, 0) != 0);
+}
+
+/**
  * @brief Whether the locale's characters are UTF-8, as they are when it names none.
  *
  * @return true for UTF-8.
@@ -713,7 +729,7 @@ TryDaemon(const char*  aIn_pProgram,
 
         bool wasRun = false;
 
-        if(IsDaemonOff() || !CanDaemonTake(aIn_ppWords) || !IsUtf8()
+        if(IsDaemonOff() || IsOnItsOwn() || !CanDaemonTake(aIn_ppWords) || !IsUtf8()
            || !FindSocket(aIn_pProgram, &address)
            || !FindBuild(aIn_pDirectory, build, sizeof(build)))
                 return (false);

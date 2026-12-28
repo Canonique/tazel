@@ -84,8 +84,35 @@ internal static class Program
         await using (output.ConfigureAwait(false))
         await using (errors.ConfigureAwait(false))
         {
-            return await Daemon.DaemonRunner.TryRunAsync(arguments, directory, Daemon.DaemonConfig.FromEnvironment(), output, errors, cancel)
-                .ConfigureAwait(false);
+            return await Daemon.DaemonRunner.TryRunAsync(arguments, directory, Daemon.DaemonConfig.FromEnvironment(), output, errors, cancel,
+                () => WishOf(arguments, directory)).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Whether a command line may start the daemon: not in CI, not when the user's own options say no, and not for a command
+    /// that the daemon would not run or that fails before it does anything.
+    /// </summary>
+    internal static Daemon.DaemonWish WishOf(string[] arguments, string directory)
+    {
+        if (Daemon.DaemonStart.IsInCI() || ModuleFiles.RootOf(directory) is null)
+        {
+            return Daemon.DaemonWish.No;
+        }
+
+        try
+        {
+            var command = CommandLine.Parse(arguments);
+            DeclineForDaemon(command, directory);
+            return !TazelOptionsFile.Effective(directory).Options.StartDaemon ? Daemon.DaemonWish.No
+                : command.Output.Quiet || command.Output.Format is not (MessageFormat.RichStdio or MessageFormat.ScriptFriendlyStdio) ? Daemon.DaemonWish.Quietly
+                : Daemon.DaemonWish.Aloud;
+        }
+        catch (Exception error) when (error is CommandLineException or Daemon.DaemonDeclinedException or TazelOptionsException
+            or Dsl.Configuration.ConfigurationHomeException or IOException or UnauthorizedAccessException)
+        {
+            // The command itself says what is wrong.
+            return Daemon.DaemonWish.No;
         }
     }
 
@@ -217,6 +244,11 @@ internal static class Program
         if (command is not (BuildCommand or TestCommand or QueryCommand))
         {
             throw new Daemon.DaemonDeclinedException("the command needs the client's own streams");
+        }
+
+        if (command is BuildCommand { Flags.IoPriority: not Driver.IoPriorityLevel.Normal } or TestCommand { Flags.IoPriority: not Driver.IoPriorityLevel.Normal })
+        {
+            throw new Daemon.DaemonDeclinedException("--io-priority holds for a process, and would stay for the next commands");
         }
 
         if (command.DotnetSettings.Count > 0 || HasRuntimeSettings(directory))

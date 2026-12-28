@@ -63,6 +63,33 @@ public sealed class DaemonProcessTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheFirstCommandStartsItAndSaysSoOnce()
+    {
+        // Two at once, and one of them starts it.
+        var both = await Task.WhenAll(RunAsync([], "query", "//..."), RunAsync([], "query", "//..."));
+        Assert.All(both, ran => Assert.Equal(0, ran.Status));
+        Assert.Single(both, ran => ran.Output.Contains("a daemon now runs in the background", StringComparison.Ordinal));
+        Assert.Contains("running: true", (await RunAsync([], "log", "daemon")).Output, StringComparison.Ordinal);
+
+        Assert.Equal(0, (await RunAsync([], "dotnet", "daemon", "terminate")).Status);
+        var (again, status) = await RunAsync([], "query", "//...");
+        Assert.Equal(0, status);
+        Assert.DoesNotContain("daemon", again, StringComparison.Ordinal);
+        Assert.Contains("running: true", (await RunAsync([], "log", "daemon")).Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ItIsNotStartedInCIOrWhenTheUserSaysNo()
+    {
+        Assert.Equal(0, (await RunAsync(new() { ["CI"] = "true" }, "query", "//...")).Status);
+        Assert.Contains("running: false", (await RunAsync([], "log", "daemon")).Output, StringComparison.Ordinal);
+
+        Assert.Equal(0, (await RunAsync([], "options", "update", "start-daemon", "false", "--user", "--create")).Status);
+        Assert.Equal(0, (await RunAsync([], "query", "//...")).Status);
+        Assert.Contains("running: false", (await RunAsync([], "log", "daemon")).Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ModeStartBringsTheDaemonUp()
     {
         var start = new Dictionary<string, string> { ["TAZEL_DAEMON"] = "start" };
@@ -88,6 +115,7 @@ public sealed class DaemonProcessTests : IAsyncLifetime
 
         start.Environment["TAZEL_HOME"] = Path.Combine(_directory, "h");
         start.Environment.Remove("TAZEL_DAEMON");
+        start.Environment.Remove("CI");
         foreach (var (name, value) in environment)
         {
             start.Environment[name] = value;
