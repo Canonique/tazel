@@ -133,6 +133,8 @@ public sealed class RegistriesTests
     [InlineData("[a]\nURI=\n", "URI has no value", 2)]
     [InlineData("[a]\nURI= # none\n", "URI has no value", 2)]
     [InlineData("[a]\nURI=\"\"\n", "URI has no value", 2)]
+    [InlineData("[a]\nURI=#x\n", "URI has no value", 2)]
+    [InlineData("[Portal Modules]\nURI=https://a.example\nPriority=5\n", "the built-in portal-modules would take their token", 1)]
     [InlineData("[a]\nURI=\"https://a.example\n", "no closing \"", 2)]
     [InlineData("[a]\nURI='https://a.example' x\n", "after the value of URI", 2)]
     [InlineData("[a]\nURI=https://a.example\nPriority=101\n", "from 0 to 100", 3)]
@@ -174,6 +176,8 @@ public sealed class RegistriesTests
     {
         var problem = Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse("""
             # Ours
+            <# 4. nobody
+              "https://nobody.example.com" #>
             3. portal-modules
             1. "Title Case"   # first
               "tazel+https://title.example.com"
@@ -182,7 +186,7 @@ public sealed class RegistriesTests
             """)).Diagnostic;
 
         Assert.NotNull(problem);
-        Assert.Equal(2, problem.Line);
+        Assert.Equal(4, problem.Line);
         var written = problem.Help![problem.Help!.IndexOf('[', StringComparison.Ordinal)..];
         Assert.Equal("[Title Case]\nURI=https://title.example.com\nPriority=100\n\n[corp]\nURI=https://corp.example.com\nPriority=90", written);
         Assert.Equal(["Title Case", "corp", "portal-modules"], TazelRegistriesFile.Parse(written).Select(entry => entry.Name));

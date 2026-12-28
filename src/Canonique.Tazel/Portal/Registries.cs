@@ -70,10 +70,13 @@ internal sealed class Registries : IDisposable
     public PortalModulesClient? Find(string? name) =>
         name is null ? null : Clients.FirstOrDefault(client => client.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>The registry a module was locked to; the first one for a lock that names none that is on.</summary>
-    public PortalModulesClient ClientOf(string? registry) =>
-        Find(registry) ?? _sources.Find(IsChosenByItself)?.Client ?? throw new ProjectException(
-            $"no registry of {TazelRegistriesFile.FileName} is chosen by itself: each has Priority=0 or Enabled=false");
+    /// <summary>
+    /// The registry <paramref name="group"/>:<paramref name="module"/> was locked to, or the first one asked for it when the
+    /// lock names none. One that is gone, off, or no longer the one the group belongs to is an error.
+    /// </summary>
+    public PortalModulesClient ClientOf(string group, string module, string? registry) => registry is null
+        ? AskedOf(group).FirstOrDefault()?.Client ?? throw new ProjectException($"{group}:{module} comes from no registry: {AskedFor(group)}")
+        : Named(group, $"{group}:{module} is locked to the registry {registry}", registry, "; run tazel update to resolve it again");
 
     /// <summary>The names of the registries asked for a module of <paramref name="group"/> that names none.</summary>
     public string AskedFor(string group) => AskedOf(group) is { Count: > 0 } asked
@@ -87,7 +90,7 @@ internal sealed class Registries : IDisposable
     public async Task<(ModuleManifest Manifest, string Sha256, PortalModulesClient From)?> ManifestAsync(
         string group, string module, string? pinned, CancellationToken cancel)
     {
-        var asked = pinned is null ? AskedOf(group).Select(source => source.Client) : [Pinned(group, module, pinned)];
+        var asked = pinned is null ? AskedOf(group).Select(source => source.Client) : [Named(group, $"{group}:{module} asks for the registry {pinned}", pinned, "")];
         foreach (var client in asked)
         {
             if (await client.ManifestAsync(group, module, cancel).ConfigureAwait(false) is { } found)
@@ -111,16 +114,15 @@ internal sealed class Registries : IDisposable
 
     private List<RegistrySource> AskedOf(string group) => OwnerOf(group) is { } owner ? [owner] : _sources.FindAll(IsChosenByItself);
 
-    private PortalModulesClient Pinned(string group, string module, string name)
+    // The registry called name, which must be on and not leave out the group.
+    private PortalModulesClient Named(string group, string says, string name, string hint)
     {
         var client = Find(name) ?? throw new ProjectException(
             _sources.Exists(source => source.Client.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-                ? $"{group}:{module} asks for the registry {name}, which has Enabled=false in {TazelRegistriesFile.FileName}"
-                : $"{group}:{module} asks for the registry {name}, which {TazelRegistriesFile.FileName} does not name; it names " +
-                    string.Join(", ", Clients.Select(other => other.Name)));
+                ? $"{says}, which has Enabled=false in {TazelRegistriesFile.FileName}{hint}"
+                : $"{says}, which {TazelRegistriesFile.FileName} does not name; it names {string.Join(", ", Clients.Select(other => other.Name))}{hint}");
         return OwnerOf(group) is { } owner && owner.Client != client
-            ? throw new ProjectException($"{group}:{module} asks for the registry {client.Name}, but Groups in {TazelRegistriesFile.FileName} " +
-                $"says that {group} comes from {owner.Client.Name} alone")
+            ? throw new ProjectException($"{says}, but Groups in {TazelRegistriesFile.FileName} says that {group} comes from {owner.Client.Name} alone{hint}")
             : client;
     }
 

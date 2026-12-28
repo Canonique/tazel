@@ -82,6 +82,12 @@ internal sealed partial class RegistriesParser
                     $"give {other} a priority from 2 to {HighestPriority}, or turn the other off with [{portal.Name}] and Enabled=false");
             }
 
+            if (portal.TokenEnvironmentVariable is { } variable && _tokens.TryGetValue(variable, out var same))
+            {
+                throw Fail(same.Line, 1, $"{same.Name} and the built-in {portal.Name} would take their token from the same variable, {variable}",
+                    "choose another name");
+            }
+
             _entries.Add(portal);
         }
 
@@ -352,8 +358,10 @@ internal sealed partial class RegistriesParser
     }
 
     // Until 0.8 a registry was a number with a name and, indented below it, an address in quotes.
-    private void RefuseTheOldSyntax(string[] lines)
+    private void RefuseTheOldSyntax(string[] all)
     {
+        // It had comments from <# to #>, which may hold lines that look like entries.
+        var lines = OldComment().Replace(string.Join('\n', all), comment => new string('\n', comment.Value.Count(ch => ch == '\n'))).Split('\n');
         var first = Array.FindIndex(lines, line => line.TrimStart() is not ("" or ['#', ..]));
         if (first < 0 || !OldName().IsMatch(lines[first]))
         {
@@ -399,6 +407,9 @@ internal sealed partial class RegistriesParser
 
     [GeneratedRegex(@"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*(?:\.\*)?$", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex GroupPattern();
+
+    [GeneratedRegex(@"<#.*?(#>|\z)", RegexOptions.ExplicitCapture | RegexOptions.Singleline, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex OldComment();
 
     [GeneratedRegex(@"^(?<number>\d+)\s*\.\s*(?<quote>[""'`]?)(?<name>[^""'`#]+?)\k<quote>\s*(#.*)?$", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex OldName();

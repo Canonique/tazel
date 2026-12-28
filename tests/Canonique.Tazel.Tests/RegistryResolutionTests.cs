@@ -142,8 +142,8 @@ public sealed class RegistryResolutionTests : IDisposable
         Assert.Same(registries.Clients[1], registries.Find("PORTAL-MODULES"));
         Assert.Null(registries.Find(null));
         Assert.Null(registries.Find("off"));
-        Assert.Same(registries.Clients[1], registries.ClientOf("portal-modules"));
-        Assert.Same(registries.Clients[0], registries.ClientOf(null));
+        Assert.Same(registries.Clients[1], registries.ClientOf("com.example", "base", "portal-modules"));
+        Assert.Same(registries.Clients[0], registries.ClientOf("com.example", "base", null));
     }
 
     private RegistrySource Source(string name, Stub stub, int priority, bool enabled = true, params string[] groups) => new(
@@ -165,6 +165,8 @@ public sealed class RegistryResolutionTests : IDisposable
         var error = await Assert.ThrowsAsync<Project.ProjectException>(
             () => registries.ManifestAsync("com.example", "base", "other", TestContext.Current.CancellationToken));
         Assert.Contains("comes from ours alone", error.Message, StringComparison.Ordinal);
+        error = Assert.Throws<Project.ProjectException>(() => registries.ClientOf("com.example", "base", "other"));
+        Assert.Contains("comes from ours alone; run tazel update", error.Message, StringComparison.Ordinal);
         Assert.Null(await registries.ManifestAsync("com.example", "base", "ours", TestContext.Current.CancellationToken));
         Assert.Empty(other.Asked);
     }
@@ -194,6 +196,17 @@ public sealed class RegistryResolutionTests : IDisposable
         error = await Assert.ThrowsAsync<Project.ProjectException>(
             () => registries.ManifestAsync("org.example", "base", "ours", TestContext.Current.CancellationToken));
         Assert.Contains("the registry ours, which has Enabled=false", error.Message, StringComparison.Ordinal);
+
+        // Nor does a lock that is there already lead elsewhere.
+        foreach (var (registry, group, message) in new[]
+        {
+            ("ours", "org.example", "is locked to the registry ours, which has Enabled=false"), ("gone", "org.example", "does not name; it names other"),
+            ("other", "com.example", "ours alone, which has Enabled=false"),
+        })
+        {
+            var refused = Assert.Throws<Project.ProjectException>(() => registries.ClientOf(group, "base", registry));
+            Assert.Contains(message, refused.Message, StringComparison.Ordinal);
+        }
         Assert.Empty(other.Asked);
     }
 
@@ -205,10 +218,10 @@ public sealed class RegistryResolutionTests : IDisposable
         Assert.Null(await registries.ManifestAsync("com.example", "base", null, TestContext.Current.CancellationToken));
         Assert.Empty(trial.Asked);
         Assert.StartsWith("none, since", registries.AskedFor("com.example"), StringComparison.Ordinal);
-        Assert.Contains("chosen by itself", Assert.Throws<Project.ProjectException>(() => registries.ClientOf(null)).Message, StringComparison.Ordinal);
+        Assert.Contains("comes from no registry", Assert.Throws<Project.ProjectException>(() => registries.ClientOf("com.example", "base", null)).Message, StringComparison.Ordinal);
 
         Assert.NotNull(await registries.ManifestAsync("com.example", "base", "Trial", TestContext.Current.CancellationToken));
-        Assert.Equal("trial", registries.ClientOf("trial").Name);
+        Assert.Equal("trial", registries.ClientOf("com.example", "base", "trial").Name);
     }
 
     [Fact]
