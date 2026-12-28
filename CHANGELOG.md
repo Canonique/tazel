@@ -6,6 +6,14 @@
 
 ## Unreleased
 
+- **`tazel_registries.txt` has a new syntax.** Each registry is a section with `URI=` and `Priority=`, and the highest priority is
+  asked first. Tazel refuses a file of the old syntax, a numbered list, and shows it in the new one. New with it:
+  - `Priority=0` keeps a registry from being asked unless a module names it, and `Enabled=false` turns one off.
+  - `Groups=com.example.*` says that these groups come from this registry alone, so nobody can put a module of the same name into
+    another one.
+  - `portal-modules` is there without being named, with the lowest priority. `[portal-modules]` with `Enabled=false` turns it off.
+  - `tazel+https://`, which was plain HTTPS by another name, is refused, and so are `tazel+ssh://` and `tazel://`, which never worked.
+
 ## 0.8.6 - 2026-12-28
 
 - **Security: an archive of a module has to be the one `LOCK.sqlite3` names.** Tazel wrote its SHA-256 into the lock and compared a

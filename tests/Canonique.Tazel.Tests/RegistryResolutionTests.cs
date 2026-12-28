@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -124,30 +125,103 @@ public sealed class RegistryResolutionTests : IDisposable
     }
 
     [Fact]
-    public void RegistriesComeFromTheFileInPriorityOrderAndTazelHttpsIsHttps()
+    public void RegistriesComeFromTheFileInTheOrderOfTheirPriority()
     {
         using var module = new TemporaryModule().Write("MODULE.csx", TemporaryModule.ModuleFile).Write("tazel_registries.txt", """
-            1. mirror
-              "tazel+https://mirror.example.com:8443/modules"
-            2. portal-modules
+            [off]
+            URI=https://off.example.com
+            Priority=90
+            Enabled=false
+            [mirror]
+            URI=https://mirror.example.com:8443/modules
+            Priority=10
             """);
         using var registries = Registries.For(module.Root, vendor: null, offline: false);
         Assert.Equal(["mirror", "portal-modules"], registries.Clients.Select(client => client.Name));
         Assert.Equal("https://mirror.example.com:8443/modules", registries.Clients[0].Address.AbsoluteUri);
         Assert.Same(registries.Clients[1], registries.Find("PORTAL-MODULES"));
         Assert.Null(registries.Find(null));
+        Assert.Null(registries.Find("off"));
+        Assert.Same(registries.Clients[1], registries.ClientOf("com.example", "base", "portal-modules"));
+        Assert.Same(registries.Clients[0], registries.ClientOf("com.example", "base", null));
+    }
+
+    private RegistrySource Source(string name, Stub stub, int priority, bool enabled = true, params string[] groups) => new(
+        new Dsl.Registries.RegistryEntry(priority, name, new Uri($"https://{name}.example"), IsBuiltIn: false, Line: 1) { Enabled = enabled, Groups = groups },
+        Client(name, stub));
+
+    [Fact]
+    public async Task AModuleOfAGroupComesFromItsRegistryOrFromNowhere()
+    {
+        var (ours, other) = (new Stub(), new Stub().Answer(ManifestPath, Status(HttpStatusCode.InternalServerError)));
+        using var registries = Registries.Of(Source("other", other, 100), Source("ours", ours, 5, groups: "com.example.*"));
+
+        Assert.Null(await registries.ManifestAsync("com.example", "base", null, TestContext.Current.CancellationToken));
+        Assert.Empty(other.Asked);
+        Assert.Single(ours.Asked);
+        Assert.Equal("ours", registries.AskedFor("com.example.deep"));
+        Assert.Equal("other, ours", registries.AskedFor("com.examples"));
+
+        var error = await Assert.ThrowsAsync<Project.ProjectException>(
+            () => registries.ManifestAsync("com.example", "base", "other", TestContext.Current.CancellationToken));
+        Assert.Contains("comes from ours alone", error.Message, StringComparison.Ordinal);
+        error = Assert.Throws<Project.ProjectException>(() => registries.ClientOf("com.example", "base", "other"));
+        Assert.Contains("comes from ours alone; run tazel update", error.Message, StringComparison.Ordinal);
+        Assert.Null(await registries.ManifestAsync("com.example", "base", "ours", TestContext.Current.CancellationToken));
+        Assert.Empty(other.Asked);
     }
 
     [Theory]
-    [InlineData("tazel+ssh://reg.example.com/modules")]
-    [InlineData("tazel://reg.example.com/modules")]
-    public void RegistriesThisTazelCannotReachAreNamed(string address)
+    [InlineData("com.example", "exact")]
+    [InlineData("com.example.a", "deep")]
+    [InlineData("com.example.b", "wide")]
+    [InlineData("com.other", "all")]
+    [InlineData("org.example", "all, exact, wide, deep")]
+    public void TheClosestEntryForAGroupCounts(string group, string asked)
     {
-        using var module = new TemporaryModule().Write("MODULE.csx", TemporaryModule.ModuleFile)
-            .Write("tazel_registries.txt", $"1. later\n  \"{address}\"\n");
-        var error = Assert.Throws<Project.ProjectException>(() => Registries.For(module.Root, vendor: null, offline: false));
-        Assert.Contains("come with the Tazel protocol", error.Message, StringComparison.Ordinal);
-        Assert.Contains("later", error.Message, StringComparison.Ordinal);
+        using var registries = Registries.Of(
+            Source("all", new Stub(), 9, groups: "com.*"), Source("exact", new Stub(), 8, groups: "com.example"),
+            Source("wide", new Stub(), 7, groups: "com.example.*"), Source("deep", new Stub(), 6, groups: "com.example.a.*"));
+        Assert.Equal(asked, registries.AskedFor(group));
+    }
+
+    [Fact]
+    public async Task ARegistryThatIsOffKeepsItsGroups()
+    {
+        var other = new Stub();
+        using var registries = Registries.Of(Source("other", other, 100), Source("ours", new Stub(), 5, enabled: false, "com.example"));
+        var error = await Assert.ThrowsAsync<Project.ProjectException>(
+            () => registries.ManifestAsync("com.example", "base", null, TestContext.Current.CancellationToken));
+        Assert.Contains("ours alone, which has Enabled=false", error.Message, StringComparison.Ordinal);
+        error = await Assert.ThrowsAsync<Project.ProjectException>(
+            () => registries.ManifestAsync("org.example", "base", "ours", TestContext.Current.CancellationToken));
+        Assert.Contains("the registry ours, which has Enabled=false", error.Message, StringComparison.Ordinal);
+
+        // Nor does a lock that is there already lead elsewhere.
+        foreach (var (registry, group, message) in new[]
+        {
+            ("ours", "org.example", "is locked to the registry ours, which has Enabled=false"), ("gone", "org.example", "does not name; it names other"),
+            ("other", "com.example", "ours alone, which has Enabled=false"),
+        })
+        {
+            var refused = Assert.Throws<Project.ProjectException>(() => registries.ClientOf(group, "base", registry));
+            Assert.Contains(message, refused.Message, StringComparison.Ordinal);
+        }
+        Assert.Empty(other.Asked);
+    }
+
+    [Fact]
+    public async Task ARegistryWithThePriorityZeroIsAskedOnlyByName()
+    {
+        var trial = new Stub().Answer(ManifestPath, Ok("""{"group":"com.example","module":"base","versions":[]}"""));
+        using var registries = Registries.Of(Source("trial", trial, 0));
+        Assert.Null(await registries.ManifestAsync("com.example", "base", null, TestContext.Current.CancellationToken));
+        Assert.Empty(trial.Asked);
+        Assert.StartsWith("none, since", registries.AskedFor("com.example"), StringComparison.Ordinal);
+        Assert.Contains("comes from no registry", Assert.Throws<Project.ProjectException>(() => registries.ClientOf("com.example", "base", null)).Message, StringComparison.Ordinal);
+
+        Assert.NotNull(await registries.ManifestAsync("com.example", "base", "Trial", TestContext.Current.CancellationToken));
+        Assert.Equal("trial", registries.ClientOf("com.example", "base", "trial").Name);
     }
 
     [Fact]

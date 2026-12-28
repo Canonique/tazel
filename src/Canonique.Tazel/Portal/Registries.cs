@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -13,23 +14,31 @@ using Canonique.Tazel.Project;
 
 namespace Canonique.Tazel.Portal;
 
+/// <summary>A registry with a client that asks it.</summary>
+internal sealed record RegistrySource(RegistryEntry Entry, PortalModulesClient Client);
+
 /// <summary>
-/// The module registries of <c>tazel_registries.txt</c>, in priority order, as resolution asks them (Resolution.md §2):
-/// a module comes from the highest-priority registry that has its manifest, and only a 404 for that manifest sends
-/// Tazel to the next one. Any other failure is an error naming the registry, never a fallback, since falling through on
-/// an error is how a dependency-confusion attack wins. A request with <c>Registry =</c> asks that registry alone.
+/// The module registries of <c>tazel_registries.txt</c>, as resolution asks them (Resolution.md §2): a module comes from the
+/// registry with the highest priority that has its manifest, and only a 404 for that manifest sends Tazel to the next one.
+/// Any other failure is an error naming the registry, never a fallback, since falling through on an error is how a
+/// dependency-confusion attack wins. A request with <c>Registry =</c> asks that registry alone, and a module whose group
+/// belongs to a registry comes from there or from nowhere.
 /// </summary>
 internal sealed class Registries : IDisposable
 {
-    private readonly List<PortalModulesClient> _clients;
+    private readonly List<RegistrySource> _sources;
 
-    private Registries(List<PortalModulesClient> clients) => _clients = clients;
+    private Registries(List<RegistrySource> sources) => _sources = sources;
 
-    /// <summary>Registries made of <paramref name="clients"/>, in that order; for tests.</summary>
-    internal static Registries Of(params PortalModulesClient[] clients) => new([.. clients]);
+    /// <summary>Registries made of <paramref name="clients"/>, asked in that order; for tests.</summary>
+    internal static Registries Of(params PortalModulesClient[] clients) => Of(
+        [.. clients.Select((client, at) => new RegistrySource(new RegistryEntry(100 - at, client.Name, client.Address, IsBuiltIn: false, Line: 0), client))]);
 
-    /// <summary>The registries in priority order.</summary>
-    public IReadOnlyList<PortalModulesClient> Clients => _clients;
+    /// <summary>Registries made of <paramref name="sources"/>, which stand in the order they are asked in; for tests.</summary>
+    internal static Registries Of(params RegistrySource[] sources) => new([.. sources]);
+
+    /// <summary>The registries that are on, the one asked first at the front.</summary>
+    public IReadOnlyList<PortalModulesClient> Clients => [.. _sources.Where(source => source.Entry.Enabled).Select(source => source.Client)];
 
     /// <summary>
     /// The registries of the module at <paramref name="moduleRoot"/>: its <c>tazel_registries.txt</c>, the user's, or
@@ -40,7 +49,6 @@ internal sealed class Registries : IDisposable
     public static Registries For(string moduleRoot, string? vendor, bool offline)
     {
         ArgumentNullException.ThrowIfNull(moduleRoot);
-        var entries = TazelRegistriesFile.Load(moduleRoot).Entries.OrderBy(entry => entry.Priority).ToList();
         string? cacheRoot;
         try
         {
@@ -52,16 +60,28 @@ internal sealed class Registries : IDisposable
             cacheRoot = null;
         }
 
-        var clients = entries.Select(entry => new PortalModulesClient(
+        return new Registries([.. TazelRegistriesFile.Load(moduleRoot).Entries.Select(entry => new RegistrySource(entry, new PortalModulesClient(
             AddressOf(entry), vendor: vendor, offline: offline, name: entry.Name,
             token: entry.TokenEnvironmentVariable is { } variable ? Environment.GetEnvironmentVariable(variable) : null,
-            cache: cacheRoot is null ? null : Path.Combine(cacheRoot, entry.CacheKey))).ToList();
-        return new Registries(clients);
+            cache: cacheRoot is null ? null : Path.Combine(cacheRoot, entry.CacheKey))))]);
     }
 
-    /// <summary>The registry named <paramref name="name"/>, or null.</summary>
+    /// <summary>The registry named <paramref name="name"/> when it is on, or null.</summary>
     public PortalModulesClient? Find(string? name) =>
-        name is null ? null : _clients.FirstOrDefault(client => client.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        name is null ? null : Clients.FirstOrDefault(client => client.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The registry <paramref name="group"/>:<paramref name="module"/> was locked to, or the first one asked for it when the
+    /// lock names none. One that is gone, off, or no longer the one the group belongs to is an error.
+    /// </summary>
+    public PortalModulesClient ClientOf(string group, string module, string? registry) => registry is null
+        ? AskedOf(group).FirstOrDefault()?.Client ?? throw new ProjectException($"{group}:{module} comes from no registry: {AskedFor(group)}")
+        : Named(group, $"{group}:{module} is locked to the registry {registry}", registry, "; run tazel update to resolve it again");
+
+    /// <summary>The names of the registries asked for a module of <paramref name="group"/> that names none.</summary>
+    public string AskedFor(string group) => AskedOf(group) is { Count: > 0 } asked
+        ? string.Join(", ", asked.Select(source => source.Client.Name))
+        : "none, since each has Priority=0 or Enabled=false";
 
     /// <summary>
     /// The manifest of <paramref name="group"/>:<paramref name="module"/> from the first registry that has it, with the
@@ -70,14 +90,7 @@ internal sealed class Registries : IDisposable
     public async Task<(ModuleManifest Manifest, string Sha256, PortalModulesClient From)?> ManifestAsync(
         string group, string module, string? pinned, CancellationToken cancel)
     {
-        IEnumerable<PortalModulesClient> asked = _clients;
-        if (pinned is not null)
-        {
-            asked = [Find(pinned) ?? throw new ProjectException(
-                $"{group}:{module} asks for the registry {pinned}, which tazel_registries.txt does not name; it names " +
-                string.Join(", ", _clients.Select(client => client.Name)))];
-        }
-
+        var asked = pinned is null ? AskedOf(group).Select(source => source.Client) : [Named(group, $"{group}:{module} asks for the registry {pinned}", pinned, "")];
         foreach (var client in asked)
         {
             if (await client.ManifestAsync(group, module, cancel).ConfigureAwait(false) is { } found)
@@ -91,28 +104,51 @@ internal sealed class Registries : IDisposable
 
     public void Dispose()
     {
-        foreach (var client in _clients)
+        foreach (var source in _sources)
         {
-            client.Dispose();
+            source.Client.Dispose();
         }
     }
 
-    // tazel+https:// is https carrying the Tazel protocol's layout, which is the one this client reads; tazel+ssh:// and
-    // tazel:// need the Tazel protocol itself, which this Tazel does not speak yet.
-    private static Uri AddressOf(RegistryEntry entry)
+    private static bool IsChosenByItself(RegistrySource source) => source.Entry is { Enabled: true, Priority: > 0 };
+
+    private List<RegistrySource> AskedOf(string group) => OwnerOf(group) is { } owner ? [owner] : _sources.FindAll(IsChosenByItself);
+
+    // The registry called name, which must be on and not leave out the group.
+    private PortalModulesClient Named(string group, string says, string name, string hint)
     {
-        if (entry.IsBuiltIn && Environment.GetEnvironmentVariable("TAZEL_PORTAL_MODULES_URL") is { Length: > 0 } set)
-        {
-            return new Uri(set.TrimEnd('/'));
-        }
-
-        return entry.Address.Scheme switch
-        {
-            "https" => entry.Address,
-            "tazel+https" => new UriBuilder(entry.Address) { Scheme = Uri.UriSchemeHttps, Port = entry.Address.IsDefaultPort ? -1 : entry.Address.Port }.Uri,
-            _ => throw new ProjectException(
-                $"the registry {entry.Name} is at {entry.Address}; this Tazel reaches registries over https:// and " +
-                "tazel+https:// only, and tazel+ssh:// and tazel:// come with the Tazel protocol"),
-        };
+        var client = Find(name) ?? throw new ProjectException(
+            _sources.Exists(source => source.Client.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                ? $"{says}, which has Enabled=false in {TazelRegistriesFile.FileName}{hint}"
+                : $"{says}, which {TazelRegistriesFile.FileName} does not name; it names {string.Join(", ", Clients.Select(other => other.Name))}{hint}");
+        return OwnerOf(group) is { } owner && owner.Client != client
+            ? throw new ProjectException($"{says}, but Groups in {TazelRegistriesFile.FileName} says that {group} comes from {owner.Client.Name} alone{hint}")
+            : client;
     }
+
+    // The registry with the closest entry for the group. One that is off keeps its groups, so that turning it off never sends
+    // Tazel elsewhere for them.
+    private RegistrySource? OwnerOf(string group)
+    {
+        var owner = _sources
+            .SelectMany(source => source.Entry.Groups.Select(pattern => (Source: source, Pattern: pattern)))
+            .Where(entry => Covers(entry.Pattern, group))
+            .OrderByDescending(entry => entry.Pattern.Length - (entry.Pattern.EndsWith(".*", StringComparison.Ordinal) ? 2 : 0))
+            .ThenBy(entry => entry.Pattern.Length)
+            .Select(entry => entry.Source)
+            .FirstOrDefault();
+        return owner is not { Entry.Enabled: false }
+            ? owner
+            : throw new ProjectException($"{group} comes from the registry {owner.Client.Name} alone, which has Enabled=false in " +
+                TazelRegistriesFile.FileName);
+    }
+
+    private static bool Covers(string pattern, string group) => pattern.EndsWith(".*", StringComparison.Ordinal)
+        ? group.StartsWith(pattern[..^2], StringComparison.Ordinal) && (group.Length == pattern.Length - 2 || group[pattern.Length - 2] == '.')
+        : group == pattern;
+
+    private static Uri AddressOf(RegistryEntry entry) =>
+        entry.IsBuiltIn && Environment.GetEnvironmentVariable("TAZEL_PORTAL_MODULES_URL") is { Length: > 0 } set
+            ? new Uri(set.TrimEnd('/'))
+            : entry.Address;
 }

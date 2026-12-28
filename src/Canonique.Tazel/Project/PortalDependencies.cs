@@ -58,7 +58,7 @@ internal static class PortalDependencies
     /// archive is there, or downloaded, and in either case the archive the lock has.
     /// </summary>
     public static async Task<string> FetchAsync(
-        string mainRoot, ResolvedModule module, PortalModulesClient? client, CancellationToken cancel)
+        string mainRoot, ResolvedModule module, Func<PortalModulesClient>? client, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(module);
         if (module.LockedSha256.Length > 0 && ModuleArchive.FromMarker(DestinationOf(mainRoot, module, module.LockedSha256)) is { } present)
@@ -92,7 +92,7 @@ internal static class PortalDependencies
                 throw new ProjectException($"{module.Key} {module.Version} is not in vendor/ and nothing may be downloaded");
             }
 
-            (archive, sha) = await DownloadAsync(client, module, Path.Combine(mainRoot, ModuleFiles.StateDirectory, "downloads"), cancel)
+            (archive, sha) = await DownloadAsync(client(), module, Path.Combine(mainRoot, ModuleFiles.StateDirectory, "downloads"), cancel)
                 .ConfigureAwait(false);
         }
 

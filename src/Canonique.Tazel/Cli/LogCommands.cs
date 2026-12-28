@@ -172,7 +172,12 @@ internal sealed class LogCommands(Reporter reporter, string workingDirectory, Ve
         {
             var sanitized = SanitizeUri(entry.Address);
             var tag = entry.IsBuiltIn ? " (built-in)" : string.Empty;
-            reporter.Plain($"{entry.Priority}. {entry.Name}{tag}  {sanitized}");
+            var when = !entry.Enabled ? "off" : entry.Priority == 0 ? "only by name" : $"priority {entry.Priority}";
+            reporter.Plain($"{entry.Name}{tag}  {sanitized}  {when}");
+            foreach (var group in entry.Groups)
+            {
+                reporter.Plain($"  {group} from here alone");
+            }
         }
 
         reporter.Plain("global-credential-providers: (none)");

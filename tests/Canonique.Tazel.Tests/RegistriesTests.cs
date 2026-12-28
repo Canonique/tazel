@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Canonique.Tazel.Dsl.Custom;
 using Canonique.Tazel.Dsl.Registries;
@@ -14,151 +16,192 @@ namespace Canonique.Tazel.Tests;
 public sealed class RegistriesTests
 {
     [Fact]
-    public void ParsesBuiltInAndCustomInPriorityOrder()
+    public void TheRegistryWithTheHighestPriorityStandsAtTheFront()
     {
-        var text = """
-            # Line comment
-            <# Multi-line
-               block comment #>
-            2. corp
-              'https://tazel.example.com/index/'
+        var entries = TazelRegistriesFile.Parse("""
+            # A comment
+            [corp]
+            URI=https://tazel.example.com/index/
+            Priority=50
 
-            1. portal-modules
+              [mirror]   # another
+            Priority = 100
+            URI	=  'https://mirror.example.org/repo'  # with a comment
+            Groups=com.example.*
+            Groups="org.example"
 
-            3. mirror
-            	`https://mirror.example.org/repo`
-            """;
+            [by name]
+            URI="https://trial.example.org/a"
+            Priority=0
 
-        var entries = TazelRegistriesFile.Parse(text);
+            [old]
+            Enabled=false
+            Priority=50
+            URI=https://old.example.org
+            """);
 
-        Assert.Equal(3, entries.Count);
-        Assert.Equal((1, "portal-modules", true), (entries[0].Priority, entries[0].Name, entries[0].IsBuiltIn));
-        Assert.Equal("https://modules.tazel.net/index.json", entries[0].IndexUri.AbsoluteUri);
-
-        Assert.Equal((2, "corp", false), (entries[1].Priority, entries[1].Name, entries[1].IsBuiltIn));
-        Assert.Equal("https://tazel.example.com/index/index.json", entries[1].IndexUri.AbsoluteUri);
-
-        Assert.Equal((3, "mirror", false), (entries[2].Priority, entries[2].Name, entries[2].IsBuiltIn));
-        Assert.Equal("https://mirror.example.org/repo/index.json", entries[2].IndexUri.AbsoluteUri);
-    }
-
-    [Fact]
-    public void StringLiteralsHaveNoEscapes()
-    {
-        var text = """
-            1. custom
-              "https://tazel.example.com/a/b"
-            """;
-
-        var entries = TazelRegistriesFile.Parse(text);
-
-        Assert.Single(entries);
-        Assert.Equal("https://tazel.example.com/a/b", entries[0].Address.AbsoluteUri);
-    }
-
-    [Fact]
-    public void AcceptsTazelProtocolSchemes()
-    {
-        var text = """
-            1. proto-https
-              "tazel+https://reg.example.com/modules"
-            2. proto-ssh
-              "tazel+ssh://reg.example.com/modules"
-            3. proto-plain
-              "tazel://reg.example.com/modules"
-            """;
-
-        var entries = TazelRegistriesFile.Parse(text);
-        Assert.Equal(3, entries.Count);
-        Assert.Equal("tazel+https", entries[0].Address.Scheme);
-        Assert.Equal("tazel+ssh", entries[1].Address.Scheme);
-        Assert.Equal("tazel", entries[2].Address.Scheme);
-    }
-
-    [Fact]
-    public void AcceptsAnyCaseAndQuotedSpacedRegistryNames()
-    {
-        var text = """
-            1. "Title Case"
-              "https://title.example.com"
-            2. Corp_Internal
-              "https://corp.example.com"
-            3. 'My Team Registry'
-              "https://team.example.com"
-            """;
-
-        var entries = TazelRegistriesFile.Parse(text);
-        Assert.Equal(3, entries.Count);
-        Assert.Equal("Title Case", entries[0].Name);
-        Assert.Equal("TAZEL_REGISTRY_TITLE_CASE_TOKEN", entries[0].TokenEnvironmentVariable);
-        Assert.Equal(64, entries[0].CacheKey.Length);
-        Assert.DoesNotContain('/', entries[0].CacheKey);
-        Assert.Equal("Corp_Internal", entries[1].Name);
-        Assert.Equal("TAZEL_REGISTRY_CORP_INTERNAL_TOKEN", entries[1].TokenEnvironmentVariable);
-        Assert.Equal("My Team Registry", entries[2].Name);
-        Assert.Equal("TAZEL_REGISTRY_MY_TEAM_REGISTRY_TOKEN", entries[2].TokenEnvironmentVariable);
-    }
-
-    [Fact]
-    public void RejectsOversizedRegistryName()
-    {
-        var longName = new string('a', TazelRegistriesFile.MaxNameLength + 1);
-        var ex = Assert.Throws<CustomCommandsException>(() =>
-            TazelRegistriesFile.Parse($"1. {longName}\n  \"https://a.example\""));
-        Assert.Contains("maximum length", ex.Diagnostic!.Message, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public void HandlesNonAsciiEmptyEnvVarAndFilesystemUnsafeNamesSafely()
-    {
-        var text = """
-            1. "日本語"
-              "https://jp.example.com"
-            2. "../CON"
-              "https://win.example.com"
-            """;
-
-        var entries = TazelRegistriesFile.Parse(text);
-        Assert.Equal(2, entries.Count);
-        Assert.Null(entries[0].TokenEnvironmentVariable);
-        Assert.Matches("^[0-9a-f]{64}$", entries[0].CacheKey);
-        Assert.Equal("TAZEL_REGISTRY_CON_TOKEN", entries[1].TokenEnvironmentVariable);
-        Assert.Matches("^[0-9a-f]{64}$", entries[1].CacheKey);
-        Assert.NotEqual(entries[0].CacheKey, entries[1].CacheKey);
+        Assert.Equal(["mirror", "corp", "portal-modules", "by name", "old"], entries.Select(entry => entry.Name));
+        Assert.Equal([100, 50, 1, 0, 50], entries.Select(entry => entry.Priority));
+        Assert.Equal([true, true, true, true, false], entries.Select(entry => entry.Enabled));
+        Assert.Equal(["com.example.*", "org.example"], entries[0].Groups);
+        Assert.Empty(entries[1].Groups);
+        Assert.Equal("https://mirror.example.org/repo", entries[0].Address.AbsoluteUri);
+        Assert.Equal("https://tazel.example.com/index", entries[1].Address.AbsoluteUri);
+        Assert.Equal(("https://modules.tazel.net/", true), (entries[2].Address.AbsoluteUri, entries[2].IsBuiltIn));
+        Assert.Equal((2, 6), (entries[1].Line, entries[0].Line));
     }
 
     [Theory]
-    [InlineData("1. custom\n \"https://tazel.example.com\"", "multiple of 2")]
-    [InlineData("1. custom\n   \"https://tazel.example.com\"", "multiple of 2")]
-    [InlineData("1. custom\n \t\"https://tazel.example.com\"", "mixed tabs and spaces")]
-    [InlineData("1. portal-modules\n  \"https://tazel.example.com\"", "cannot declare a custom address")]
-    [InlineData("1. Portal-Modules\n  \"https://tazel.example.com\"", "reserved keyword")]
-    [InlineData("1. \"portal-modules\"\n  \"https://tazel.example.com\"", "reserved")]
-    [InlineData("1. \" Title \"\n  \"https://tazel.example.com\"", "leading or trailing whitespace")]
-    [InlineData("1. Corp\n  \"https://a.example\"\n2. corp\n  \"https://b.example\"", "duplicate registry name")]
-    [InlineData("1. \"Title Case\"\n  \"https://a.example\"\n2. \"Title-Case\"\n  \"https://b.example\"", "collides")]
-    [InlineData("1. custom\n", "missing its indented address")]
-    [InlineData("1. custom\n  \"https://a.example\"\n  \"https://b.example\"", "more than one indented line")]
-    [InlineData("1. custom\n  https://a.example", "unexpected character")]
-    [InlineData("1. custom\n  \"http://a.example\"", "invalid or unsupported registry address")]
-    [InlineData("1. custom\n  \"ftp://a.example\"", "invalid or unsupported registry address")]
-    [InlineData("1. custom\n  \"https://a.example?x=1\"", "must not contain a query or fragment")]
-    [InlineData("1. custom\n  \"https://a.example#frag\"", "must not contain a query or fragment")]
-    [InlineData("1. custom\n  \"https://user:pass@a.example\"", "must not contain embedded credentials")]
-    [InlineData("1. \"\"\n  \"https://a.example\"", "cannot be empty or whitespace")]
-    [InlineData("1. \"   \"\n  \"https://a.example\"", "cannot be empty or whitespace")]
-    [InlineData("0. portal-modules", "positive integer")]
-    [InlineData("1. portal-modules\n1. custom\n  \"https://a.example\"", "duplicate registry priority")]
-    [InlineData("1. custom\n  \"https://a.example\"\n2. custom\n  \"https://b.example\"", "duplicate registry name")]
-    [InlineData("  \"https://a.example\"", "unexpected indented line")]
-    [InlineData("1. custom\n  \"https://a.example", "unterminated string")]
-    [InlineData("<# open comment\n1. portal-modules", "unterminated block comment")]
-    public void RejectsInvalidRegistriesFiles(string input, string expectedMessagePart)
+    [InlineData("")]
+    [InlineData("# nothing yet\n\n")]
+    [InlineData("[portal-modules]")]
+    [InlineData("[portal-modules]\r\nEnabled=true\rPriority=1\r\n")]
+    public void TheBuiltInRegistryIsThereWithoutASection(string text)
     {
-        var ex = Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse(input));
-        Assert.NotNull(ex.Diagnostic);
-        Assert.Equal(ErrorCodes.RegistriesInvalid, ex.Diagnostic.Code);
-        Assert.Contains(expectedMessagePart, ex.Diagnostic.Message, StringComparison.OrdinalIgnoreCase);
+        var entry = Assert.Single(TazelRegistriesFile.Parse(text));
+        Assert.Equal(("portal-modules", 1, true, true), (entry.Name, entry.Priority, entry.Enabled, entry.IsBuiltIn));
+    }
+
+    [Fact]
+    public void TheBuiltInRegistryCanBeTurnedOffAndMoved()
+    {
+        Assert.False(Assert.Single(TazelRegistriesFile.Parse("[portal-modules]\nEnabled=false\n")).Enabled);
+        // The priority of one that is off is free.
+        var entries = TazelRegistriesFile.Parse("[portal-modules]\nEnabled=false\n[a]\nURI=https://a.example\nPriority=1\n");
+        Assert.Equal(["a", "portal-modules"], entries.Select(entry => entry.Name));
+        entries = TazelRegistriesFile.Parse("[a]\nURI=https://a.example\nPriority=1\n[portal-modules]\nPriority=9\n");
+        Assert.Equal(["portal-modules", "a"], entries.Select(entry => entry.Name));
+    }
+
+    [Theory]
+    [InlineData("URI=https://a.example/x#y", "no fragment")]
+    [InlineData("URI=https://a.example/x #y", null)]
+    [InlineData("URI=\"https://a.example/x\"#y", null)]
+    [InlineData("URI='https://a.example/x'\t# \"y", null)]
+    public void ANumberSignInsideAnAddressStartsNoComment(string line, string? message)
+    {
+        var text = $"[a]\nPriority=5\n{line}\n";
+        if (message is null)
+        {
+            Assert.Equal("https://a.example/x", TazelRegistriesFile.Parse(text)[0].Address.AbsoluteUri);
+            return;
+        }
+
+        Assert.Contains(message, Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse(text)).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ANameMayHaveSpacesAndAnyLetters()
+    {
+        var entries = TazelRegistriesFile.Parse("""
+            [Title Case]
+            URI=https://title.example.com
+            Priority=30
+            [ 日本語 ]
+            URI=https://jp.example.com
+            Priority=20
+            [../CON]
+            URI=https://win.example.com
+            Priority=10
+            """);
+
+        Assert.Equal(["Title Case", "日本語", "../CON", "portal-modules"], entries.Select(entry => entry.Name));
+        Assert.Equal(["TAZEL_REGISTRY_TITLE_CASE_TOKEN", null, "TAZEL_REGISTRY_CON_TOKEN"], entries.Take(3).Select(entry => entry.TokenEnvironmentVariable));
+        Assert.All(entries, entry => Assert.Matches("^[0-9a-f]{64}$", entry.CacheKey));
+        Assert.Equal(4, entries.Select(entry => entry.CacheKey).Distinct().Count());
+    }
+
+    private const string Custom = "[a]\nURI=https://a.example\nPriority=5\n";
+
+    [Theory]
+    [InlineData("URI=https://a.example\n", "before the first section", 1)]
+    [InlineData("[a]\nhttps://a.example\n", "neither a section nor a key", 2)]
+    [InlineData("[a\n", "has no ]", 1)]
+    [InlineData("[a] b\n", "after the name of the section", 1)]
+    [InlineData("[]\n", "has no name", 1)]
+    [InlineData("[ \t]\n", "has no name", 1)]
+    [InlineData("[a[b]\n", "no control characters", 1)]
+    [InlineData("[a\u0001b]\n", "no control characters", 1)]
+    [InlineData("[Portal-Modules]\n", "reserved", 1)]
+    [InlineData(Custom + "[A]\n", "there twice, first on line 1", 4)]
+    [InlineData("[a b]\nURI=https://a.example\nPriority=5\n[a-b]\n", "TAZEL_REGISTRY_A_B_TOKEN", 4)]
+    [InlineData("[a]\nPriority=5\n", "has no URI", 1)]
+    [InlineData("[a]\nURI=https://a.example\n", "has no Priority", 1)]
+    [InlineData("[a]\nuri=https://a.example\n", "no key 'uri'", 2)]
+    [InlineData("[a]\nAddress=https://a.example\n", "no key 'Address'", 2)]
+    [InlineData(Custom + "Priority=6\n", "given twice, first on line 3", 4)]
+    [InlineData("[a]\nURI=\n", "URI has no value", 2)]
+    [InlineData("[a]\nURI= # none\n", "URI has no value", 2)]
+    [InlineData("[a]\nURI=\"\"\n", "URI has no value", 2)]
+    [InlineData("[a]\nURI=#x\n", "URI has no value", 2)]
+    [InlineData("[Portal Modules]\nURI=https://a.example\nPriority=5\n", "the built-in portal-modules would take their token", 1)]
+    [InlineData("[a]\nURI=\"https://a.example\n", "no closing \"", 2)]
+    [InlineData("[a]\nURI='https://a.example' x\n", "after the value of URI", 2)]
+    [InlineData("[a]\nURI=https://a.example\nPriority=101\n", "from 0 to 100", 3)]
+    [InlineData("[a]\nURI=https://a.example\nPriority=-1\n", "from 0 to 100", 3)]
+    [InlineData("[a]\nURI=https://a.example\nPriority=first\n", "from 0 to 100", 3)]
+    [InlineData(Custom + "[b]\nURI=https://b.example\nPriority=5\n", "a has the priority 5 already", 6)]
+    [InlineData("[a]\nURI=https://a.example\nPriority=1\n", "which portal-modules has already", 1)]
+    [InlineData(Custom + "Enabled=True\n", "true or false", 4)]
+    [InlineData(Custom + "Groups=Com.Example\n", "is no group", 4)]
+    [InlineData(Custom + "Groups=*\n", "is no group", 4)]
+    [InlineData(Custom + "Groups=com.*.example\n", "is no group", 4)]
+    [InlineData(Custom + "Groups=com.a\nGroups=com.a\n", "belongs to a already, on line 4", 5)]
+    [InlineData("[a]\nURI=https://a.example\nPriority=0\nGroups=com.a\n", "groups and the priority 0", 4)]
+    [InlineData("[portal-modules]\nURI=https://a.example\n", "is built in", 2)]
+    [InlineData("[a]\nPriority=5\nURI=modules\n", "is no address", 3)]
+    [InlineData("[a]\nPriority=5\nURI=http://a.example\n", "cannot be at http://", 3)]
+    [InlineData("[a]\nPriority=5\nURI=tazel://a.example\n", "cannot be at tazel://", 3)]
+    [InlineData("[a]\nPriority=5\nURI=tazels://a.example\n", "cannot be at tazels://", 3)]
+    [InlineData("[a]\nPriority=5\nURI=tazel+https://a.example\n", "cannot be at tazel+https://", 3)]
+    [InlineData("[a]\nPriority=5\nURI=https://a.example?x=1\n", "no query", 3)]
+    [InlineData("[a]\nPriority=5\nURI=https://user:pass@a.example\n", "no user and no password", 3)]
+    public void WhatIsWrongIsNamedWithItsLine(string text, string message, int line)
+    {
+        var problem = Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse(text)).Diagnostic;
+        Assert.NotNull(problem);
+        Assert.Equal((ErrorCodes.RegistriesInvalid, line), (problem.Code, problem.Line));
+        Assert.Contains(message, problem.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ANameThatIsTooLongIsRefused()
+    {
+        var error = Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse($"[{new string('a', TazelRegistriesFile.MaxNameLength + 1)}]"));
+        Assert.Contains("at most 128", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AFileOfTheOldSyntaxIsShownInTheNewOne()
+    {
+        var problem = Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse("""
+            # Ours
+            <# 4. nobody
+              "https://nobody.example.com" #>
+            3. portal-modules
+            1. "Title Case"   # first
+              "tazel+https://title.example.com"
+            2. corp
+              'https://corp.example.com'
+            """)).Diagnostic;
+
+        Assert.NotNull(problem);
+        Assert.Equal(4, problem.Line);
+        var written = problem.Help![problem.Help!.IndexOf('[', StringComparison.Ordinal)..];
+        Assert.Equal("[Title Case]\nURI=https://title.example.com\nPriority=100\n\n[corp]\nURI=https://corp.example.com\nPriority=90", written);
+        Assert.Equal(["Title Case", "corp", "portal-modules"], TazelRegistriesFile.Parse(written).Select(entry => entry.Name));
+    }
+
+    [Theory]
+    [InlineData("1. portal-modules\n2. corp\n  \"https://c.example\"\n", "portal-modules", "corp")]
+    [InlineData("1. corp\n  \"https://c.example\"\n", "corp", "portal-modules")]
+    [InlineData("99999999999. late\n  \"https://l.example\"\n1. corp\n  \"https://c.example\"\n2. portal-modules\n", "corp", "portal-modules", "late")]
+    public void WhatIsShownForAnOldFileMeansTheSame(string text, params string[] order)
+    {
+        var help = Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse(text)).Diagnostic!.Help!;
+        var entries = TazelRegistriesFile.Parse(help[help.IndexOf('[', StringComparison.Ordinal)..]);
+        Assert.Equal(order, entries.Select(entry => entry.Name));
+        Assert.Equal(text.Contains("portal", StringComparison.Ordinal), entries.Single(entry => entry.IsBuiltIn).Enabled);
     }
 
     [Fact]
@@ -192,9 +235,15 @@ public sealed class RegistriesTests
                 module = Module.Define(new() { Group = "com.example", Name = "demo", Version = "0.1.0" });
                 """, TestContext.Current.CancellationToken);
             await File.WriteAllTextAsync(Path.Combine(dir, "tazel_registries.txt"), """
-                2. corp
-                  "https://tazel.example.com/reg"
-                1. portal-modules
+                [corp]
+                URI=https://tazel.example.com/reg
+                Priority=100
+                Groups=com.example.*
+                [trial]
+                URI=https://trial.example.com
+                Priority=0
+                [portal-modules]
+                Enabled=false
                 """, TestContext.Current.CancellationToken);
 
             using var output = new StringWriter();
@@ -202,8 +251,12 @@ public sealed class RegistriesTests
 
             Assert.Equal(0, status);
             var text = output.ToString();
-            Assert.Contains("1. portal-modules (built-in)  https://modules.tazel.net", text, StringComparison.Ordinal);
-            Assert.Contains("2. corp  https://tazel.example.com/reg", text, StringComparison.Ordinal);
+            Assert.Contains("""
+                corp  https://tazel.example.com/reg  priority 100
+                  com.example.* from here alone
+                trial  https://trial.example.com  only by name
+                portal-modules (built-in)  https://modules.tazel.net  off
+                """, text.ReplaceLineEndings("\n"), StringComparison.Ordinal);
         }
         finally
         {

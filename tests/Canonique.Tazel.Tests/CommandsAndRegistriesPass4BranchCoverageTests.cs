@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Canonique.Tazel.Cache;
 using Canonique.Tazel.Cli;
 using Canonique.Tazel.Dsl.Custom;
-using Canonique.Tazel.Dsl.Registries;
 using Canonique.Tazel.Output;
 using Canonique.Tazel.Project;
 using Xunit;
@@ -35,32 +34,6 @@ public sealed class CommandsAndRegistriesPass4BranchCoverageTests : IDisposable
         catch (IOException)
         {
             // Ignore transient cleanup lock on Windows.
-        }
-    }
-
-    [Fact]
-    public void TazelRegistriesCoversLineBreaksInvalidHeadersAndControlChars()
-    {
-        // CRLF, lone CR, and comment at EOF with no trailing newline
-        var validText = "1. portal-modules\r\n2. corp\r  \"https://example.com\"\r# eof comment";
-        var parsed = TazelRegistriesFile.Parse(validText, "tazel_registries.txt");
-        Assert.Equal(2, parsed.Count);
-
-        // Invalid headers & priorities & control characters
-        var invalidInputs = new[]
-        {
-            "1.\n  \"https://example.com\"\n",
-            "abc. name\n  \"https://example.com\"\n",
-            "1 foo bar\n  \"https://example.com\"\n",
-            "1. 123\n  \"https://example.com\"\n",
-            "0. zero\n  \"https://example.com\"\n",
-            "99999999999999999999. huge\n  \"https://example.com\"\n",
-            "1. \"bad\u0001name\"\n  \"https://example.com\"\n",
-            "1. \"bad\u007fname\"\n  \"https://example.com\"\n",
-        };
-        foreach (var text in invalidInputs)
-        {
-            Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse(text, "tazel_registries.txt"));
         }
     }
 

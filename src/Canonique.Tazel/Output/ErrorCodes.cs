@@ -354,10 +354,11 @@ internal static partial class ErrorCodes
             "--algorithm ml-kem-768 makes that pair.",
             "PublicKey = \"AAECAwQF...\"", "PublicKey = \"ed25519:AAECAwQF...\"", "MODULE.csx"),
         new(RegistriesInvalid, "a tazel_registries.txt file Tazel cannot read",
-            "tazel_registries.txt lists numbered module registries in priority order (names may use any casing, or be quoted " +
-            "when containing spaces) with indented quoted https://, tazel+https://, tazel+ssh://, or tazel:// URLs (no http://, " +
-            "query, fragment, or embedded credentials); 'portal-modules' is a built-in keyword with no address line.",
-            "1. custom\n  \"http://tazel.example.com\"", "1. portal-modules\n2. \"Title Case\"\n  \"https://tazel.example.com\"", "tazel_registries.txt"),
+            "tazel_registries.txt has a section [name] for each registry, with URI= (https://, without a query, a fragment or a " +
+            "password) and Priority=, from 0 to 100: the highest is asked first, and one with 0 only when a module names it. " +
+            "Enabled=false turns one off, and Groups=com.example.* says that these groups come from it alone; Groups may be " +
+            "repeated. [portal-modules] is built in, has no URI and has the priority 1. # starts a comment.",
+            "[custom]\nURI=http://modules.example.com\nPriority=50", "[custom]\nURI=https://modules.example.com\nPriority=50", "tazel_registries.txt"),
         new(Trash, "a Trash operation that was refused",
             "tazel clean --expunge moves .tazel/ to $TAZEL_HOME/Projects/<key>/Trash/.tazel-<fingerprint>, named by the " +
             "SHA-256 of its contents. An entry is never overwritten, a restore needs the module's .tazel/ to be gone, and " +
