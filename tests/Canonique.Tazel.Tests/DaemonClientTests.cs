@@ -18,6 +18,7 @@ namespace Canonique.Tazel.Tests;
 /// What <c>tazel dotnet daemon</c> does about a daemon it did not start: one of another build, one that no longer
 /// answers, and a record left behind. A socket in the test stands in for the daemon and a script for the program.
 /// </summary>
+[Collection("environment")]
 public sealed class DaemonClientTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("tzd-").FullName;
@@ -172,6 +173,54 @@ public sealed class DaemonClientTests : IDisposable
         Assert.True(result.Ok);
         Assert.Equal(said, result.Message);
         Assert.False(File.Exists(config.MetadataPath));
+    }
+
+    [Fact]
+    public async Task StartWaitsForAnotherStarterAndThenFindsTheDaemon()
+    {
+        SkipWithoutShell();
+        using var running = Sleeper();
+        var config = Config("exit 7");
+        using var daemon = new StandIn(config, "this-build", running);
+
+        Task<DaemonActionResult> waiting;
+        await using (new FileStream(Path.ChangeExtension(config.SocketPath, ".start"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            waiting = DaemonClient.StartAsync(config, Cancel);
+            await Task.Delay(120, Cancel);
+            Assert.False(waiting.IsCompleted);
+        }
+
+        var result = await waiting;
+        Assert.True(result.Ok);
+        Assert.Equal($"daemon already running (pid {running.Id})", result.Message);
+        running.Kill();
+    }
+
+    [Fact]
+    public async Task StartGivesUpWhenAnotherStarterHoldsTheGateOrTheDaemonNeverAnswers()
+    {
+        SkipWithoutShell();
+        var config = Config("exec sleep 60");
+        var patience = DaemonClient.StartTimeout;
+        DaemonClient.StartTimeout = TimeSpan.FromMilliseconds(150);
+        try
+        {
+            await using (new FileStream(Path.ChangeExtension(config.SocketPath, ".start"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                var blocked = await DaemonClient.StartAsync(config, Cancel);
+                Assert.False(blocked.Ok);
+                Assert.Equal("another command has been starting the daemon for ten seconds", blocked.Message);
+            }
+
+            var timedOut = await DaemonClient.StartAsync(config, Cancel);
+            Assert.False(timedOut.Ok);
+            Assert.Equal("timed out waiting for the daemon to accept connections", timedOut.Message);
+        }
+        finally
+        {
+            DaemonClient.StartTimeout = patience;
+        }
     }
 
     // Answers status with the given build and the sleeper's pid, and ends the sleeper when asked to shut down. Like the daemon

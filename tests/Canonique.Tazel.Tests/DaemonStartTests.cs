@@ -3,7 +3,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -146,5 +148,149 @@ public sealed class DaemonStartTests : IDisposable
         Assert.False(DaemonClient.IsOfThisBuild(Reply("this-build", null), config));
         Assert.False(DaemonClient.IsOfThisBuild(Reply("this-build", "b2"), config));
         Assert.False(DaemonClient.IsOfThisBuild(Reply("another", null), config));
+    }
+
+    [Fact]
+    public async Task MissingProgramAndCancellationAreHandledCleanly()
+    {
+        var config = Config("exec sleep 60");
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        Assert.False(await DaemonStart.TryAsync(config, DaemonWish.Aloud, _said.Add, cancelled.Token));
+        Assert.Empty(_said);
+        Assert.Null(DaemonStart.FailedAt(config));
+
+        var missing = config with { ExecutablePath = Path.Combine(_root, "does-not-exist") };
+        Assert.False(await DaemonStart.TryAsync(missing, DaemonWish.Aloud, _said.Add, Cancel));
+        Assert.Single(_said);
+        Assert.Contains("the daemon did not start", _said[0], StringComparison.Ordinal);
+        Assert.NotNull(DaemonStart.FailedAt(missing));
+    }
+
+    [Fact]
+    public async Task UnreadableOrDirectoryFailureNotesDoNotThrow()
+    {
+        var config = Config("exit 7");
+        config.EnsureDirectory();
+        var failure = Path.ChangeExtension(config.SocketPath, ".failed");
+
+        // A directory at the failure path makes Note and ForgetFailure hit their catch handlers on every OS.
+        Directory.CreateDirectory(failure);
+        Assert.False(await DaemonStart.TryAsync(config, DaemonWish.Quietly, _said.Add, Cancel));
+        DaemonStart.ForgetFailure(config);
+        Directory.Delete(failure);
+
+        // An unreadable failure file makes FailedAt hit its catch handler.
+        await File.WriteAllTextAsync(failure, $"{config.Build} {DateTimeOffset.UtcNow:O}", Cancel);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(failure, UnixFileMode.None);
+            try
+            {
+                Assert.Null(DaemonStart.FailedAt(config));
+            }
+            finally
+            {
+                File.SetUnixFileMode(failure, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ExistingDaemonsOfThisBuildOrBusyOlderOnesAreLeftAloneAndIdleOlderOnesAreReplaced()
+    {
+        var config = Config("exit 7") with { Build = "new-build" };
+        config.EnsureDirectory();
+        var sameServer = new DaemonServer(config, new Version(0, 9, 0));
+        using var stopSame = new CancellationTokenSource();
+        var sameRun = sameServer.RunAsync(stopSame.Token);
+        try
+        {
+            while (await DaemonClient.TryStatusAsync(config, Cancel) is null)
+            {
+                await Task.Delay(20, Cancel);
+            }
+
+            Assert.False(await DaemonStart.TryAsync(config, DaemonWish.Aloud, _said.Add, Cancel));
+            Assert.Equal(0, Runs);
+        }
+        finally
+        {
+            await stopSame.CancelAsync();
+            await sameRun;
+            sameServer.Dispose();
+        }
+
+        // An older daemon with a separate process PID so TerminateAsync observes its exit cleanly.
+        using var sleeper = Process.Start(new ProcessStartInfo("sleep", "60") { UseShellExecute = false })!;
+        string? activeCommand = "tazel build //...";
+        using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        listener.Bind(new UnixDomainSocketEndPoint(config.SocketPath));
+        listener.Listen();
+        var serve = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    using var client = await listener.AcceptAsync();
+                    await using var stream = new NetworkStream(client, ownsSocket: false);
+                    var request = await DaemonProtocol.ReadAsync<DaemonRequest>(stream, CancellationToken.None);
+                    await DaemonProtocol.WriteAsync(stream,
+                        new DaemonReply(1, true, sleeper.Id, config.AssemblyMvid, "0.8.6", "10", 0, 0, 0, activeCommand, null, "old-build"),
+                        CancellationToken.None);
+                    if (request?.Kind == "shutdown")
+                    {
+                        sleeper.Kill();
+                        break;
+                    }
+                }
+            }
+            catch (Exception error) when (error is SocketException or IOException or ObjectDisposedException)
+            {
+                // The test is over.
+            }
+        }, Cancel);
+
+        try
+        {
+            // Busy older daemon stays untouched.
+            Assert.False(await DaemonStart.TryAsync(config, DaemonWish.Aloud, _said.Add, Cancel));
+            Assert.Equal(0, Runs);
+
+            // Idle older daemon is stopped and replacement is attempted (runs the dummy script).
+            activeCommand = null;
+            Assert.False(await DaemonStart.TryAsync(config, DaemonWish.Quietly, _said.Add, Cancel));
+            Assert.Equal(1, Runs);
+            Assert.True(sleeper.HasExited);
+        }
+        finally
+        {
+            listener.Dispose();
+            if (!sleeper.HasExited)
+            {
+                sleeper.Kill();
+            }
+
+            await serve;
+        }
+    }
+
+    [Fact]
+    public async Task RemoveOwnFilesIgnoresAnUnwritableGate()
+    {
+        var config = Config("exit 0");
+        using var server = new DaemonServer(config, new Version(0, 9, 0));
+        using var stop = new CancellationTokenSource();
+        var running = server.RunAsync(stop.Token);
+        while (await DaemonClient.TryStatusAsync(config, Cancel) is null)
+        {
+            await Task.Delay(20, Cancel);
+        }
+
+        // Making the .start gate a directory forces UnauthorizedAccessException inside RemoveOwnFiles.
+        Directory.CreateDirectory(Path.ChangeExtension(config.SocketPath, ".start"));
+        await stop.CancelAsync();
+        Assert.Equal(0, await running);
     }
 }

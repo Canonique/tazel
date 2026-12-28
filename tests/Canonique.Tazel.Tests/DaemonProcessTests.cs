@@ -97,6 +97,15 @@ public sealed class DaemonProcessTests : IAsyncLifetime
         Assert.Contains("running: true", (await RunAsync([], "log", "daemon")).Output, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ZeroIdleMinutesSaysTheDaemonGoesOnUntilEnded()
+    {
+        var noIdle = new Dictionary<string, string> { ["TAZEL_DAEMON_IDLE_MINUTES"] = "0" };
+        var (output, status) = await RunAsync(noIdle, "query", "//...");
+        Assert.Equal(0, status);
+        Assert.Contains("goes on until it is ended", output, StringComparison.Ordinal);
+    }
+
     private async Task<(string Output, int Status)> RunAsync(Dictionary<string, string> environment, params string[] arguments)
     {
         var start = new ProcessStartInfo("dotnet")

@@ -21,7 +21,9 @@ internal sealed record DaemonActionResult(bool Ok, string Message, int? Pid = nu
 internal static class DaemonClient
 {
     private static readonly TimeSpan PingTimeout = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long starting a daemon may wait for the gate or for the socket to answer.</summary>
+    internal static TimeSpan StartTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
     /// <summary>How long a daemon that was asked to end may take for the command it runs.</summary>
     internal static TimeSpan TerminateTimeout { get; set; } = TimeSpan.FromSeconds(60);
