@@ -41,70 +41,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          # The newest 10.0 SDK, with every security fix; global.json only sets the lowest one (10.0.100).
-          dotnet-version: 10.0.x
-          global-json-file: global.json
+      - uses: $/.github/actions/dotnet
 
-      # Zig for the Zig tests; checked against the SHA-256 that ziglang.org publishes.
-      - name: Install Zig
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/zig"
-          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
-          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
-
-      # Official Microsoft.Z3 NuGet does not bundle linux-x64 or osx-arm64 native binaries.
-      - name: Install libz3 (Linux)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libz3-4
-
-      # clang on Windows takes the headers and libraries of MSVC from the environment vcvars64 sets.
-      - name: Load the MSVC environment
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >NUL && set" | ForEach-Object {
-            if ($_ -match '^(INCLUDE|LIB|LIBPATH|PATH)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
-          }
-
-      # The STL of this Visual Studio needs Clang 22 or newer, which the image does not have: LLVM 23.1.5 from its MSI,
-      # checked against the SHA-256 of its release and unpacked by an administrative install, comes first on PATH.
-      - name: Restore LLVM
-        if: runner.os == 'Windows'
-        id: llvm
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/llvm
-          key: llvm-23.1.5-win64-msi
-
-      - name: Install LLVM
-        if: runner.os == 'Windows' && steps.llvm.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $msi = Join-Path $env:RUNNER_TEMP "llvm.msi"
-          Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-win64.msi" -OutFile $msi
-          $sha = (Get-FileHash -Algorithm SHA256 $msi).Hash.ToLowerInvariant()
-          if ($sha -ne "288ab326377157a9e02e6fb9724914cc2b55963882d493a405f31dc66e837c12") { throw "LLVM has the SHA-256 $sha" }
-          $llvm = Join-Path $env:RUNNER_TEMP "llvm"
-          $process = Start-Process msiexec.exe -ArgumentList "/a", "`"$msi`"", "/qn", "TARGETDIR=`"$llvm`"" -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "msiexec failed with $($process.ExitCode)" }
-
-      - name: Put LLVM first on PATH
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $clang = Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP "llvm") -Recurse -Filter clang.exe | Select-Object -First 1
-          if ($null -eq $clang) { throw "the LLVM install has no clang.exe" }
-          "PATH=$($clang.DirectoryName);${env:PATH}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: $/.github/actions/test-tools
 
       # Warnings are errors in every project (Directory.Build.props).
       - name: Build
@@ -156,11 +95,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          # The newest 10.0 SDK, with every security fix; global.json only sets the lowest one (10.0.100).
-          dotnet-version: 10.0.x
-          global-json-file: global.json
+      - uses: $/.github/actions/dotnet
 
       # The reference of the project-file types; every DocFX warning fails it.
       - name: DocFX
@@ -188,11 +123,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          # The newest 10.0 SDK, with every security fix; global.json only sets the lowest one (10.0.100).
-          dotnet-version: 10.0.x
-          global-json-file: global.json
+      - uses: $/.github/actions/dotnet
 
       # The runners have KVM; the device is opened to the runner's user, and virtiofsd and the kernel's build tools are
       # installed from Ubuntu.

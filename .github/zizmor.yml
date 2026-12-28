@@ -7,3 +7,8 @@ rules:
   use-trusted-publishing:
     ignore:
       - release.yml
+  # An action cannot say which events may run it, so zizmor takes every write to PATH for one that a stranger controls. These
+  # write directories the actions make themselves, and what vcvars64 of the runner prints.
+  github-env:
+    ignore:
+      - action.yml
