@@ -425,7 +425,8 @@ internal static class Help
             .NET, offline: GCHeapHardLimit, RyuJIT, .NET, CLI (the Common Language Infrastructure, never a command
             line), CIL, CLR, C++/CLI, C#, WorkstationGC, BackgroundGC, daemon, CTS, VES, ECMA-335.
 
-            daemon manages the persistent .NET daemon for this installation and user:
+            daemon manages the persistent .NET daemon for this installation and user. The first build, test or query
+            starts it, except in CI; start-daemon: false; in the user's tazel_options.txt keeps them from that.
               start       starts the daemon (does not duplicate an existing one)
               restart     terminates and restarts the daemon
               terminate   waits up to 60 seconds for running commands, then stops gracefully

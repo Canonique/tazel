@@ -200,6 +200,40 @@ public sealed class DaemonRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WhoWouldNotWaitWithoutADaemonDoesNotWaitForIt()
+    {
+        var release = new TaskCompletionSource();
+        var begun = new TaskCompletionSource();
+        await StartAsync(async (_, _, _, _, _) =>
+        {
+            begun.TrySetResult();
+            await release.Task;
+            return 0;
+        });
+        var other = Directory.CreateDirectory(Path.Combine(_directory, "other")).FullName;
+
+        var first = RunAsync();
+        await begun.Task.WaitAsync(Cancel);
+        // Another module, and a query, which writes nothing. Nobody wishes for a second daemon while this one is at work.
+        var wishes = 0;
+        DaemonWish Wish()
+        {
+            wishes++;
+            return DaemonWish.Aloud;
+        }
+
+        Assert.Null(await DaemonRunner.TryRunAsync(Build, other, Config, _secondOutput, _secondErrors, Cancel, Wish));
+        Assert.Null(await DaemonRunner.TryRunAsync(["query", "//..."], _directory, Config, _secondOutput, _secondErrors, Cancel, Wish));
+        Assert.Equal((2, 0L), (wishes, _secondErrors.Length));
+
+        release.SetResult();
+        Assert.Equal(0, await first);
+        // It is free now, and nobody is asked about a daemon that runs.
+        Assert.Equal(0, await DaemonRunner.TryRunAsync(Build, other, Config, _secondOutput, _secondErrors, Cancel, Wish));
+        Assert.Equal(2, wishes);
+    }
+
+    [Fact]
     public async Task ShutdownLetsTheCommandFinish()
     {
         var release = new TaskCompletionSource();

@@ -91,6 +91,12 @@ public sealed record TazelOptions
     /// <c>--source-digests</c> and <c>--nosource-digests</c>; default false, so that an edited comment compiles nothing.
     /// </summary>
     public bool SourceDigests { get; init; }
+
+    /// <summary>
+    /// <c>start-daemon</c>: whether <c>build</c>, <c>test</c> and <c>query</c> start the daemon when none runs; default true.
+    /// Read only from the user's own <c>tazel_options.txt</c>.
+    /// </summary>
+    public bool StartDaemon { get; init; } = true;
 }
 
 /// <summary>The options that hold in a directory, with the layer each came from and the layers read.</summary>
@@ -174,10 +180,11 @@ public static class TazelOptionsFile
 
     private static readonly string[] Keys =
         ["sandboxing-with-microvm", "microvm-network", "microvm-memory", "microvm-cpus", "platform", "message-language",
-            "dotnet-settings", "local-resources", "trash-max-age", "trash-max-size", "working-set", "working-set-strict", "source-digests"];
+            "dotnet-settings", "local-resources", "trash-max-age", "trash-max-size", "working-set", "working-set-strict", "source-digests",
+            "start-daemon"];
 
     /// <summary>The options only the user's own <c>tazel_options.txt</c> may set: a project cannot change them.</summary>
-    public static IReadOnlyList<string> UserOnly { get; } = ["trash-max-age", "trash-max-size"];
+    public static IReadOnlyList<string> UserOnly { get; } = ["trash-max-age", "trash-max-size", "start-daemon"];
 
     private const int MaxTrashAgeDays = 36_500;
     private const int MaxTrashSizeMiB = 1_048_576 * 16;
@@ -327,7 +334,7 @@ public static class TazelOptionsFile
                 {
                     throw new TazelOptionsException(
                         $"{layer.File} sets {key}, which only the user's own {TazelOptions.FileName} in " +
-                        $"$TAZEL_HOME/User/ may set: a project does not decide how a user's Trash is collected");
+                        $"$TAZEL_HOME/User/ may set: a project does not decide {(key == "start-daemon" ? "what runs in the background" : "how a user's Trash is collected")}");
                 }
 
                 origins[key] = layer;
@@ -344,6 +351,7 @@ public static class TazelOptionsFile
                     "working-set" => merged with { WorkingSet = options.WorkingSet },
                     "working-set-strict" => merged with { WorkingSetStrict = options.WorkingSetStrict },
                     "source-digests" => merged with { SourceDigests = options.SourceDigests },
+                    "start-daemon" => merged with { StartDaemon = options.StartDaemon },
                     _ => merged,
                 };
             }
@@ -454,6 +462,7 @@ public static class TazelOptionsFile
                     "trash-max-size" => options with { TrashMaxSizeMiB = Whole(value, 0, MaxTrashSizeMiB, "MiB") },
                     "working-set-strict" => options with { WorkingSetStrict = Boolean(value) },
                     "source-digests" => options with { SourceDigests = Boolean(value) },
+                    "start-daemon" => options with { StartDaemon = Boolean(value) },
                     "message-language" => options with { MessageLanguage = MessageLanguageOf(value) },
                     _ => options with { Platform = PlatformOf(value) },
                 };
