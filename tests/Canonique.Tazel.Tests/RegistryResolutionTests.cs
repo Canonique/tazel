@@ -16,21 +16,21 @@ using Xunit;
 
 namespace Canonique.Tazel.Tests;
 
-/// <summary>Which registry a module comes from (Resolution.md §2) and the manifest cache (§6).</summary>
+/// <summary>Which registry a module comes from (Resolution.md §2) and the cache of indexes (§6).</summary>
 [Collection(nameof(RegistryTimingCollection))]
 public sealed class RegistryResolutionTests : IDisposable
 {
-    private const string Manifest = """{"group":"com.example","module":"base","versions":[{"version":"1.0.0","pushed":"2026-11-20T10:00:00Z","yanked":false,"dependencies":[]}]}""";
-    private static readonly string ManifestPath = PortalModulesClient.ManifestPath("com.example", "base");
+    private const string Index = """{"schemaVersion":1,"group":"com.example","name":"base","versions":[]}""";
+    private static readonly string IndexPath = RegistryClient.IndexPath("com.example", "base");
 
-    private readonly IReadOnlyList<TimeSpan> _backoff = PortalModulesClient.Backoff;
+    private readonly IReadOnlyList<TimeSpan> _backoff = HttpRegistryFiles.Backoff;
     private readonly string _cache = Path.Combine(Path.GetTempPath(), "tazel-registry-cache-" + Guid.NewGuid().ToString("N"));
 
-    public RegistryResolutionTests() => PortalModulesClient.Backoff = [TimeSpan.Zero, TimeSpan.Zero];
+    public RegistryResolutionTests() => HttpRegistryFiles.Backoff = [TimeSpan.Zero, TimeSpan.Zero];
 
     public void Dispose()
     {
-        PortalModulesClient.Backoff = _backoff;
+        HttpRegistryFiles.Backoff = _backoff;
         if (Directory.Exists(_cache))
         {
             Directory.Delete(_cache, recursive: true);
@@ -73,22 +73,25 @@ public sealed class RegistryResolutionTests : IDisposable
         return response;
     };
 
-    private PortalModulesClient Client(string name, Stub stub, bool offline = false, bool cached = false) =>
-        new(new Uri($"https://{name}.example"), stub, name: name, offline: offline, cache: cached ? Path.Combine(_cache, name) : null);
+    private RegistryClient Client(string name, HttpMessageHandler stub, bool offline = false, bool cached = false)
+    {
+        var address = new Uri($"https://{name}.example");
+        return new RegistryClient(name, address, new HttpRegistryFiles(name, address, stub), offline, cached ? Path.Combine(_cache, name) : null);
+    }
 
     [Fact]
-    public async Task AModuleComesFromTheFirstRegistryThatHasItsManifest()
+    public async Task AModuleComesFromTheFirstRegistryThatHasItsIndex()
     {
         var first = new Stub();
-        var second = new Stub().Answer(ManifestPath, Ok(Manifest));
+        var second = new Stub().Answer(IndexPath, Ok(Index));
         using var registries = Registries.Of(Client("first", first), Client("second", second));
 
-        var found = await registries.ManifestAsync("com.example", "base", null, TestContext.Current.CancellationToken);
+        var found = await registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken);
         Assert.Equal("second", found!.Value.From.Name);
         Assert.Single(first.Asked);
 
-        first.Answer(ManifestPath, Ok(Manifest));
-        found = await registries.ManifestAsync("com.example", "base", null, TestContext.Current.CancellationToken);
+        first.Answer(IndexPath, Ok(Index));
+        found = await registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken);
         Assert.Equal("first", found!.Value.From.Name);
     }
 
@@ -99,12 +102,12 @@ public sealed class RegistryResolutionTests : IDisposable
     [InlineData(HttpStatusCode.Gone, "answered 410")]
     public async Task OnlyA404SendsTazelToTheNextRegistry(HttpStatusCode code, string message)
     {
-        var first = new Stub().Answer(ManifestPath, Status(code));
-        var second = new Stub().Answer(ManifestPath, Ok(Manifest));
+        var first = new Stub().Answer(IndexPath, Status(code));
+        var second = new Stub().Answer(IndexPath, Ok(Index));
         using var registries = Registries.Of(Client("first", first), Client("second", second));
 
         var error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => registries.ManifestAsync("com.example", "base", null, TestContext.Current.CancellationToken));
+            () => registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken));
         Assert.Contains("first", error.Message, StringComparison.Ordinal);
         Assert.Contains(message, error.Message, StringComparison.Ordinal);
         Assert.Empty(second.Asked);
@@ -113,14 +116,14 @@ public sealed class RegistryResolutionTests : IDisposable
     [Fact]
     public async Task APinnedRegistryIsAskedAlone()
     {
-        var first = new Stub().Answer(ManifestPath, Ok(Manifest));
+        var first = new Stub().Answer(IndexPath, Ok(Index));
         var second = new Stub();
         using var registries = Registries.Of(Client("first", first), Client("second", second));
 
-        Assert.Null(await registries.ManifestAsync("com.example", "base", "second", TestContext.Current.CancellationToken));
+        Assert.Null(await registries.IndexAsync("com.example", "base", "second", TestContext.Current.CancellationToken));
         Assert.Empty(first.Asked);
         var error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => registries.ManifestAsync("com.example", "base", "third", TestContext.Current.CancellationToken));
+            () => registries.IndexAsync("com.example", "base", "third", TestContext.Current.CancellationToken));
         Assert.Contains("does not name; it names first, second", error.Message, StringComparison.Ordinal);
     }
 
@@ -153,21 +156,21 @@ public sealed class RegistryResolutionTests : IDisposable
     [Fact]
     public async Task AModuleOfAGroupComesFromItsRegistryOrFromNowhere()
     {
-        var (ours, other) = (new Stub(), new Stub().Answer(ManifestPath, Status(HttpStatusCode.InternalServerError)));
+        var (ours, other) = (new Stub(), new Stub().Answer(IndexPath, Status(HttpStatusCode.InternalServerError)));
         using var registries = Registries.Of(Source("other", other, 100), Source("ours", ours, 5, groups: "com.example.*"));
 
-        Assert.Null(await registries.ManifestAsync("com.example", "base", null, TestContext.Current.CancellationToken));
+        Assert.Null(await registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken));
         Assert.Empty(other.Asked);
         Assert.Single(ours.Asked);
         Assert.Equal("ours", registries.AskedFor("com.example.deep"));
         Assert.Equal("other, ours", registries.AskedFor("com.examples"));
 
         var error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => registries.ManifestAsync("com.example", "base", "other", TestContext.Current.CancellationToken));
+            () => registries.IndexAsync("com.example", "base", "other", TestContext.Current.CancellationToken));
         Assert.Contains("comes from ours alone", error.Message, StringComparison.Ordinal);
         error = Assert.Throws<Project.ProjectException>(() => registries.ClientOf("com.example", "base", "other"));
         Assert.Contains("comes from ours alone; run tazel update", error.Message, StringComparison.Ordinal);
-        Assert.Null(await registries.ManifestAsync("com.example", "base", "ours", TestContext.Current.CancellationToken));
+        Assert.Null(await registries.IndexAsync("com.example", "base", "ours", TestContext.Current.CancellationToken));
         Assert.Empty(other.Asked);
     }
 
@@ -191,10 +194,10 @@ public sealed class RegistryResolutionTests : IDisposable
         var other = new Stub();
         using var registries = Registries.Of(Source("other", other, 100), Source("ours", new Stub(), 5, enabled: false, "com.example"));
         var error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => registries.ManifestAsync("com.example", "base", null, TestContext.Current.CancellationToken));
+            () => registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken));
         Assert.Contains("ours alone, which has Enabled=false", error.Message, StringComparison.Ordinal);
         error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => registries.ManifestAsync("org.example", "base", "ours", TestContext.Current.CancellationToken));
+            () => registries.IndexAsync("org.example", "base", "ours", TestContext.Current.CancellationToken));
         Assert.Contains("the registry ours, which has Enabled=false", error.Message, StringComparison.Ordinal);
 
         // Nor does a lock that is there already lead elsewhere.
@@ -213,33 +216,33 @@ public sealed class RegistryResolutionTests : IDisposable
     [Fact]
     public async Task ARegistryWithThePriorityZeroIsAskedOnlyByName()
     {
-        var trial = new Stub().Answer(ManifestPath, Ok("""{"group":"com.example","module":"base","versions":[]}"""));
+        var trial = new Stub().Answer(IndexPath, Ok(Index));
         using var registries = Registries.Of(Source("trial", trial, 0));
-        Assert.Null(await registries.ManifestAsync("com.example", "base", null, TestContext.Current.CancellationToken));
+        Assert.Null(await registries.IndexAsync("com.example", "base", null, TestContext.Current.CancellationToken));
         Assert.Empty(trial.Asked);
         Assert.StartsWith("none, since", registries.AskedFor("com.example"), StringComparison.Ordinal);
         Assert.Contains("comes from no registry", Assert.Throws<Project.ProjectException>(() => registries.ClientOf("com.example", "base", null)).Message, StringComparison.Ordinal);
 
-        Assert.NotNull(await registries.ManifestAsync("com.example", "base", "Trial", TestContext.Current.CancellationToken));
+        Assert.NotNull(await registries.IndexAsync("com.example", "base", "Trial", TestContext.Current.CancellationToken));
         Assert.Equal("trial", registries.ClientOf("com.example", "base", "trial").Name);
     }
 
     [Fact]
     public async Task ATimeoutIsRetriedLikeA5xx()
     {
-        var was = PortalModulesClient.RequestTimeout;
-        PortalModulesClient.RequestTimeout = TimeSpan.FromMilliseconds(50);
+        var was = HttpRegistryFiles.RequestTimeout;
+        HttpRegistryFiles.RequestTimeout = TimeSpan.FromMilliseconds(50);
         try
         {
-            using var client = new PortalModulesClient(new Uri("https://slow.example"), new SlowHandler(), name: "slow");
+            using var client = Client("slow", new SlowHandler());
             var error = await Assert.ThrowsAsync<Project.ProjectException>(
-                () => client.ManifestAsync("com.example", "base", TestContext.Current.CancellationToken));
+                () => client.IndexAsync("com.example", "base", TestContext.Current.CancellationToken));
             Assert.Contains("did not answer within", error.Message, StringComparison.Ordinal);
             Assert.Contains("3 times", error.Message, StringComparison.Ordinal);
         }
         finally
         {
-            PortalModulesClient.RequestTimeout = was;
+            HttpRegistryFiles.RequestTimeout = was;
         }
     }
 
@@ -256,35 +259,35 @@ public sealed class RegistryResolutionTests : IDisposable
     [Fact]
     public async Task ATimeoutOrA5xxIsRetriedTwice()
     {
-        var stub = new Stub().Answer(ManifestPath,
-            Status(HttpStatusCode.ServiceUnavailable), Status(HttpStatusCode.BadGateway), Ok(Manifest));
+        var stub = new Stub().Answer(IndexPath,
+            Status(HttpStatusCode.ServiceUnavailable), Status(HttpStatusCode.BadGateway), Ok(Index));
         using var client = Client("first", stub);
-        Assert.NotNull(await client.ManifestAsync("com.example", "base", TestContext.Current.CancellationToken));
+        Assert.NotNull(await client.IndexAsync("com.example", "base", TestContext.Current.CancellationToken));
         Assert.Equal(3, stub.Asked.Count);
     }
 
     [Fact]
     public async Task TheCacheRevalidatesWithItsETagAndServesOfflineCommands()
     {
-        var stub = new Stub().Answer(ManifestPath, Ok(Manifest, "\"v1\""), request =>
+        var stub = new Stub().Answer(IndexPath, Ok(Index, "\"v1\""), request =>
             request.Headers.IfNoneMatch.Any(tag => tag.Tag == "\"v1\"")
                 ? new HttpResponseMessage(HttpStatusCode.NotModified)
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") });
         using (var client = Client("first", stub, cached: true))
         {
-            Assert.Equal(Manifest, await client.ManifestTextAsync("com.example", "base", TestContext.Current.CancellationToken));
+            Assert.Equal(Index, (await client.IndexAsync("com.example", "base", TestContext.Current.CancellationToken))?.Text);
             // Revalidated: 304, and the cached text is what comes back.
-            Assert.Equal(Manifest, await client.ManifestTextAsync("com.example", "base", TestContext.Current.CancellationToken));
+            Assert.Equal(Index, (await client.IndexAsync("com.example", "base", TestContext.Current.CancellationToken))?.Text);
         }
 
         Assert.Equal(2, stub.Asked.Count);
         using var offline = Client("first", stub, offline: true, cached: true);
-        Assert.Equal(Manifest, await offline.ManifestTextAsync("com.example", "base", TestContext.Current.CancellationToken));
+        Assert.Equal(Index, (await offline.IndexAsync("com.example", "base", TestContext.Current.CancellationToken))?.Text);
         Assert.Equal(2, stub.Asked.Count);
 
         using var empty = Client("other", new Stub(), offline: true, cached: true);
         var error = await Assert.ThrowsAsync<Project.ProjectException>(
-            () => empty.ManifestTextAsync("com.example", "base", TestContext.Current.CancellationToken));
+            () => empty.IndexAsync("com.example", "base", TestContext.Current.CancellationToken));
         Assert.Contains("neither vendor/ nor the cache", error.Message, StringComparison.Ordinal);
     }
 }

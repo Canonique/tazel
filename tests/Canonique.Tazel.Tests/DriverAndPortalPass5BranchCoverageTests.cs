@@ -45,15 +45,6 @@ public sealed class DriverAndPortalPass5BranchCoverageTests : IDisposable
         }
     }
 
-    private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            _ = cancellationToken;
-            return Task.FromResult(respond(request));
-        }
-    }
-
     [Fact]
     public async Task CCPlannerCoversTriplesLibtoolStaticMinGwWindowsCoverageAndCustomCpu()
     {
@@ -222,72 +213,5 @@ public sealed class DriverAndPortalPass5BranchCoverageTests : IDisposable
         var noZigPlat = wsLin.ResolvePlatform("//tc:nozig_plat", "test");
         var pNoZig = new Planner(wsLin, new BuildOptions { Platform = noZigPlat, Mode = BuildMode.Debug }, new ToolchainChooser(wsLin, noZigPlat));
         Assert.Throws<ProjectException>(() => pNoZig.Plan(wsLin.Targets[Labels.Target("//:zlib", PackageId.Root)]));
-    }
-
-    [Fact]
-    public async Task PortalModulesClientCoversErrorsCacheMissShaMismatchAndHighestPrerelease()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        // Non-HTTPS non-loopback rejected
-        Assert.Throws<ProjectException>(() => new PortalModulesClient(new Uri("http://example.com")));
-
-        // Highest with prereleases only vs releases
-        var preOnly = new ModuleManifest("g", "m", [
-            new ManifestVersion("1.0.0-alpha.1", DateTimeOffset.UtcNow, false, []),
-            new ManifestVersion("1.0.0-beta.1", DateTimeOffset.UtcNow, false, []),
-        ]);
-        Assert.Equal("1.0.0-beta.1", PortalModulesClient.Highest(preOnly)!.Version);
-
-        var cacheDir = Path.Combine(_root, "portal_cache");
-        var vendorDir = Path.Combine(_root, "portal_vendor");
-        Directory.CreateDirectory(vendorDir);
-        var vendorSums = Path.Combine(vendorDir, "com.example.demo-1.0.0.tazel.tar.xz.sha256sums");
-        File.WriteAllText(vendorSums, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  com.example.demo-1.0.0.tazel.tar.xz\n");
-
-        using var handler = new StubHttpHandler(req =>
-        {
-            var path = req.RequestUri!.AbsolutePath;
-            if (path.EndsWith("index.json", StringComparison.Ordinal))
-            {
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("null", Encoding.UTF8, "application/json") };
-            }
-
-            if (path.EndsWith("badsums.tazel.tar.xz.sha256sums", StringComparison.Ordinal))
-            {
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("aaaa  other.tar.xz\n") };
-            }
-
-            if (path.EndsWith("mismatch.tazel.tar.xz.sha256sums", StringComparison.Ordinal))
-            {
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  com.example.mismatch-1.0.0.tazel.tar.xz\n") };
-            }
-
-            if (path.EndsWith("com.example.mismatch-1.0.0.tazel.tar.xz", StringComparison.Ordinal))
-            {
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("tampered")) };
-            }
-
-            if (path.EndsWith("fail404.tazel.tar.xz.sha256sums", StringComparison.Ordinal))
-            {
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  com.example.fail404-1.0.0.tazel.tar.xz\n") };
-            }
-
-            return new HttpResponseMessage(HttpStatusCode.NotFound);
-        });
-
-        using var client = new PortalModulesClient(new Uri("http://127.0.0.1:8080"), handler, vendor: vendorDir, cache: cacheDir);
-        // Vendored sha256sums hit
-        Assert.Equal(new string('a', 64), await client.ArchiveSha256Async("com.example", "demo", "1.0.0", ct));
-        // ManifestTextAsync cache miss + 404 -> null
-        Assert.Null(await client.ManifestTextAsync("com.example", "missing", ct));
-        // CatalogAsync returning JSON "null" -> ProjectException
-        await Assert.ThrowsAsync<ProjectException>(() => client.CatalogAsync(ct));
-        // ArchiveSha256Async 404 & missing entry in sums
-        await Assert.ThrowsAsync<ProjectException>(() => client.ArchiveSha256Async("com.example", "nope", "1.0.0", ct));
-        // DownloadAsync error branches: missing sums, bad sums entry, archive 404, archive SHA mismatch
-        var dlDir = Path.Combine(_root, "dl");
-        await Assert.ThrowsAsync<ProjectException>(() => client.DownloadAsync("com.example", "nope", "1.0.0", dlDir, ct));
-        await Assert.ThrowsAsync<ProjectException>(() => client.DownloadAsync("com.example", "fail404", "1.0.0", dlDir, ct));
-        await Assert.ThrowsAsync<ProjectException>(() => client.DownloadAsync("com.example", "mismatch", "1.0.0", dlDir, ct));
     }
 }

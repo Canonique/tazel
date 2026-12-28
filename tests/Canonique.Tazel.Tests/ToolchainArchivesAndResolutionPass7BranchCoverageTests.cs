@@ -218,8 +218,8 @@ public sealed class ToolchainArchivesAndResolutionPass7BranchCoverageTests : IDi
 
         // 1. Conflicting registry pins for the same module
         using var emptyHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
-        using var reg1 = new PortalModulesClient(new Uri("http://127.0.0.1:8081"), emptyHandler, name: "reg1");
-        using var reg2 = new PortalModulesClient(new Uri("http://127.0.0.1:8082"), emptyHandler, name: "reg2");
+        using var reg1 = Client("reg1", 8081, emptyHandler);
+        using var reg2 = Client("reg2", 8082, emptyHandler);
         using var regs = Registries.Of(reg1, reg2);
 
         var conflicting = new[]
@@ -242,16 +242,22 @@ public sealed class ToolchainArchivesAndResolutionPass7BranchCoverageTests : IDi
             ModuleResolution.ResolveAsync(main, [new LockRequest("com.example", "nope", "^1.0.0", null, "reg1")], locals, null, regs, TestVersion, ct));
         Assert.Contains("the registry reg1 has no module", missPinEx.Message, StringComparison.Ordinal);
 
-        // 3. Unparseable version in manifest
+        // 3. Unparseable version in an index
         using var badVerHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("""{"group":"com.example","module":"bad","versions":[{"version":"not-a-semver","pushed":"2026-01-01T00:00:00Z","yanked":false,"dependencies":[]}]}""", Encoding.UTF8, "application/json"),
+            Content = new StringContent("""{"schemaVersion":1,"group":"com.example","name":"bad","versions":[{"version":"not-a-semver","pushed":"2026-01-01T00:00:00Z","yanked":false,"dependencies":[]}]}""", Encoding.UTF8, "application/json"),
         });
-        using var badClient = new PortalModulesClient(new Uri("http://127.0.0.1:8083"), badVerHandler, name: "badreg");
+        using var badClient = Client("badreg", 8083, badVerHandler);
         using var badRegs = Registries.Of(badClient);
         var badVerEx = await Assert.ThrowsAsync<ProjectException>(() =>
             ModuleResolution.ResolveAsync(main, [new LockRequest("com.example", "bad", "^1.0.0", null, null)], locals, null, badRegs, TestVersion, ct));
-        Assert.Contains("which is not one", badVerEx.Message, StringComparison.Ordinal);
+        Assert.Contains("the registry badreg: http://127.0.0.1:8083/com.example/bad/index.json: 'not-a-semver' is not a valid", badVerEx.Message, StringComparison.Ordinal);
+    }
+
+    private static RegistryClient Client(string name, int port, HttpMessageHandler handler)
+    {
+        var address = new Uri($"http://127.0.0.1:{port}");
+        return new RegistryClient(name, address, new HttpRegistryFiles(name, address, handler));
     }
 
     [Fact]

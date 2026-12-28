@@ -13,6 +13,13 @@
     another one.
   - `portal-modules` is there without being named, with the lowest priority. `[portal-modules]` with `Enabled=false` turns it off.
   - `tazel+https://`, which was plain HTTPS by another name, is refused, and so are `tazel+ssh://` and `tazel://`, which never worked.
+- **A module registry can be a directory:** `URI=file:///home/user/registry`, or `URI=../registry` from the directory of the file. It
+  is read where it is, so it works without a network and with `--offline`.
+- **A registry has another layout,** the same behind HTTPS and in a directory: `<group>/<name>/index.json` lists the versions, and
+  `versions/<version>/manifest.json` names the files of one with their SHA-256. Tazel no longer reads
+  `<group>/<name>/<group>.<name>-manifest.json` and the `.sha256sums` files.
+- **`vendor/` has that layout too.** Run `tazel vendor` again and remove the archives that lie in it directly; Tazel does not look at
+  them any more.
 
 ## 0.8.6 - 2026-12-28
 

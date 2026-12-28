@@ -354,8 +354,8 @@ internal static partial class ErrorCodes
             "--algorithm ml-kem-768 makes that pair.",
             "PublicKey = \"AAECAwQF...\"", "PublicKey = \"ed25519:AAECAwQF...\"", "MODULE.csx"),
         new(RegistriesInvalid, "a tazel_registries.txt file Tazel cannot read",
-            "tazel_registries.txt has a section [name] for each registry, with URI= (https://, without a query, a fragment or a " +
-            "password) and Priority=, from 0 to 100: the highest is asked first, and one with 0 only when a module names it. " +
+            "tazel_registries.txt has a section [name] for each registry, with URI= (https:// without a query, a " +
+            "fragment or a password; file:/// or ./ and ../ for a directory) and Priority=, from 0 to 100: the highest is asked first, and one with 0 only when a module names it. " +
             "Enabled=false turns one off, and Groups=com.example.* says that these groups come from it alone; Groups may be " +
             "repeated. [portal-modules] is built in, has no URI and has the priority 1. # starts a comment.",
             "[custom]\nURI=http://modules.example.com\nPriority=50", "[custom]\nURI=https://modules.example.com\nPriority=50", "tazel_registries.txt"),

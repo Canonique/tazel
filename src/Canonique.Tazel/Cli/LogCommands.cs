@@ -170,10 +170,15 @@ internal sealed class LogCommands(Reporter reporter, string workingDirectory, Ve
         reporter.Plain($"source: {resolved.Source ?? "built-in"}");
         foreach (var entry in resolved.Entries)
         {
-            var sanitized = SanitizeUri(entry.Address);
+            var sanitized = entry.Address.IsFile ? entry.Address.LocalPath : SanitizeUri(entry.Address);
             var tag = entry.IsBuiltIn ? " (built-in)" : string.Empty;
             var when = !entry.Enabled ? "off" : entry.Priority == 0 ? "only by name" : $"priority {entry.Priority}";
             reporter.Plain($"{entry.Name}{tag}  {sanitized}  {when}");
+            if (entry.Address.IsFile && !entry.IsRelative && resolved.Source is { } source && File.Exists(Path.Combine(Path.GetDirectoryName(source)!, ModuleFiles.ModuleFile)))
+            {
+                reporter.Plain("  this path is on this computer only; a path from the module, such as ../registry, is right on others too");
+            }
+
             foreach (var group in entry.Groups)
             {
                 reporter.Plain($"  {group} from here alone");
