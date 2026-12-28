@@ -124,7 +124,7 @@ internal sealed record BuildFlags
     /// <summary><c>--frozen</c>: implies <c>--locked</c> and <c>--offline</c>.</summary>
     public bool Frozen { get; init; }
 
-    /// <summary><c>--offline</c>: forbid network access during resolution and fetching.</summary>
+    /// <summary><c>--offline</c>: nothing goes over a network, and the remote cache and the executor are left out.</summary>
     public bool Offline { get; init; }
 
     /// <summary><c>--test-arg</c>, <c>--test-env</c>, <c>--test-filter</c>, <c>--test-timeout</c>, <c>--local-test-jobs</c>.</summary>

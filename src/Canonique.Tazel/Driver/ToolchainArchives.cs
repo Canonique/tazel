@@ -159,6 +159,7 @@ internal static class ToolchainArchives
 
     private static string Download(string url, string file, string place)
     {
+        Network.Check($"{place}: the toolchain archive {url}");
         using var client = new HttpClient { Timeout = Timeout };
         try
         {

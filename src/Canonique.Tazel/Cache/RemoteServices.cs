@@ -9,6 +9,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Canonique.Tazel.Dsl.Module.Prelude;
 using Canonique.Tazel.Reapi;
+using Canonique.Tazel.Project;
 
 namespace Canonique.Tazel.Cache;
 
@@ -23,6 +24,7 @@ internal static class RemoteServices
     public static IRemoteStore OpenStore(Remote remote, RemoteOptions? options = null, Action<string>? said = null)
     {
         ArgumentNullException.ThrowIfNull(remote);
+        Network.Check($"the remote at {remote.Url}");
         options ??= RemoteOptions.None;
         if (GrpcChannel.IsGrpc(remote.Url))
         {
@@ -114,6 +116,7 @@ internal static class RemoteServices
         Remote remote, IReadOnlyList<(string Name, string Value)> headers, TimeSpan? timeout, RemoteOptions? options)
     {
         ArgumentNullException.ThrowIfNull(remote);
+        Network.Check($"the remote at {remote.Url}");
         if (!GrpcChannel.IsGrpc(remote.Url))
         {
             throw new Project.ProjectException(
