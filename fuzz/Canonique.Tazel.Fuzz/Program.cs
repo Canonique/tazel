@@ -9,6 +9,7 @@ using Canonique.Tazel.Driver;
 using Canonique.Tazel.Dsl.Custom;
 using Canonique.Tazel.Dsl.Custom.Parser;
 using Canonique.Tazel.Dsl.Options;
+using Canonique.Tazel.INI;
 using Canonique.Tazel.Label;
 using Canonique.Tazel.Project;
 using SharpFuzz;
@@ -25,7 +26,7 @@ public static class Program
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>The fuzz targets by name.</summary>
-    public static readonly IReadOnlyList<string> Targets = ["custom", "options", "envs", "label", "depfile", "command-line", "license", "registries"];
+    public static readonly IReadOnlyList<string> Targets = ["custom", "options", "envs", "label", "depfile", "command-line", "license", "registries", "ini"];
 
     /// <summary>Runs one target on the inputs libFuzzer gives.</summary>
     public static void Main(string[] arguments)
@@ -41,6 +42,7 @@ public static class Program
             "command-line" => text => Refused<CommandLineException>(() => CommandLine.Parse(text.Split('\n'))),
             "license" => text => Refused<Project.LicenseException>(() => Project.SpdxLicenses.Check(text, "MODULE.csx")),
             "registries" => text => Refused<CustomCommandsException>(() => Dsl.Registries.TazelRegistriesFile.Parse(text)),
+            "ini" => text => Refused<IniException>(() => IniParser.Parse(text, "fuzz.txt")),
             _ => throw new ArgumentException($"the targets are {string.Join(", ", Targets)}", nameof(arguments)),
         };
         Fuzzer.LibFuzzer.Run(span =>

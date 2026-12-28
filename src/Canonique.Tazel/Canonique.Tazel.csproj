@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="../Canonique.Tazel.CadreCeleste/Canonique.Tazel.CadreCeleste.csproj" />
     <ProjectReference Include="../Canonique.Tazel.Dsl/Canonique.Tazel.Dsl.csproj" />
+    <ProjectReference Include="../Canonique.Tazel.INI/Canonique.Tazel.INI.csproj" />
     <ProjectReference Include="../Canonique.Tazel.PluginApi/Canonique.Tazel.PluginApi.csproj" />
     <ProjectReference Include="../Canonique.Tazel.Reapi/Canonique.Tazel.Reapi.csproj" />
     <!-- tazel-ferme ships beside tazel as well, for tazel ferme. -->

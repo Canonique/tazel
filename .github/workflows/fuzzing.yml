@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [custom, options, envs, label, depfile, command-line, license, registries]
+        target: [custom, options, envs, label, depfile, command-line, license, registries, ini]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,6 +39,7 @@ jobs:
           dotnet tool restore
           dotnet publish fuzz/Canonique.Tazel.Fuzz -c Release -o artifacts/fuzz
           dotnet sharpfuzz artifacts/fuzz/tazel.dll
+          dotnet sharpfuzz artifacts/fuzz/Canonique.Tazel.INI.dll
 
       - name: Install libfuzzer-dotnet
         run: |
