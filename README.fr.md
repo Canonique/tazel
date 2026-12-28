@@ -1,4 +1,5 @@
 <!-- translation-of: README.md sha256:c524e0fd250b6c78cd2b90f0c3b15a8677e96c293aa6e6df7d7c4fb5d98d9f98 -->
+<!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: MIT -->
 

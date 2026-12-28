@@ -1,4 +1,5 @@
 <!-- translation-of: microvm.md sha256:03976e0314df8580aaa0461625fe357364c2efb4465c889118d1d2c6fa834b25 -->
+<!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
 

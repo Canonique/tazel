@@ -1,4 +1,5 @@
 <!-- translation-of: remote-cache.md sha256:fb73dfb7bea2337a9f54533e2543f5d3d590f54230bfb2c8741e996e0884ff59 -->
+<!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
 

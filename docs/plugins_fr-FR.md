@@ -1,4 +1,5 @@
-<!-- translation-of: plugins.md sha256:cc453233f04a042fe3b76101745f18634355d5d22181178fc2412fcbbdea28ae -->
+<!-- translation-of: plugins.md sha256:098752097348c53a43385069007d1e41b6faee1f99d87a9e61f00bdf0a72458b -->
+<!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
 
@@ -127,5 +128,7 @@ qu'ils ont déclaré sous forme de données. Un processus qui meurt est relancé
 ce qu'il a produit n'est repris.
 
 **Sans la MicroVM, les plugins ne sont pas isolés.** `tazel-plugin-host` est un processus séparé pour les pannes, le
-déchargement et un contrat stable, pas un bac à sable : un plugin s'exécute avec vos droits. Avec `sandboxing-with-microvm`
-activé, ce processus s'exécute dans la MicroVM ([microvm_fr-FR.md](microvm_fr-FR.md)).
+déchargement et un contrat stable, pas un bac à sable : un plugin s'exécute avec vos droits. Avec
+`sandboxing-with-microvm: true`, ce Tazel ne peut pas encore isoler les builds ni les plugins dans la MicroVM
+([microvm_fr-FR.md](microvm_fr-FR.md)) ; les commandes qui les exécuteraient s'arrêtent donc plutôt que de les lancer
+sans bac à sable sur cette machine.

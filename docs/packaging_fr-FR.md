@@ -1,4 +1,5 @@
 <!-- translation-of: packaging.md sha256:9cb8669f140d28b49ddfb8ea84f2f7519cb5497f99d8d3dd25b731ee68c8a672 -->
+<!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
 

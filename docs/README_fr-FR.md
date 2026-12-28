@@ -1,4 +1,5 @@
 <!-- translation-of: README.md sha256:d1c64514759bcf1a375ac84af8871a48ee0bc76f1afb46630a7dcd4d453be75a -->
+<!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
 

@@ -1,9 +1,7 @@
-#!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
 # SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 # SPDX-License-Identifier: MIT
-"""
-Checks that every English document has a translation that is not stale.
+"""Checks that every English document has a translation that is not stale.
 
 The English documents are README.md at the root and every Markdown file below docs/. Each has a translation beside it
 for every language given: README.fr.md for the README at the root, and docs/architecture_fr-FR.md for the others.
