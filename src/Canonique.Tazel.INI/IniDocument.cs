@@ -97,16 +97,26 @@ internal sealed record IniSection(string Name, int Line, IReadOnlyList<IniEntry>
 /// <param name="Sections">Parsed sections in file order.</param>
 /// <param name="RawLines">Original lines (without line terminators) used by <see cref="IniEditor"/>.</param>
 /// <param name="LineEnding">Detected line ending (<c>"\r\n"</c> or <c>"\n"</c>).</param>
+/// <param name="SectionNameComparer">The comparer used when this document was parsed.</param>
 internal sealed record IniDocument(
     string FileName,
     IReadOnlyList<IniSection> Sections,
     IReadOnlyList<string> RawLines,
-    string LineEnding)
+    string LineEnding,
+    StringComparer? SectionNameComparer = null)
 {
-    /// <summary>Finds the first section matching <paramref name="name"/>, or <see langword="null"/>.</summary>
-    public IniSection? FindSection(string name, StringComparison comparison = StringComparison.Ordinal)
+    /// <summary>Effective comparer for section-name lookups.</summary>
+    public StringComparer EffectiveSectionComparer => SectionNameComparer ?? StringComparer.Ordinal;
+
+    /// <summary>Finds the first section matching <paramref name="name"/> using this document's comparer, or <see langword="null"/>.</summary>
+    public IniSection? FindSection(string name) => FindSection(name, EffectiveSectionComparer);
+
+    /// <summary>Finds the first section matching <paramref name="name"/> using <paramref name="comparer"/>, or <see langword="null"/>.</summary>
+    public IniSection? FindSection(string name, StringComparer comparer)
     {
         ArgumentNullException.ThrowIfNull(name);
-        return Sections.FirstOrDefault(section => string.Equals(section.Name, name, comparison));
+        ArgumentNullException.ThrowIfNull(comparer);
+        var normalized = name.Trim().Normalize(System.Text.NormalizationForm.FormC);
+        return Sections.FirstOrDefault(section => comparer.Equals(section.Name, normalized));
     }
 }

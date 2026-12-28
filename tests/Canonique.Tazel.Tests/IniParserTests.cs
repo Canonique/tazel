@@ -217,6 +217,8 @@ public sealed class IniParserTests
         Assert.Equal(
             IniValues.ResolveRelativePath("registries/ours.list", baseDir),
             IniValues.ResolveRelativePath("./registries/ours.list", baseDir));
+        Assert.Throws<ArgumentException>(() => IniValues.ResolveRelativePath("https://registry.tazel.net", baseDir));
+        Assert.Throws<ArgumentException>(() => IniValues.ResolveRelativePath("/etc/passwd", baseDir));
     }
 
     [Fact]
@@ -270,6 +272,98 @@ public sealed class IniParserTests
         Assert.Equal("", fromEmpty.Render());
         fromEmpty.Set("Daemon", "AutoStart", "True");
         Assert.Equal("True", IniParser.Parse(fromEmpty.Render(), "new.txt").FindSection("Daemon")!.GetSingle("AutoStart", "new.txt")!.Value.Text);
+    }
+
+    [Fact]
+    public void EditorValidatesInputsPreventsInjectionAndHandlesDuplicateSections()
+    {
+        var editor = IniEditor.Empty("guard.txt");
+        Assert.Throws<ArgumentException>(() => IniEditor.FormatValue("ok\nInjected=True"));
+        Assert.Throws<ArgumentException>(() => editor.Set("S", "K", "bad\r\nline"));
+        Assert.Throws<IniException>(() => editor.Set("S", "bad=key", "val"));
+        Assert.Throws<IniException>(() => editor.Add("S", "bad key", "val"));
+
+        // Case-insensitive document comparer and collision check on rename.
+        var ciOptions = new IniParseOptions(AllowDuplicateSections: false, SectionNameComparer: StringComparer.OrdinalIgnoreCase);
+        var ciDoc = IniParser.Parse("[Alpha]\nK=\"v\"#tight\n[Beta]\nK=2\n", "ci.txt", ciOptions);
+        Assert.NotNull(ciDoc.FindSection("alpha"));
+        Assert.NotNull(ciDoc.FindSection("ALPHA", StringComparer.OrdinalIgnoreCase));
+
+        var ciEditor = IniEditor.From(ciDoc, ciOptions);
+        ciEditor.Set(" alpha ", "K", "next");
+        Assert.Contains("K=next #tight", ciEditor.Render(), StringComparison.Ordinal);
+        Assert.Equal("next", IniParser.Parse(ciEditor.Render(), "ci.txt", ciOptions).FindSection("alpha")!.GetSingle("K", "ci.txt")!.Value.Text);
+        Assert.Throws<IniException>(() => ciEditor.RenameSection("alpha", "BETA"));
+
+        // Duplicate sections enabled: Set and Remove apply across all matching blocks.
+        var dupOptions = new IniParseOptions(AllowDuplicateSections: true);
+        var dupEditor = IniEditor.From(IniParser.Parse("[Dup]\nK=1\n[Dup]\nK=2\n", "dup.txt", dupOptions), dupOptions);
+        dupEditor.Set("Dup", "K", "only");
+        Assert.Equal(["only"], IniParser.Parse(dupEditor.Render(), "dup.txt", dupOptions).Sections.SelectMany(s => s.GetAll("K")).Select(e => e.Value.Text));
+        Assert.True(dupEditor.Remove("Dup", "K"));
+        Assert.False(dupEditor.Remove("Dup", "K"));
+        Assert.False(dupEditor.Remove("Missing", "K"));
+        Assert.Empty(IniParser.Parse(dupEditor.Render(), "dup.txt", dupOptions).Sections.SelectMany(s => s.GetAll("K")));
+    }
+
+    [Fact]
+    public void CoversExceptionsSizesLimitsAndEditorBranches()
+    {
+        // IniException standard constructors
+        var emptyEx = new IniException();
+        Assert.Equal("", emptyEx.File);
+        Assert.Equal("", emptyEx.Reason);
+        var msgEx = new IniException("bad");
+        Assert.Equal("bad", msgEx.Reason);
+        Assert.Equal("", new IniException((string)null!).Reason);
+        var inner = new InvalidOperationException("boom");
+        var wrapEx = new IniException("wrapped", inner);
+        Assert.Same(inner, wrapEx.InnerException);
+        Assert.Equal("", new IniException(null!, inner).Reason);
+
+        // Size formatting & error branches (empty, digits-only-missing, overflow, upper bound)
+        Assert.Equal("0B", IniValues.FormatSize(0));
+        Assert.Equal("0B", IniValues.FormatSize(-10));
+        Assert.Equal("1T", IniValues.FormatSize(1024L * 1024 * 1024 * 1024));
+        Assert.Equal("2G", IniValues.FormatSize(2L * 1024 * 1024 * 1024));
+        Assert.Equal("3M", IniValues.FormatSize(3L * 1024 * 1024));
+        Assert.Equal("4K", IniValues.FormatSize(4L * 1024));
+        Assert.Equal("7B", IniValues.FormatSize(7));
+
+        var sizeDoc = IniParser.Parse("[S]\nEmpty=\"\"\nNoDigits=M\nOverflow=9999999999999T\nTooBig=2G\n", "sz.txt");
+        var s = sizeDoc.FindSection("S")!;
+        Assert.Throws<IniException>(() => IniValues.ParseSizeBytes(s.GetSingle("Empty", "sz.txt")!.Value, "sz.txt", "Empty"));
+        Assert.Throws<IniException>(() => IniValues.ParseSizeBytes(s.GetSingle("NoDigits", "sz.txt")!.Value, "sz.txt", "NoDigits"));
+        Assert.Throws<IniException>(() => IniValues.ParseSizeBytes(s.GetSingle("Overflow", "sz.txt")!.Value, "sz.txt", "Overflow"));
+        Assert.Throws<IniException>(() => IniValues.ParseSizeBytes(s.GetSingle("TooBig", "sz.txt")!.Value, "sz.txt", "TooBig", maxBytes: 1024));
+
+        // Parser guardrails & remaining syntax branches
+        Assert.Throws<IniException>(() => IniParser.Parse(new string('a', IniParser.MaxTextLength + 1), "huge.txt"));
+        Assert.Throws<IniException>(() => IniParser.Parse(new string('\n', IniParser.MaxLineCount + 1), "many.txt"));
+        Assert.Throws<IniException>(() => IniParser.Parse("[S]\nK=\"abc\\", "esc.txt"));
+        Assert.Throws<IniException>(() => IniParser.Parse("[S]\nK=''", "empty.txt", new IniParseOptions(AllowEmptyQuotedValues: false)));
+        Assert.Throws<IniException>(() => IniParser.Parse("[A\u0001B]\nK=1\n", "ctrl.txt"));
+        Assert.Throws<IniException>(() => IniParser.Parse("[S]\nK#1=1\n", "key.txt"));
+
+        // Editor branches: Add creates section, Add inserts into empty/new-key section, Set adds new key,
+        // RenameSection preserves header comment and handles missing/same-name, DeleteSection trims leading blanks & last section.
+        var editor = IniEditor.Empty("ed.txt");
+        editor.Add("First", "Item", "'quoted-start");
+        editor.Add("First", "Other", "#hash-start");
+        editor.Set("First", "NewKey", "has # comment");
+        editor.Set("First", "EmptyVal", "");
+        Assert.False(editor.RenameSection("Nope", "StillNope"));
+        Assert.False(editor.DeleteSection("Nope"));
+
+        var commented = IniEditor.From(IniParser.Parse("\n\n[Keep] # header note\n\n[Drop]\nA=1\n# belongs to Tail\n\n[Tail]\nB=2\n", "ed2.txt"));
+        commented.Add("Keep", "X", "1");
+        Assert.True(commented.RenameSection("Keep", "Keep"));
+        Assert.True(commented.RenameSection("Keep", "Kept"));
+        Assert.Contains("[Kept] # header note", commented.Render(), StringComparison.Ordinal);
+        Assert.True(commented.DeleteSection("Drop"));
+        Assert.Contains("# belongs to Tail", commented.Render(), StringComparison.Ordinal);
+        Assert.True(commented.DeleteSection("Tail"));
+        Assert.DoesNotContain("[Tail]", commented.Render(), StringComparison.Ordinal);
     }
 
     [Fact]

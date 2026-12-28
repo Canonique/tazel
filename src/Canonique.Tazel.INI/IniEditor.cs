@@ -19,32 +19,37 @@ internal sealed class IniEditor
     private readonly string _lineEnding;
     private readonly IniParseOptions _parseOptions;
 
-    private IniEditor(IniDocument document, IniParseOptions parseOptions)
+    /// <summary>Creates an editor initialized from <paramref name="document"/> and <paramref name="parseOptions"/>.</summary>
+    internal IniEditor(IniDocument document, IniParseOptions? parseOptions = null)
     {
+        ArgumentNullException.ThrowIfNull(document);
         _lines = [.. document.RawLines];
         _fileName = document.FileName;
         _lineEnding = document.LineEnding;
-        _parseOptions = parseOptions;
+        _parseOptions = parseOptions ?? new IniParseOptions(SectionNameComparer: document.EffectiveSectionComparer);
     }
 
     /// <summary>Creates an editor initialized from <paramref name="document"/>.</summary>
-    public static IniEditor From(IniDocument document, IniParseOptions? parseOptions = null)
-    {
-        ArgumentNullException.ThrowIfNull(document);
-        return new IniEditor(document, parseOptions ?? IniParseOptions.Default);
-    }
+    public static IniEditor From(IniDocument document, IniParseOptions? parseOptions = null) =>
+        new(document, parseOptions);
 
     /// <summary>Creates an empty editor for a brand-new file.</summary>
     public static IniEditor Empty(string fileName, IniParseOptions? parseOptions = null)
     {
         ArgumentNullException.ThrowIfNull(fileName);
-        return new IniEditor(new IniDocument(fileName, [], [], "\n"), parseOptions ?? IniParseOptions.Default);
+        var options = parseOptions ?? IniParseOptions.Default;
+        return new IniEditor(new IniDocument(fileName, [], [], "\n", options.EffectiveSectionComparer), options);
     }
 
-    /// <summary>Formats <paramref name="rawValue"/> safely for Tazel's settings syntax.</summary>
+    /// <summary>Formats <paramref name="rawValue"/> safely for Tazel's settings syntax, rejecting control characters.</summary>
     public static string FormatValue(string rawValue)
     {
         ArgumentNullException.ThrowIfNull(rawValue);
+        if (rawValue.Any(char.IsControl))
+        {
+            throw new ArgumentException("values cannot contain control characters or line breaks", nameof(rawValue));
+        }
+
         if (NeedsQuoting(rawValue))
         {
             var sb = new StringBuilder(rawValue.Length + 2);
@@ -68,73 +73,67 @@ internal sealed class IniEditor
 
     /// <summary>
     /// Sets <paramref name="key"/> in <paramref name="sectionName"/> to a single value, replacing any existing
-    /// occurrences while preserving an inline comment on the first occurrence. Creates the section if absent.
+    /// occurrences across all matching sections while preserving any trailing comment on the first occurrence.
+    /// Creates the section if absent.
     /// </summary>
     public IniEditor Set(string sectionName, string key, string rawValue)
     {
-        ArgumentNullException.ThrowIfNull(sectionName);
-        ArgumentNullException.ThrowIfNull(key);
-        ArgumentNullException.ThrowIfNull(rawValue);
-
-        var formatted = FormatValue(rawValue);
-        var doc = Reparse();
-        var section = FindSection(doc, sectionName);
-        if (section is null)
+        var (normalizedSection, formatted, doc, matches) = PrepareMutation(sectionName, key, rawValue);
+        if (matches.Count == 0)
         {
-            AppendNewSection(sectionName, $"{key}={formatted}");
+            AppendNewSection(normalizedSection, $"{key}={formatted}");
             return this;
         }
 
-        var existing = section.GetAll(key);
+        var existing = matches.SelectMany(section => section.GetAll(key)).ToList();
         if (existing.Count == 0)
         {
-            InsertAtSectionEnd(doc, section, $"{key}={formatted}");
+            InsertAtSectionEnd(matches[0], $"{key}={formatted}");
             return this;
         }
 
-        var firstIndex = existing[0].Line - 1;
-        var comment = ExtractTrailingComment(_lines[firstIndex]);
-        _lines[firstIndex] = comment is null ? $"{key}={formatted}" : $"{key}={formatted}{comment}";
+        var first = existing[0];
+        var firstIndex = first.Line - 1;
+        var trailing = TrailingCommentAfter(first, _lines[firstIndex]);
+        var trailingSeparator = trailing.Length > 0 && trailing[0] == '#' && !formatted.StartsWith('"') ? " " : "";
+        _lines[firstIndex] = trailing.Length == 0
+            ? $"{key}={formatted}"
+            : $"{key}={formatted}{trailingSeparator}{trailing}";
 
         for (var i = existing.Count - 1; i >= 1; i--)
         {
             _lines.RemoveAt(existing[i].Line - 1);
         }
 
+        _ = doc;
         return this;
     }
 
     /// <summary>Appends one entry <c>key=value</c> to <paramref name="sectionName"/> (for repeatable keys).</summary>
     public IniEditor Add(string sectionName, string key, string rawValue)
     {
-        ArgumentNullException.ThrowIfNull(sectionName);
-        ArgumentNullException.ThrowIfNull(key);
-        ArgumentNullException.ThrowIfNull(rawValue);
-
-        var formatted = FormatValue(rawValue);
-        var doc = Reparse();
-        var section = FindSection(doc, sectionName);
-        if (section is null)
+        var (normalizedSection, formatted, _, matches) = PrepareMutation(sectionName, key, rawValue);
+        if (matches.Count == 0)
         {
-            AppendNewSection(sectionName, $"{key}={formatted}");
+            AppendNewSection(normalizedSection, $"{key}={formatted}");
             return this;
         }
 
-        var existing = section.GetAll(key);
+        var target = matches[^1];
+        var existing = target.GetAll(key);
         if (existing.Count > 0)
         {
-            var insertAt = existing[^1].Line;
-            _lines.Insert(insertAt, $"{key}={formatted}");
+            _lines.Insert(existing[^1].Line, $"{key}={formatted}");
             return this;
         }
 
-        InsertAtSectionEnd(doc, section, $"{key}={formatted}");
+        InsertAtSectionEnd(target, $"{key}={formatted}");
         return this;
     }
 
     /// <summary>
-    /// Removes all entries for <paramref name="key"/> in <paramref name="sectionName"/>, or only entries matching
-    /// <paramref name="matchingValue"/> when specified. Returns whether any entry was removed.
+    /// Removes all entries for <paramref name="key"/> across matching <paramref name="sectionName"/> blocks, or only
+    /// entries matching <paramref name="matchingValue"/> when specified. Returns whether any entry was removed.
     /// </summary>
     public bool Remove(string sectionName, string key, string? matchingValue = null)
     {
@@ -142,13 +141,14 @@ internal sealed class IniEditor
         ArgumentNullException.ThrowIfNull(key);
 
         var doc = Reparse();
-        var section = FindSection(doc, sectionName);
-        if (section is null)
+        var matches = FindSections(doc, NormalizeSection(sectionName));
+        if (matches.Count == 0)
         {
             return false;
         }
 
-        var toRemove = section.GetAll(key)
+        var toRemove = matches
+            .SelectMany(section => section.GetAll(key))
             .Where(entry => matchingValue is null || entry.Value.Text == matchingValue)
             .OrderByDescending(entry => entry.Line)
             .ToList();
@@ -166,20 +166,40 @@ internal sealed class IniEditor
     {
         ArgumentNullException.ThrowIfNull(oldSectionName);
         ArgumentNullException.ThrowIfNull(newSectionName);
-        IniParser.ValidateSectionName(newSectionName, _fileName, 1, 1);
+
+        var normalizedOld = NormalizeSection(oldSectionName);
+        var normalizedNew = NormalizeSection(newSectionName);
+        IniParser.ValidateSectionName(normalizedNew, _fileName, 1, 1);
 
         var doc = Reparse();
-        var section = FindSection(doc, oldSectionName);
-        if (section is null)
+        var matches = FindSections(doc, normalizedOld);
+        if (matches.Count == 0)
         {
             return false;
         }
 
-        var headerIndex = section.Line - 1;
-        var line = _lines[headerIndex];
-        var close = line.IndexOf(']');
-        var suffix = close >= 0 ? line[(close + 1)..] : "";
-        _lines[headerIndex] = $"[{newSectionName}]{suffix}";
+        if (!_parseOptions.AllowDuplicateSections &&
+            !_parseOptions.EffectiveSectionComparer.Equals(normalizedOld, normalizedNew) &&
+            FindSections(doc, normalizedNew).Count > 0)
+        {
+            throw new IniException(
+                _fileName,
+                matches[0].Line,
+                1,
+                normalizedNew.Length + 2,
+                $"section [{normalizedNew}] already exists",
+                "choose another section name");
+        }
+
+        foreach (var section in matches)
+        {
+            var headerIndex = section.Line - 1;
+            var line = _lines[headerIndex];
+            var close = line.IndexOf(']');
+            var suffix = close >= 0 ? line[(close + 1)..] : "";
+            _lines[headerIndex] = $"[{normalizedNew}]{suffix}";
+        }
+
         return true;
     }
 
@@ -189,54 +209,67 @@ internal sealed class IniEditor
         ArgumentNullException.ThrowIfNull(sectionName);
 
         var doc = Reparse();
-        var section = FindSection(doc, sectionName);
-        if (section is null)
+        var matches = FindSections(doc, NormalizeSection(sectionName));
+        if (matches.Count == 0)
         {
             return false;
         }
 
-        var startIndex = section.Line - 1;
-        var endExclusive = SectionEndLineExclusive(doc, section);
-        _lines.RemoveRange(startIndex, endExclusive - startIndex);
+        for (var i = matches.Count - 1; i >= 0; i--)
+        {
+            var section = matches[i];
+            var startIndex = section.Line - 1;
+            var endExclusive = SectionEndLineExclusive(doc, section);
+            _lines.RemoveRange(startIndex, endExclusive - startIndex);
+        }
+
         TrimLeadingBlankLines();
         return true;
     }
 
     /// <summary>Renders the edited document text with a trailing newline (or empty string if no lines remain).</summary>
-    public string Render()
-    {
-        if (_lines.Count == 0)
-        {
-            return "";
-        }
+    public string Render() => _lines.Count == 0 ? "" : string.Join(_lineEnding, _lines) + _lineEnding;
 
-        return string.Join(_lineEnding, _lines) + _lineEnding;
+    private (string SectionName, string FormattedValue, IniDocument Doc, List<IniSection> Matches) PrepareMutation(
+        string sectionName, string key, string rawValue)
+    {
+        ArgumentNullException.ThrowIfNull(sectionName);
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(rawValue);
+
+        var normalizedSection = NormalizeSection(sectionName);
+        IniParser.ValidateSectionName(normalizedSection, _fileName, 1, 1);
+        IniParser.ValidateKey(key, _fileName, 1, 1);
+        var formatted = FormatValue(rawValue);
+        var doc = Reparse();
+        var matches = FindSections(doc, normalizedSection);
+        return (normalizedSection, formatted, doc, matches);
     }
 
     private IniDocument Reparse() => IniParser.Parse(Render(), _fileName, _parseOptions);
 
-    private IniSection? FindSection(IniDocument doc, string name) =>
-        doc.Sections.FirstOrDefault(section => _parseOptions.EffectiveSectionComparer.Equals(section.Name, name));
+    private List<IniSection> FindSections(IniDocument doc, string normalizedName) =>
+        [.. doc.Sections.Where(section => _parseOptions.EffectiveSectionComparer.Equals(section.Name, normalizedName))];
 
-    private void AppendNewSection(string sectionName, string entryLine)
+    private static string NormalizeSection(string name) => name.Trim().Normalize(NormalizationForm.FormC);
+
+    private void AppendNewSection(string normalizedSectionName, string entryLine)
     {
-        IniParser.ValidateSectionName(sectionName, _fileName, _lines.Count + 1, 1);
         if (_lines.Count > 0 && _lines[^1].Trim().Length > 0)
         {
             _lines.Add("");
         }
 
-        _lines.Add($"[{sectionName}]");
+        _lines.Add($"[{normalizedSectionName}]");
         _lines.Add(entryLine);
     }
 
-    private void InsertAtSectionEnd(IniDocument doc, IniSection section, string entryLine)
+    private void InsertAtSectionEnd(IniSection section, string entryLine)
     {
         var insertAt = section.Entries.Count > 0
             ? section.Entries[^1].Line
             : section.Line;
         _lines.Insert(Math.Min(insertAt, _lines.Count), entryLine);
-        _ = doc;
     }
 
     private int SectionEndLineExclusive(IniDocument doc, IniSection section)
@@ -255,7 +288,6 @@ internal sealed class IniEditor
             ? doc.Sections[sectionIdx + 1].Line - 1
             : _lines.Count;
 
-        // Keep blank lines and comment lines that immediately precede the next section as belonging to the next section.
         var end = nextStart;
         if (sectionIdx + 1 < doc.Sections.Count)
         {
@@ -265,7 +297,6 @@ internal sealed class IniEditor
             }
         }
 
-        // Remove one trailing blank separator line after the deleted section if present.
         if (end < _lines.Count && _lines[end].Trim().Length == 0)
         {
             end++;
@@ -312,48 +343,10 @@ internal sealed class IniEditor
         return false;
     }
 
-    private static string? ExtractTrailingComment(string line)
+    // Reuses the parser's exact value token span so inline comments after quoted or unquoted values are preserved identically.
+    private static string TrailingCommentAfter(IniEntry entry, string line)
     {
-        var equals = line.IndexOf('=');
-        if (equals < 0)
-        {
-            return null;
-        }
-
-        var inQuote = '\0';
-        for (var i = equals + 1; i < line.Length; i++)
-        {
-            var ch = line[i];
-            if (inQuote != '\0')
-            {
-                if (inQuote == '"' && ch == '\\' && i + 1 < line.Length)
-                {
-                    i++;
-                }
-                else if (ch == inQuote)
-                {
-                    inQuote = '\0';
-                }
-
-                continue;
-            }
-
-            if (ch is '"' or '\'')
-            {
-                inQuote = ch;
-            }
-            else if (ch == '#' && i > equals + 1 && char.IsWhiteSpace(line[i - 1]))
-            {
-                var commentStart = i;
-                while (commentStart > equals + 1 && char.IsWhiteSpace(line[commentStart - 1]))
-                {
-                    commentStart--;
-                }
-
-                return line[commentStart..];
-            }
-        }
-
-        return null;
+        var afterValue = entry.Value.Column - 1 + entry.Value.RawLength;
+        return afterValue < line.Length ? line[afterValue..] : "";
     }
 }

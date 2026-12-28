@@ -103,7 +103,7 @@ internal static class IniParser
         }
 
         FlushSection();
-        return new IniDocument(fileName, sections, rawLines, lineEnding);
+        return new IniDocument(fileName, sections, rawLines, lineEnding, options.EffectiveSectionComparer);
     }
 
     private static string[] SplitLines(string normalized)
@@ -195,7 +195,7 @@ internal static class IniParser
         return new IniEntry(key, value, number, start + 1);
     }
 
-    private static void ValidateKey(string key, string fileName, int line, int column)
+    internal static void ValidateKey(string key, string fileName, int line, int column)
     {
         if (key.Length == 0)
         {

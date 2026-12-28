@@ -175,11 +175,16 @@ internal static class IniValues
         return !rawPath.Contains(':', StringComparison.Ordinal);
     }
 
-    /// <summary>Resolves a relative path against <paramref name="baseDirectory"/>.</summary>
+    /// <summary>Resolves a validated relative path against <paramref name="baseDirectory"/>.</summary>
     public static string ResolveRelativePath(string rawPath, string baseDirectory)
     {
         ArgumentNullException.ThrowIfNull(rawPath);
         ArgumentNullException.ThrowIfNull(baseDirectory);
+        if (!IsRelativePath(rawPath))
+        {
+            throw new ArgumentException($"'{rawPath}' is not a relative filesystem path", nameof(rawPath));
+        }
+
         return Path.TrimEndingDirectorySeparator(Path.GetFullPath(rawPath, baseDirectory));
     }
 
