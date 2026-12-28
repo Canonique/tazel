@@ -6,6 +6,10 @@
 
 ## Unreleased
 
+- **Security: an archive of a module has to be the one `LOCK.sqlite3` names.** Tazel wrote its SHA-256 into the lock and compared a
+  download only with the `.sha256sums` of the same registry, or of `vendor/`, so a version that was replaced after it had been locked
+  was built without a word. It is an error now that names both digests. `tazel vendor` replaces an archive that is not the locked one.
+- A module that is unpacked already is no longer downloaded by every command.
 - **A changed comment compiles nothing.** Tazel looks at the code of the module's C, C++ and Objective-C files and no longer at their
   bytes, so an edited comment in a header leaves the files that include it alone, and so does one added at its end. A comment that
   moves code to another line or column still counts, because `__LINE__`, assertions and debug information say where code is. With

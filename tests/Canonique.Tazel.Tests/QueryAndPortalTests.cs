@@ -312,6 +312,8 @@ public sealed class PortalTests
         CC.StaticLibrary("lib", new() { Visibility = Visibility.Public });
         """;
 
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
     [Fact]
     public async Task ResolvesFetchesAndVendorsModulesOfThePortal()
     {
@@ -424,6 +426,80 @@ public sealed class PortalTests
         var (status, output) = await module.TazelAsync(".", "update");
         Assert.True(status == 0, output);
         Assert.Equal("1.5.0", Lock.Lockfile.Read(lockPath).Modules.Single(m => m.Key == "com.example:base").Version);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnArchiveThatIsNotTheLockedOneIsRefused(bool vendored)
+    {
+        using var served = new TemporaryModule();
+        using var portal = new FakePortal(served.Root);
+        portal.Push("com.example", "base", "1.0.0", Library);
+        using var module = new TemporaryModule();
+        module.Write("MODULE.csx", TemporaryModule.ModuleFile + """
+
+                dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "base", Version = "1.0.0" }));
+                """)
+            .Write("BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"app\", new() { Depends = [\"@base//:lib\"] });");
+        using var address = new EnvironmentVariable("TAZEL_PORTAL_MODULES_URL", portal.Address);
+        await module.LoadAsync();
+        var locked = Lock.Lockfile.Read(Path.Combine(module.Root, Lock.Lockfile.FileName)).Modules.Single().ArchiveSha256;
+
+        const string Name = "com.example.base-1.0.0.tazel.tar.xz";
+        var changed = Path.Combine(served.Root, "com.example", "base", "1.0.0", Name);
+        var (right, rightSums) = (await File.ReadAllBytesAsync(changed, Cancel), await File.ReadAllTextAsync(changed + ".sha256sums", Cancel));
+
+        // The registry has another archive for the same version now, with a sum that fits it.
+        portal.Push("com.example", "base", "1.0.0", Library + "\n// changed\n");
+        Assert.NotEqual(locked, Archive.Sha256Sums.Sha256(changed));
+
+        // What is unpacked already is the locked one, and nothing is asked for it.
+        await module.LoadAsync();
+        System.IO.Directory.Delete(Path.Combine(module.Root, ".tazel"), recursive: true);
+        if (vendored)
+        {
+            var vendor = System.IO.Directory.CreateDirectory(Path.Combine(module.Root, "vendor")).FullName;
+            File.Copy(changed, Path.Combine(vendor, Name));
+            File.Copy(changed + ".sha256sums", Path.Combine(vendor, Name + ".sha256sums"));
+        }
+
+        var error = await Assert.ThrowsAsync<Project.ProjectException>(() => module.LoadAsync());
+        Assert.Contains("is not the one LOCK.sqlite3 has", error.Message, StringComparison.Ordinal);
+        Assert.Contains(locked, error.Message, StringComparison.Ordinal);
+        Assert.Contains(vendored ? "vendor/" : "portal-modules", error.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(module.Root, ".tazel", "downloads", Name)));
+
+        var (status, output) = await module.TazelAsync(".", "vendor");
+        Assert.True(status != 0, output);
+        Assert.Contains("is not the one LOCK.sqlite3 has", output, StringComparison.Ordinal);
+        Assert.Equal(vendored, File.Exists(Path.Combine(module.Root, "vendor", Name)));
+
+        // With the right archive back in the registry, tazel vendor puts it in the place of the other.
+        await File.WriteAllBytesAsync(changed, right, Cancel);
+        await File.WriteAllTextAsync(changed + ".sha256sums", rightSums, Cancel);
+        (status, output) = await module.TazelAsync(".", "vendor");
+        Assert.True(status == 0, output);
+        Assert.Equal(locked, Archive.Sha256Sums.Sha256(Path.Combine(module.Root, "vendor", Name)));
+    }
+
+    [Fact]
+    public async Task AModuleThatIsUnpackedIsNotDownloadedAgain()
+    {
+        using var served = new TemporaryModule();
+        using var portal = new FakePortal(served.Root);
+        portal.Push("com.example", "base", "1.0.0", Library);
+        using var module = new TemporaryModule();
+        module.Write("MODULE.csx", TemporaryModule.ModuleFile + """
+
+                dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "base", Version = "1.0.0" }));
+                """)
+            .Write("BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"app\", new() { Depends = [\"@base//:lib\"] });");
+        using var address = new EnvironmentVariable("TAZEL_PORTAL_MODULES_URL", portal.Address);
+        await module.LoadAsync();
+
+        portal.Dispose();
+        Assert.Single((await module.LoadAsync()).PortalModules);
     }
 
     [Fact]

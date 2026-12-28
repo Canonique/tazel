@@ -359,13 +359,13 @@ internal sealed partial class Commands
             Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
             await File.WriteAllTextAsync(manifestPath, manifest, cancel).ConfigureAwait(false);
             var name = module.BaseName + ModuleArchive.Extension;
-            if (File.Exists(Path.Combine(vendor, name)))
+            if (File.Exists(Path.Combine(vendor, name)) &&
+                (module.LockedSha256.Length == 0 || Archive.Sha256Sums.Sha256(Path.Combine(vendor, name)) == module.LockedSha256))
             {
                 continue;
             }
 
-            await client.DownloadAsync(module.Group, module.Module, module.Version.ToNormalizedString(), vendor, cancel)
-                .ConfigureAwait(false);
+            await PortalDependencies.DownloadAsync(client, module, vendor, cancel).ConfigureAwait(false);
             reporter.Status($"vendored {module.Key} {module.Version}");
         }
 

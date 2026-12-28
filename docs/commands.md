@@ -583,7 +583,8 @@ allow; a yanked version takes part only when `LOCK.sqlite3` already holds it. A 
 while it matches `MODULE.csx`, reading no manifest; otherwise it resolves and writes it, with the SHA-256 of each
 manifest and archive. `--locked` and `--frozen` refuse a lock that does not match instead, `tazel modules resolve`
 writes it the same way, and `tazel update` resolves again to the newest versions the requests allow. Each archive is
-checked against its `.sha256sums` and unpacked once below `.tazel/external`. `tazel vendor` copies the archives and
+checked against its `.sha256sums` and against the SHA-256 in the lock, and unpacked once below `.tazel/external`; one that is not
+the locked one is an error, from a registry and from `vendor/` alike. `tazel vendor` copies the archives and
 the manifests into `vendor/`, and resolution and fetching read `vendor/` first, so a module with it builds offline.
 
 The registries are those of [`tazel_registries.txt`](#tazel_registriestxt) by their priority (the module's, else the user's,
