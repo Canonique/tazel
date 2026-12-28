@@ -20,6 +20,9 @@
   `<group>/<name>/<group>.<name>-manifest.json` and the `.sha256sums` files.
 - **`vendor/` has that layout too.** Run `tazel vendor` again and remove the archives that lie in it directly; Tazel does not look at
   them any more.
+- **`--offline` and `--frozen` keep to it.** `build`, `run`, `test`, `coverage` and `dist` took them and asked registries all the same,
+  and `tazel fetch --offline` said that all was well without looking. Nothing goes over a network now, the remote cache and the
+  executor are left out, and what is missing is named. `--frozen` in CI with a remote cache becomes `--locked`.
 
 ## 0.8.6 - 2026-12-28
 

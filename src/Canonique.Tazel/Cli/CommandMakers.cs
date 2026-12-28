@@ -856,6 +856,12 @@ internal static class CommandMakers
             throw new CommandLineException("--noremote cannot be used with --remote-required, which needs a remote executor");
         }
 
+        var offline = scanned.Has("offline") || scanned.Has("frozen");
+        if (offline && Array.Find(["remote-cache", "remote-executor", "remote-required"], scanned.Has) is { } remote)
+        {
+            throw new CommandLineException($"--{(scanned.Has("offline") ? "offline" : "frozen")} cannot be used with --{remote}, which needs a network");
+        }
+
         var test = TestOptionsOf(scanned);
         var resources = LocalResourcesOf(scanned);
         var (workingSet, workingSetDisabled) = WorkingSetOf(scanned);
@@ -882,7 +888,7 @@ internal static class CommandMakers
             Remote = RemoteOptionsOf(scanned),
             RemoteCache = RemoteAddress(scanned.Last("remote-cache"), "--remote-cache"),
             RemoteExecutor = RemoteAddress(scanned.Last("remote-executor"), "--remote-executor"),
-            NoRemote = scanned.Has("noremote"),
+            NoRemote = scanned.Has("noremote") || offline,
             RemoteDownload = scanned.Last("remote-download-outputs") switch
             {
                 "all" => RemoteDownload.All,
@@ -904,7 +910,7 @@ internal static class CommandMakers
             NoCache = scanned.Has("nocache"),
             Locked = scanned.Has("locked") || scanned.Has("frozen"),
             Frozen = scanned.Has("frozen"),
-            Offline = scanned.Has("offline") || scanned.Has("frozen"),
+            Offline = offline,
         };
         flags.FeaturesOn.AddRange(scanned.All("feature"));
         flags.FeaturesOff.AddRange(scanned.All("nofeature"));

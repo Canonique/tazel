@@ -74,7 +74,8 @@ internal static class PortalDependencies
         }
 
         // A name of its own, since another command may fetch the same module.
-        var archive = Path.Combine(mainRoot, ModuleFiles.StateDirectory, "downloads", $"{Guid.NewGuid():N}{ModuleArchive.Extension}");
+        var downloads = Directory.CreateDirectory(Path.Combine(mainRoot, ModuleFiles.StateDirectory, "downloads")).FullName;
+        var archive = Path.Combine(downloads, $"{Guid.NewGuid():N}{ModuleArchive.Extension}");
         try
         {
             await from.CopyAsync(path, file, archive, check: null, cancel).ConfigureAwait(false);
