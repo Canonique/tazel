@@ -40,11 +40,7 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || format('refs/tags/{0}', inputs.tag) }}
 
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        with:
-          # The newest 10.0 SDK, with every security fix; global.json only sets the lowest one (10.0.100).
-          dotnet-version: 10.0.x
-          global-json-file: global.json
+      - uses: $/.github/actions/dotnet
 
       - name: Check the version
         if: inputs.ref == ''
@@ -55,16 +51,9 @@ jobs:
 
       # Zig compiles the client (src/Canonique.Tazel.Client) for Linux and macOS from here. For Linux it does so against
       # musl and without shared libraries, so one program runs on every distribution. For arm64 Macs it signs the
-      # program, as the .NET SDK signs its launcher; they start nothing that is not signed. Checked against the SHA-256 that ziglang.org publishes.
-      - name: Install Zig
+      # program, as the .NET SDK signs its launcher; they start nothing that is not signed.
+      - uses: $/.github/actions/zig
         if: ${{ !startsWith(inputs.rid, 'win-') }}
-        shell: bash
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/zig"
-          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
-          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
 
       # Framework-dependent: the archive runs on the .NET 10 runtime of the machine. ReadyToRun: the assemblies carry
       # machine code for the RID beside their IL, so a command does not wait for the JIT to compile Tazel and its
