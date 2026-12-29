@@ -1,7 +1,7 @@
-<!-- translation-of: development.md sha256:6f93571ef95fb5f30e5f8590ae660c6825e30cb119364b437fa62eadf4cb2bc0 -->
+<!-- translation-of: development.md sha256:0b0d1b0af418a12e62091acfc845e157ab6c654cae9bb3226d3f24f3907b1f54 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
-<!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
 # Développement
 
