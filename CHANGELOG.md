@@ -6,6 +6,11 @@
 
 ## Unreleased
 
+- **`tazel mod`, `tazel plugin`, and simplified `.tazelignore` / `tazel ignore`.**
+  - `tazel modules` is renamed to `tazel mod` and `tazel plugins` is renamed to `tazel plugin`; the old names keep working with a deprecation warning until Tazel 1.0.0.
+  - `.tazelignore` drops `include:`, `import:`, and `pragma:` directives (and `$TAZEL_HOME/Include/Ignore/`), failing with a clear diagnostic when present; gitignore rules plus `regex:` and `!regex:` stay.
+  - `tazel ignore` verbs are aligned to `validate [<file>]`, `why <path>`, `new --from=<path>`, `add <pattern>`, and `delete <pattern>` (`create-from` and `del` warn until Tazel 1.0.0).
+
 - **`tazel_registries.txt` has a new syntax.** Each registry is a section with `URI=` and `Priority=`, and the highest priority is
   asked first. Tazel refuses a file of the old syntax, a numbered list, and shows it in the new one. New with it:
   - `Priority=0` keeps a registry from being asked unless a module names it, and `Enabled=false` turns one off.

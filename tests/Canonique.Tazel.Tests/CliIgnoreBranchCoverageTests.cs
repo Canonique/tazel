@@ -93,5 +93,14 @@ public sealed class CliIgnoreBranchCoverageTests : IDisposable
         Assert.Equal(0, cmds.Run(new IgnoreCommand(PlainOutput, "delete", "*.log")));
         File.WriteAllText(Path.Combine(_root, ".tazelignore"), "*.dup\n*.dup");
         Assert.Equal(0, cmds.Run(new IgnoreCommand(PlainOutput, "delete", "*.dup")));
+
+        // Explicit file validate and why outside root / directory / unmatched / empty Explain.
+        Assert.Equal(0, cmds.Run(new IgnoreCommand(PlainOutput, "validate", ".tazelignore")));
+        Assert.Throws<IgnoreException>(() => cmds.Run(new IgnoreCommand(PlainOutput, "validate", "nope.ignore")));
+        Assert.Throws<IgnoreException>(() => cmds.Run(new IgnoreCommand(PlainOutput, "why", "../outside")));
+        Assert.Equal(0, cmds.Run(new IgnoreCommand(PlainOutput, "why", "sub/")));
+        Assert.Equal(0, cmds.Run(new IgnoreCommand(PlainOutput, "why", "file.c")));
+        Assert.Equal(0, cmds.Run(new IgnoreCommand(PlainOutput, "why", ".hidden/")));
+        Assert.False(IgnoreRules.For(_root).Explain("", directory: false).Ignored);
     }
 }

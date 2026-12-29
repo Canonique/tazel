@@ -194,11 +194,10 @@ internal static partial class ErrorCodes
             "GPL-2.0, and a misspelt one with the identifiers closest to it.",
             "License = \"GPL-2.0 WITH Classpath\"", "License = \"GPL-2.0-only WITH Classpath-exception-2.0\"", "MODULE.csx"),
         new(IgnoreInvalid, "a .tazelignore Tazel cannot read",
-            "A .tazelignore holds gitignore rules, one per line, and a few lines of Tazel's own: pragma:once first in a " +
-            "file, import:<file> or import:\"file\" and include:<file> or include:\"file\" (quoted beside this file, " +
-            "<> below TAZEL_HOME's Include/Ignore), and regex:EXPRESSION or !regex:EXPRESSION, a .NET regular expression " +
-            "over the path relative to the file's directory, which must compile and finish within a second. A gitignore " +
-            "rule that starts with one of these words takes a backslash before it: \\regex:name.",
+            "A .tazelignore holds gitignore rules, one per line, and regex:EXPRESSION or !regex:EXPRESSION, a .NET regular " +
+            "expression over the path relative to the file's directory, which must compile and finish within a second. " +
+            "include:, import:, and pragma: directives were removed in Tazel 0.9.0. A gitignore rule that starts with " +
+            "one of these prefixes takes a backslash before it: \\regex:name or \\include:name.",
             "regex:([a-z", "regex:^[a-z]+\\.tmp$", ".tazelignore"),
         new(CommandLine, "a command line Tazel cannot take",
             "The command, an option or a value is not one Tazel knows, or a command got arguments it does not take. Tazel " +

@@ -1,4 +1,4 @@
-<!-- translation-of: plugins.md sha256:4602c06ef03bf322a739b253f97dd7e5998efee25679f39d56b23413f3fadfe4 -->
+<!-- translation-of: plugins.md sha256:9b484121788da4d6c0dfa0f298de74f6df612a7ff29fa4b99e58ab5a0d07f7d2 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -109,10 +109,10 @@ Un plugin ne s'exécute qu'une fois que vous lui faites confiance, par le SHA-25
 plugin est un autre plugin.
 
 ```shell
-tazel plugins trust plugins/com.example.tools.greeter-0.1.0.tazel.tar.xz
-tazel plugins trust --allow-programs plugins/tool-runner.tazel.tar.xz   # its steps may run programs through Tazel
-tazel plugins trusted                                                    # id, version, SHA-256, what each may do
-tazel plugins untrust com.example.tools.greeter
+tazel plugin trust plugins/com.example.tools.greeter-0.1.0.tazel.tar.xz
+tazel plugin trust --allow-programs plugins/tool-runner.tazel.tar.xz   # its steps may run programs through Tazel
+tazel plugin trusted                                                    # id, version, SHA-256, what each may do
+tazel plugin untrust com.example.tools.greeter
 ```
 
 La politique est `$TAZEL_HOME/User/trusted-plugins.txt`. Un plugin approuvé sans `--allow-programs` déclare des étapes, écrit

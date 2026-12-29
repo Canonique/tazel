@@ -24,9 +24,6 @@ public enum ConfigurationFamily
     /// <summary><c>tazel_envs.txt</c>.</summary>
     Envs,
 
-    /// <summary><c>.tazelignore</c>.</summary>
-    Ignore,
-
     /// <summary><c>ferme_options.txt</c>.</summary>
     Ferme,
 }

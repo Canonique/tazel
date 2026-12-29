@@ -14,13 +14,14 @@ using Canonique.Tazel.Project.Ignore;
 
 namespace Canonique.Tazel.Cli;
 
-/// <summary><c>tazel ignore create-from|validate|add|delete|del</c>.</summary>
+/// <summary><c>tazel ignore validate|why|new|add|delete</c>.</summary>
 internal sealed record IgnoreCommand(OutputOptions Output, string Action, string? Argument) : Command(Output);
 
 /// <summary>
-/// The commands of <c>.tazelignore</c>. <c>validate</c> reads; <c>create-from</c> makes the file of the current
-/// directory, never over one; <c>add</c> and <c>delete</c> edit only that file, which must exist, keeping its other
-/// lines, under a lock, writing beside it and moving the new text into place.
+/// The commands of <c>.tazelignore</c>. <c>validate</c> and <c>why</c> read without changing anything;
+/// <c>new --from=&lt;path&gt;</c> makes the file of the current directory, never over one; <c>add</c> and <c>delete</c>
+/// edit only that file, which must exist, keeping its other lines, under a lock, writing beside it and moving the
+/// new text into place.
 /// </summary>
 internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
 {
@@ -28,8 +29,9 @@ internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
 
     public int Run(IgnoreCommand command) => command.Action switch
     {
-        "create-from" => CreateFrom(command.Argument!),
-        "validate" => Validate(),
+        "new" or "create-from" => CreateFrom(command.Argument!),
+        "validate" => Validate(command.Argument),
+        "why" => Why(command.Argument!),
         "add" => Add(command.Argument!),
         _ => Delete(command.Argument!),
     };
@@ -76,11 +78,24 @@ internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
     }
 
     /// <summary>
-    /// Reads every <c>.tazelignore</c> of the module, those of ignored directories too, with the files they include,
-    /// and compiles every rule; nothing is matched or run.
+    /// Reads every <c>.tazelignore</c> of the module (or an explicit <paramref name="explicitFile"/>), and compiles
+    /// every rule; nothing is matched or run.
     /// </summary>
-    private int Validate()
+    private int Validate(string? explicitFile)
     {
+        if (explicitFile is not null)
+        {
+            var fullPath = Path.GetFullPath(explicitFile, workingDirectory);
+            if (!File.Exists(fullPath))
+            {
+                throw new IgnoreException($"{explicitFile} does not exist");
+            }
+
+            var rules = IgnoreFile.Read(fullPath, File.ReadAllText(fullPath));
+            reporter.Plain($"valid: {Path.GetRelativePath(workingDirectory, fullPath).Replace('\\', '/')} ({rules.Count} rule{(rules.Count == 1 ? "" : "s")})");
+            return 0;
+        }
+
         var root = ModuleFiles.RootOf(workingDirectory) ?? workingDirectory;
         var files = new List<string>();
         Collect(new DirectoryInfo(root), files, top: true);
@@ -97,6 +112,59 @@ internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
         }
 
         return 0;
+    }
+
+    /// <summary>Explains why <paramref name="targetPath"/> is or is not ignored.</summary>
+    private int Why(string targetPath)
+    {
+        var root = Path.GetFullPath(ModuleFiles.RootOf(workingDirectory) ?? workingDirectory);
+        var fullTarget = Path.GetFullPath(targetPath, workingDirectory);
+        var relative = Path.GetRelativePath(root, fullTarget).Replace('\\', '/');
+        if (relative.StartsWith("..", StringComparison.Ordinal) || relative == ".")
+        {
+            throw new IgnoreException($"'{targetPath}' is outside the module root ({root})");
+        }
+
+        var isDir = targetPath.EndsWith('/') || targetPath.EndsWith('\\') || Directory.Exists(fullTarget);
+        var explanation = IgnoreRules.For(root).Explain(relative, isDir);
+        var shownPlace = explanation.Rule is { } rule
+            ? FormatRulePlace(root, rule.Place)
+            : null;
+        if (explanation.Ignored)
+        {
+            var detail = (explanation.Reason, explanation.Rule) switch
+            {
+                ({ } reason, { } r) => $"{reason} ({shownPlace}: {r.Text})",
+                ({ } reason, null) => reason,
+                (null, { } r) => $"{shownPlace}: {r.Text}",
+                _ => "ignored",
+            };
+            reporter.Plain($"{relative}: ignored by {detail}");
+        }
+        else if (explanation.Rule is { } kept)
+        {
+            reporter.Plain($"{relative}: not ignored (kept by {shownPlace}: {kept.Text})");
+        }
+        else
+        {
+            reporter.Plain($"{relative}: not ignored");
+        }
+
+        return 0;
+    }
+
+    private static string FormatRulePlace(string root, string place)
+    {
+        var colon = place.LastIndexOf(':');
+        if (colon <= 0)
+        {
+            return place;
+        }
+
+        var file = place[..colon];
+        var line = place[(colon + 1)..];
+        var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+        return rel.StartsWith("..", StringComparison.Ordinal) ? place : $"{rel}:{line}";
     }
 
     // Every ignore file of the module below directory: hidden directories, links and other modules are not entered.
@@ -164,7 +232,7 @@ internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
         if (pattern.StartsWith('#') || pattern.StartsWith("pragma:", StringComparison.Ordinal) ||
             pattern.StartsWith("import:", StringComparison.Ordinal) || pattern.StartsWith("include:", StringComparison.Ordinal))
         {
-            throw new IgnoreException($"'{pattern}' is not a rule; tazel ignore add adds patterns and regex: rules, and edits no directive");
+            throw new IgnoreException($"'{pattern}' is not a rule; tazel ignore add adds gitignore patterns and regex: rules");
         }
 
         IgnoreFile.Read(Here, pattern);
@@ -175,7 +243,7 @@ internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
     {
         if (!File.Exists(Here))
         {
-            throw new IgnoreException($"there is no {IgnoreFile.FileName} here; make one, or tazel ignore create-from a gitignore file");
+            throw new IgnoreException($"there is no {IgnoreFile.FileName} here; make one, or run tazel ignore new --from=.gitignore");
         }
 
         using var held = Lock(Here);

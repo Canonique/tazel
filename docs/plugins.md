@@ -105,10 +105,10 @@ A plugin runs only once you trust it, by the SHA-256 of its archive: another bui
 plugin.
 
 ```shell
-tazel plugins trust plugins/com.example.tools.greeter-0.1.0.tazel.tar.xz
-tazel plugins trust --allow-programs plugins/tool-runner.tazel.tar.xz   # its steps may run programs through Tazel
-tazel plugins trusted                                                    # id, version, SHA-256, what each may do
-tazel plugins untrust com.example.tools.greeter
+tazel plugin trust plugins/com.example.tools.greeter-0.1.0.tazel.tar.xz
+tazel plugin trust --allow-programs plugins/tool-runner.tazel.tar.xz   # its steps may run programs through Tazel
+tazel plugin trusted                                                    # id, version, SHA-256, what each may do
+tazel plugin untrust com.example.tools.greeter
 ```
 
 The policy is `$TAZEL_HOME/User/trusted-plugins.txt`. A plugin trusted without `--allow-programs` declares steps, logs

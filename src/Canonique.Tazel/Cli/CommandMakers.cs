@@ -42,7 +42,7 @@ internal static class CommandMakers
         ["doctor"] = (scanned, output) => Bare(scanned, new DoctorCommand(output)),
         ["dump"] = MakeDump,
         ["ide"] = MakeIde,
-        ["modules"] = MakeModules,
+        ["mod"] = MakeModules,
         ["update"] = MakeUpdate,
         ["explain"] = (scanned, output) => Explain(output, scanned.Positional, scanned.Has("short"), scanned.Has("long")),
         ["fetch"] = (scanned, output) => new FetchCommand(
@@ -76,7 +76,7 @@ internal static class CommandMakers
         ["envs"] = (scanned, output) => MakeValidate(scanned, output, ConfigurationKind.Envs),
         ["cache"] = MakeCache,
         ["toolchain"] = MakeToolchain,
-        ["plugins"] = MakePlugins,
+        ["plugin"] = MakePlugins,
         ["login"] = MakeLogin,
         ["logout"] = MakeLogout,
         ["doc"] = MakeDoc,
@@ -614,17 +614,38 @@ internal static class CommandMakers
         };
     }
 
-    private static Command MakeIgnore(ScannedCommand scanned, OutputOptions output) => scanned.Positional switch
+    private static Command MakeIgnore(ScannedCommand scanned, OutputOptions output)
     {
-        ["validate"] => new IgnoreCommand(output, "validate", null),
-        ["create-from" or "add", var argument] => new IgnoreCommand(output, scanned.Positional[0], argument),
-        ["delete" or "del", var argument] => new IgnoreCommand(output, "delete", argument),
-        [var action, ..] when action is "create-from" or "add" or "delete" or "del" =>
-            throw new CommandLineException($"tazel ignore {action} takes one {(action == "create-from" ? "path" : "pattern")}; quote a pattern with spaces"),
-        _ => throw new CommandLineException("tazel ignore takes create-from <path>, validate, add <pattern>, delete <pattern> or del <pattern>" +
-            (scanned.Positional.Count > 0 && Suggestions.Nearest(scanned.Positional[0], ["create-from", "validate", "add", "delete"]) is { } near
-                ? $"; did you mean {near}?" : "")),
-    };
+        var from = scanned.Last("from");
+        if (from is not null && scanned.Positional is not ["new"])
+        {
+            throw new CommandLineException("--from is an option of tazel ignore new");
+        }
+
+        return scanned.Positional switch
+        {
+            ["validate"] => new IgnoreCommand(output, "validate", null),
+            ["validate", var file] => new IgnoreCommand(output, "validate", file),
+            ["why", var path] => new IgnoreCommand(output, "why", path),
+            ["new"] when from is not null => new IgnoreCommand(output, "new", from),
+            ["new"] => throw new CommandLineException("tazel ignore new requires --from=<path>"),
+            ["create-from", var path] => new IgnoreCommand(output, "new", path) with
+            {
+                Warnings = ["tazel ignore create-from is deprecated and is removed in Tazel 1.0.0; use tazel ignore new --from=<path>"],
+            },
+            ["add", var pattern] => new IgnoreCommand(output, "add", pattern),
+            ["delete", var pattern] => new IgnoreCommand(output, "delete", pattern),
+            ["del", var pattern] => new IgnoreCommand(output, "delete", pattern) with
+            {
+                Warnings = ["tazel ignore del is deprecated and is removed in Tazel 1.0.0; use tazel ignore delete"],
+            },
+            [var action, ..] when action is "why" or "create-from" or "add" or "delete" or "del" =>
+                throw new CommandLineException($"tazel ignore {action} takes one {(action is "why" or "create-from" ? "path" : "pattern")}; quote a pattern with spaces"),
+            _ => throw new CommandLineException("tazel ignore takes validate [<file>], why <path>, new --from=<path>, add <pattern>, or delete <pattern>" +
+                (scanned.Positional.Count > 0 && Suggestions.Nearest(scanned.Positional[0], ["validate", "why", "new", "add", "delete"]) is { } near
+                    ? $"; did you mean {near}?" : "")),
+        };
+    }
 
     private static Command MakeTool(ScannedCommand scanned, OutputOptions output)
     {
