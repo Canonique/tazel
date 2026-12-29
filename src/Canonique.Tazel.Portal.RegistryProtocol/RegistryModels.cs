@@ -35,6 +35,9 @@ public static class RegistryProtocolConstants
     /// <summary>Maximum allowed compressed archive size on Tazel Portal Registry (30 MiB).</summary>
     public static long MaxArchiveSizeBytes => 30L * 1024 * 1024;
 
+    /// <summary>Maximum allowed CycloneDX SBOM size on Tazel Portal Registry (16 MiB).</summary>
+    public static long MaxSbomSizeBytes => 16L * 1024 * 1024;
+
     /// <summary>The manifest file role identifying the package archive.</summary>
     public static string ArchiveFileRole => "archive";
 

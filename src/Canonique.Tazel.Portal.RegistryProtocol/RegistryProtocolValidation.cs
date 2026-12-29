@@ -200,6 +200,11 @@ public static class RegistryProtocolValidation
         var seenVersions = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in index.Versions)
         {
+            if (entry is null)
+            {
+                throw new RegistryProtocolException("Registry index 'versions' array cannot contain null entries.");
+            }
+
             ValidateVersion(entry.Version);
             if (!seenVersions.Add(entry.Version))
             {
@@ -403,6 +408,11 @@ public static class RegistryProtocolValidation
     {
         foreach (var dep in dependencies)
         {
+            if (dep is null)
+            {
+                throw new RegistryProtocolException($"{context}: dependency entries cannot be null.");
+            }
+
             ValidateGroup(dep.Group);
             ValidateName(dep.Name);
             if (string.IsNullOrWhiteSpace(dep.Version) || !VersionRange.TryParse(dep.Version, out _))
@@ -439,6 +449,11 @@ public static class RegistryProtocolValidation
         var sbomCount = 0;
         foreach (var file in files)
         {
+            if (file is null)
+            {
+                throw new RegistryProtocolException("Registry manifest 'files' array cannot contain null entries.");
+            }
+
             var path = ValidateRelativePath(file.Path, $"manifest.files[{file.Role}]");
             ValidateSha256(file.Sha256, $"manifest.files[{file.Role}].sha256");
             if (file.Size <= 0)
@@ -464,6 +479,11 @@ public static class RegistryProtocolValidation
             else if (string.Equals(file.Role, RegistryProtocolConstants.SbomFileRole, StringComparison.Ordinal))
             {
                 sbomCount++;
+                if (file.Size > RegistryProtocolConstants.MaxSbomSizeBytes)
+                {
+                    throw new RegistryProtocolException(
+                        $"Package SBOM size {file.Size} exceeds the {RegistryProtocolConstants.MaxSbomSizeBytes}-byte limit.");
+                }
             }
             else
             {
@@ -487,7 +507,8 @@ public static class RegistryProtocolValidation
         path.Contains('\\', StringComparison.Ordinal) ||
         path.Contains('?', StringComparison.Ordinal) ||
         path.Contains('#', StringComparison.Ordinal) ||
-        path.Contains(':', StringComparison.Ordinal);
+        path.Contains(':', StringComparison.Ordinal) ||
+        path.Contains('%', StringComparison.Ordinal);
 
     private static string NormalizeRelativeSegments(string relativePath, string context)
     {
