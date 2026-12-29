@@ -14,7 +14,7 @@ using Canonique.Tazel.Output;
 using Canonique.Tazel.Packaging;
 using Canonique.Tazel.PluginHost;
 using Canonique.Tazel.Portal;
-using Canonique.Tazel.Portal.PluginsProtocol;
+using Canonique.Tazel.Portal.RegistryProtocol;
 using Canonique.Tazel.Project;
 
 namespace Canonique.Tazel.Cli;
@@ -46,7 +46,7 @@ internal sealed class PluginsCommands(
                 _ => Trusted(),
             };
         }
-        catch (Exception error) when (error is PluginTrustException or ProjectException or PluginProtocolException or InvalidOperationException)
+        catch (Exception error) when (error is PluginTrustException or ProjectException or RegistryProtocolException or InvalidOperationException)
         {
             reporter.Error(ErrorCodes.Project, error.Message);
             return 1;
@@ -114,7 +114,7 @@ internal sealed class PluginsCommands(
             return 1;
         }
 
-        var api = command.ApiAddress ?? PluginProtocolConstants.DefaultApiAddress;
+        var api = command.ApiAddress ?? RegistryProtocolConstants.DefaultApiAddress;
         var token = RequireToken(api);
         var (pkgManifest, sha256) = PluginPackages.Inspect(archive, command.Argument!);
         var sbomJson = ReadOptionalSbom(command.SbomPath);
@@ -130,10 +130,10 @@ internal sealed class PluginsCommands(
     private async Task<int> YankAsync(PluginsCommand command, CancellationToken cancel)
     {
         var (group, name, version) = ParsePluginTarget(command.Argument!);
-        var api = command.ApiAddress ?? PluginProtocolConstants.DefaultApiAddress;
+        var api = command.ApiAddress ?? RegistryProtocolConstants.DefaultApiAddress;
         var token = RequireToken(api);
         using var client = CreateClient(api, token);
-        await client.YankAsync(group, name, version, command.Reason!, cancel).ConfigureAwait(false);
+        await client.YankAsync(RegistryProtocolConstants.PluginKind, group, name, version, command.Reason!, cancel).ConfigureAwait(false);
         reporter.Success($"yanked {group}.{name}@{version} on {api.GetLeftPart(UriPartial.Path).TrimEnd('/')}");
         return 0;
     }
@@ -141,10 +141,10 @@ internal sealed class PluginsCommands(
     private async Task<int> UnyankAsync(PluginsCommand command, CancellationToken cancel)
     {
         var (group, name, version) = ParsePluginTarget(command.Argument!);
-        var api = command.ApiAddress ?? PluginProtocolConstants.DefaultApiAddress;
+        var api = command.ApiAddress ?? RegistryProtocolConstants.DefaultApiAddress;
         var token = RequireToken(api);
         using var client = CreateClient(api, token);
-        await client.UnyankAsync(group, name, version, cancel).ConfigureAwait(false);
+        await client.UnyankAsync(RegistryProtocolConstants.PluginKind, group, name, version, cancel).ConfigureAwait(false);
         reporter.Success($"unyanked {group}.{name}@{version} on {api.GetLeftPart(UriPartial.Path).TrimEnd('/')}");
         return 0;
     }
@@ -173,7 +173,7 @@ internal sealed class PluginsCommands(
         return token;
     }
 
-    private PluginsPortalClient CreateClient(Uri api, string token) =>
+    private RegistryPortalClient CreateClient(Uri api, string token) =>
         new(null, api, httpHandler, token, $"tazel/{tazelVersion}");
 
     private string? ReadOptionalSbom(string? sbomPath)
@@ -192,7 +192,7 @@ internal sealed class PluginsCommands(
         return File.ReadAllText(full, Encoding.UTF8);
     }
 
-    private PluginManifest LoadOrBuildManifest(
+    private RegistryManifest LoadOrBuildManifest(
         string? manifestPath,
         TazelPluginManifest pkg,
         string archivePath,
@@ -208,27 +208,30 @@ internal sealed class PluginsCommands(
             }
 
             var raw = File.ReadAllText(full, Encoding.UTF8);
-            return JsonSerializer.Deserialize<PluginManifest>(raw, PluginProtocolJson.Options)
-                ?? throw new PluginProtocolException($"{manifestPath} is not a valid plugin manifest");
+            var loaded = JsonSerializer.Deserialize<RegistryManifest>(raw, RegistryProtocolJson.Options)
+                ?? throw new RegistryProtocolException($"{manifestPath} is not a valid plugin manifest");
+            RegistryProtocolValidation.ValidateManifest(loaded, pkg.Group, pkg.Name, pkg.Version, RegistryProtocolConstants.PluginKind);
+            return loaded;
         }
 
         var archiveName = Path.GetFileName(archivePath);
         var archiveSize = new FileInfo(archivePath).Length;
         var files = sbomJson is null
-            ? new[] { new PluginFileEntry(PluginProtocolConstants.ArchiveFileRole, archiveName, archiveSize, archiveSha256) }
+            ? new[] { new RegistryFileEntry(RegistryProtocolConstants.ArchiveFileRole, archiveName, archiveSize, archiveSha256) }
             :
             [
-                new PluginFileEntry(PluginProtocolConstants.ArchiveFileRole, archiveName, archiveSize, archiveSha256),
-                new PluginFileEntry(
-                    PluginProtocolConstants.SbomFileRole,
+                new RegistryFileEntry(RegistryProtocolConstants.ArchiveFileRole, archiveName, archiveSize, archiveSha256),
+                new RegistryFileEntry(
+                    RegistryProtocolConstants.SbomFileRole,
                     $"{pkg.Group}.{pkg.Name}-{pkg.Version}.cdx.json",
                     Encoding.UTF8.GetByteCount(sbomJson),
                     Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sbomJson)))),
             ];
 
-        return new PluginManifest(
-            PluginProtocolConstants.ManifestSchema,
-            PluginProtocolConstants.CurrentSchemaVersion,
+        return new RegistryManifest(
+            RegistryProtocolConstants.ManifestSchema,
+            RegistryProtocolConstants.CurrentSchemaVersion,
+            RegistryProtocolConstants.PluginKind,
             pkg.Group,
             pkg.Name,
             pkg.Version,
@@ -238,10 +241,10 @@ internal sealed class PluginsCommands(
             null,
             null,
             $"[{tazelVersion}, )",
-            $"[{pkg.PluginApi}, )",
-            RunsPrograms: false,
             [],
-            files);
+            files,
+            PluginApi: $"[{pkg.PluginApi}, )",
+            RunsPrograms: false);
     }
 
     internal static (string Group, string Name, string Version) ParsePluginTarget(string idSpec)
@@ -249,7 +252,7 @@ internal sealed class PluginsCommands(
         var at = idSpec.IndexOf('@');
         if (at <= 0 || at == idSpec.Length - 1 || idSpec.IndexOf('@', at + 1) >= 0)
         {
-            throw new PluginProtocolException($"'{idSpec}' must be <group>.<name>@<version> (for example com.example.plugins.sample@1.0.0)");
+            throw new RegistryProtocolException($"'{idSpec}' must be <group>.<name>@<version> (for example com.example.plugins.sample@1.0.0)");
         }
 
         var id = idSpec[..at];
@@ -257,14 +260,14 @@ internal sealed class PluginsCommands(
         var dot = id.LastIndexOf('.');
         if (dot <= 0 || dot == id.Length - 1)
         {
-            throw new PluginProtocolException($"'{id}' must be <group>.<name> (for example com.example.plugins.sample)");
+            throw new RegistryProtocolException($"'{id}' must be <group>.<name> (for example com.example.plugins.sample)");
         }
 
         var group = id[..dot];
         var name = id[(dot + 1)..];
-        PluginProtocolValidation.ValidateGroup(group);
-        PluginProtocolValidation.ValidateName(name);
-        PluginProtocolValidation.ValidateVersion(version);
+        RegistryProtocolValidation.ValidateGroup(group);
+        RegistryProtocolValidation.ValidateName(name);
+        RegistryProtocolValidation.ValidateVersion(version);
         return (group, name, version);
     }
 }

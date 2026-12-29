@@ -11,7 +11,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Archive;
-using Canonique.Tazel.Portal.ModulesProtocol;
+using Canonique.Tazel.Portal.RegistryProtocol;
 using Canonique.Tazel.Project;
 using NuGet.Versioning;
 
@@ -51,12 +51,12 @@ internal sealed class RegistryClient(
     public void Dispose() => (files as IDisposable)?.Dispose();
 
     /// <summary>The index of <paramref name="group"/>:<paramref name="module"/> and its text, or null when the registry has no such module.</summary>
-    public async Task<(ModuleIndex Index, string Text)?> IndexAsync(string group, string module, CancellationToken cancel)
+    public async Task<(RegistryIndex Index, string Text)?> IndexAsync(string group, string module, CancellationToken cancel)
     {
         var path = Checked(() =>
         {
-            ModuleProtocolValidation.ValidateGroup(group);
-            ModuleProtocolValidation.ValidateName(module);
+            RegistryProtocolValidation.ValidateGroup(group);
+            RegistryProtocolValidation.ValidateName(module);
             return IndexPath(group, module);
         });
         if (await IndexBytesAsync(path, cancel).ConfigureAwait(false) is not { } bytes)
@@ -64,17 +64,17 @@ internal sealed class RegistryClient(
             return null;
         }
 
-        var index = Read<ModuleIndex>(bytes, path);
+        var index = Read<RegistryIndex>(bytes, path);
         Checked(() =>
         {
-            ModuleProtocolValidation.ValidateIndex(index, group, module);
+            RegistryProtocolValidation.ValidateIndex(index, group, module, RegistryProtocolConstants.ModuleKind);
             return true;
         }, path);
         return (index, Encoding.UTF8.GetString(bytes));
     }
 
     /// <summary>The manifest of <paramref name="version"/>, its path below the registry and its text; null when the registry does not have the version.</summary>
-    public async Task<(ModuleManifest Manifest, string Path, string Text)?> ManifestAsync(
+    public async Task<(RegistryManifest Manifest, string Path, string Text)?> ManifestAsync(
         string group, string module, NuGetVersion version, CancellationToken cancel)
     {
         if (await IndexAsync(group, module, cancel).ConfigureAwait(false) is not var (index, _) ||
@@ -83,26 +83,26 @@ internal sealed class RegistryClient(
             return null;
         }
 
-        var path = $"{group}/{module}/" + ModuleProtocolValidation.ValidateRelativePath(entry.Manifest.Path, "manifest.path");
+        var path = $"{group}/{module}/" + RegistryProtocolValidation.ValidateRelativePath(entry.Manifest.Path, "manifest.path");
         if (await ManifestBytesAsync(path, entry.Manifest.Sha256, cancel).ConfigureAwait(false) is not { } bytes)
         {
             return null;
         }
 
-        var manifest = Read<ModuleManifest>(bytes, path);
+        var manifest = Read<RegistryManifest>(bytes, path);
         Checked(() =>
         {
-            ModuleProtocolValidation.ValidateManifest(manifest, group, module, entry.Version);
+            RegistryProtocolValidation.ValidateManifest(manifest, group, module, entry.Version, RegistryProtocolConstants.ModuleKind);
             return true;
         }, path);
         return (manifest, path, Encoding.UTF8.GetString(bytes));
     }
 
     /// <summary>The archive a manifest names.</summary>
-    public static ModuleFileEntry ArchiveOf(ModuleManifest manifest)
+    public static RegistryFileEntry ArchiveOf(RegistryManifest manifest)
     {
         ArgumentNullException.ThrowIfNull(manifest);
-        return manifest.Files.Single(file => file.Role == ModuleProtocolConstants.ArchiveFileRole);
+        return manifest.Files.Single(file => file.Role == RegistryProtocolConstants.ArchiveFileRole);
     }
 
     /// <summary>
@@ -110,7 +110,7 @@ internal sealed class RegistryClient(
     /// <paramref name="destination"/>. It takes the place of what is there only when it is what the manifest says and
     /// <paramref name="check"/> does not refuse its SHA-256 with an exception.
     /// </summary>
-    public async Task CopyAsync(string manifestPath, ModuleFileEntry file, string destination, Action<string>? check, CancellationToken cancel)
+    public async Task CopyAsync(string manifestPath, RegistryFileEntry file, string destination, Action<string>? check, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(file);
         var path = PathOf(manifestPath, file);
@@ -142,11 +142,11 @@ internal sealed class RegistryClient(
     }
 
     /// <summary>The path below the registry of <paramref name="file"/>, which stands beside the manifest that names it or below.</summary>
-    public static string PathOf(string manifestPath, ModuleFileEntry file)
+    public static string PathOf(string manifestPath, RegistryFileEntry file)
     {
         ArgumentNullException.ThrowIfNull(manifestPath);
         ArgumentNullException.ThrowIfNull(file);
-        return ModuleProtocolValidation.ResolveContainedPath(manifestPath[..manifestPath.LastIndexOf('/')], file.Path, "manifest.files");
+        return RegistryProtocolValidation.ResolveContainedPath(manifestPath[..manifestPath.LastIndexOf('/')], file.Path, "manifest.files");
     }
 
     private async Task<byte[]?> IndexBytesAsync(string path, CancellationToken cancel)
@@ -244,7 +244,7 @@ internal sealed class RegistryClient(
     {
         try
         {
-            return JsonSerializer.Deserialize<T>(bytes, ModuleProtocolJson.Options) ?? throw new ProjectException($"{files.Show(path)} is empty");
+            return JsonSerializer.Deserialize<T>(bytes, RegistryProtocolJson.Options) ?? throw new ProjectException($"{files.Show(path)} is empty");
         }
         catch (JsonException error)
         {
@@ -259,7 +259,7 @@ internal sealed class RegistryClient(
         {
             return check();
         }
-        catch (ModuleProtocolException error)
+        catch (RegistryProtocolException error)
         {
             throw new ProjectException(path is null ? error.Message : $"{Shown}: {files.Show(path)}: {error.Message}", error);
         }

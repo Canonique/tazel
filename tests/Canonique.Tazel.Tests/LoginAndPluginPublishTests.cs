@@ -16,7 +16,7 @@ using Canonique.Tazel.Cli;
 using Canonique.Tazel.Output;
 using Canonique.Tazel.Packaging;
 using Canonique.Tazel.Portal;
-using Canonique.Tazel.Portal.PluginsProtocol;
+using Canonique.Tazel.Portal.RegistryProtocol;
 using Xunit;
 
 namespace Canonique.Tazel.Tests;
@@ -241,17 +241,20 @@ public sealed class LoginAndPluginPublishTests
                 var manifestPath = WriteExplicitManifest(tempDir, archivePath);
                 Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Push, archivePath, false, ApiAddress: LoopbackApi, ManifestPath: manifestPath), ct));
 
+                var moduleManifestPath = WriteExplicitManifest(tempDir, archivePath, RegistryProtocolConstants.ModuleKind, "module-manifest.json");
+                Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Push, archivePath, false, ApiAddress: LoopbackApi, ManifestPath: moduleManifestPath), ct));
+
                 Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Yank, "com.example.plugins.sample@1.0.0", false, Reason: "superseded", ApiAddress: LoopbackApi), ct));
                 Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Unyank, "com.example.plugins.sample@1.0.0", false, ApiAddress: LoopbackApi), ct));
                 Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Yank, "bad-id@1.0.0", false, Reason: "x", ApiAddress: LoopbackApi), ct));
             }
 
-            Assert.Contains("POST /v1/portal/plugins/push", seen);
-            Assert.Contains("POST /v1/portal/plugins/yank", seen);
-            Assert.Contains("POST /v1/portal/plugins/unyank", seen);
+            Assert.Contains("POST /v1/portal/registry/push", seen);
+            Assert.Contains("POST /v1/portal/registry/yank", seen);
+            Assert.Contains("POST /v1/portal/registry/unyank", seen);
 
-            Assert.Throws<PluginProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample"));
-            Assert.Throws<PluginProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample@1.0.0@extra"));
+            Assert.Throws<RegistryProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample"));
+            Assert.Throws<RegistryProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample@1.0.0@extra"));
         }
         finally
         {
@@ -274,13 +277,19 @@ public sealed class LoginAndPluginPublishTests
         return archivePath;
     }
 
-    private static string WriteExplicitManifest(string tempDir, string archivePath)
+    private static string WriteExplicitManifest(
+        string tempDir,
+        string archivePath,
+        string kind = "plugin",
+        string fileName = "manifest.json")
     {
         var bytes = File.ReadAllBytes(archivePath);
         var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        var manifest = new PluginManifest(
-            PluginProtocolConstants.ManifestSchema,
+        var isPlugin = kind == RegistryProtocolConstants.PluginKind;
+        var manifest = new RegistryManifest(
+            RegistryProtocolConstants.ManifestSchema,
             1,
+            kind,
             "com.example.plugins",
             "sample",
             "1.0.0",
@@ -290,12 +299,12 @@ public sealed class LoginAndPluginPublishTests
             null,
             null,
             "[0.7.0, )",
-            "[0.7.0, 1.0.0)",
-            RunsPrograms: false,
             [],
-            [new PluginFileEntry("archive", Path.GetFileName(archivePath), bytes.Length, sha)]);
-        var path = Path.Combine(tempDir, "manifest.json");
-        File.WriteAllText(path, JsonSerializer.Serialize(manifest, PluginProtocolJson.Options), Encoding.UTF8);
+            [new RegistryFileEntry("archive", Path.GetFileName(archivePath), bytes.Length, sha)],
+            PluginApi: isPlugin ? "[0.7.0, 1.0.0)" : null,
+            RunsPrograms: isPlugin ? false : null);
+        var path = Path.Combine(tempDir, fileName);
+        File.WriteAllText(path, JsonSerializer.Serialize(manifest, RegistryProtocolJson.Options), Encoding.UTF8);
         return path;
     }
 
