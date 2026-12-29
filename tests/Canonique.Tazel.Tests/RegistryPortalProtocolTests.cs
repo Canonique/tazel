@@ -219,6 +219,63 @@ public sealed class RegistryPortalProtocolTests
     }
 
     [Fact]
+    public void CoversValidationEdgeBranches()
+    {
+        // Relative path collapsing an inner ".." without escaping root.
+        Assert.Equal("a/c.txt", RegistryProtocolValidation.ValidateRelativePath("a/b/../c.txt", "p"));
+
+        // Empty name, empty version, null SHA-256, digit/underscore group, invalid non-start group char.
+        RegistryProtocolValidation.ValidateGroup("com.ex_1.a2");
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateGroup("com.a-b"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateName(""));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateVersion(""));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateSha256(null!, "ctx"));
+
+        // License suggestions (typo of MIT) and non-SPDX without suggestion.
+        var typoWarnings = RegistryProtocolValidation.CheckLicense("MITT", null);
+        Assert.Single(typoWarnings);
+        Assert.Contains("did you mean", typoWarnings[0], StringComparison.Ordinal);
+        var unknownWarnings = RegistryProtocolValidation.CheckLicense("ZZZ-CUSTOM-999", null);
+        Assert.Single(unknownWarnings);
+
+        // PluginApi compatibility with null/invalid range.
+        var plugin = MakePluginManifest("1.0.0", SampleSha, 100);
+        Assert.False(RegistryProtocolValidation.IsCompatibleWithPluginApi(plugin with { PluginApi = null }, NuGetVersion.Parse("0.9.0")));
+        Assert.False(RegistryProtocolValidation.IsCompatibleWithPluginApi(plugin with { PluginApi = "bad-range" }, NuGetVersion.Parse("0.9.0")));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(plugin with { PluginApi = "bad-range" }, "com.example", "dep", "1.0.0"));
+
+        // SelectHighestVersion when only prereleases exist or all are yanked.
+        var preOnly = new RegistryIndex(
+            RegistryProtocolConstants.IndexSchema, 1, RegistryProtocolConstants.ModuleKind, "com.example", "dep",
+            [new RegistryIndexVersion("1.0.0-alpha.1", DateTimeOffset.UnixEpoch, false, null, null, [], new RegistryManifestReference("versions/1.0.0-alpha.1/manifest.json", SampleSha))]);
+        Assert.Equal("1.0.0-alpha.1", RegistryProtocolValidation.SelectHighestVersion(preOnly)!.Version);
+        Assert.Null(RegistryProtocolValidation.SelectHighestVersion(preOnly with { Versions = [preOnly.Versions[0] with { Yanked = true }] }));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateIndex(preOnly with { Group = "org.other" }, "com.example", "dep"));
+
+        // Manifest identity/metadata/files edge branches.
+        var mod = MakeModuleManifest("1.0.0", SampleSha, 100);
+        RegistryProtocolValidation.ValidateManifest(mod with { Tazel = "[0.9.0, 1.0.0)", Homepage = "https://example.com" }, "com.example", "dep", "1.0.0");
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Group = "org.other" }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Name = "other" }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Authors = null! }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Authors = ["  "] }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Homepage = "not a uri" }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Dependencies = [new RegistryDependency("com.example", "b", "")] }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Files = null! }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(
+            mod with { Files = [new RegistryFileEntry("sbom", "a.cdx.json", 10, SampleSha)] }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(
+            mod with
+            {
+                Files =
+                [
+                    new RegistryFileEntry("archive", "a.tazel.tar.xz", 10, SampleSha),
+                    new RegistryFileEntry("archive", "b.tazel.tar.xz", 10, SampleSha),
+                ],
+            }, "com.example", "dep", "1.0.0"));
+    }
+
+    [Fact]
     public async Task ClientReadsVerifiesAndDownloadsPackages()
     {
         var ct = TestContext.Current.CancellationToken;
