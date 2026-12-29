@@ -245,7 +245,7 @@ public sealed class ToolchainArchivesAndResolutionPass7BranchCoverageTests : IDi
         // 3. Unparseable version in an index
         using var badVerHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("""{"schemaVersion":1,"group":"com.example","name":"bad","versions":[{"version":"not-a-semver","pushed":"2026-01-01T00:00:00Z","yanked":false,"dependencies":[]}]}""", Encoding.UTF8, "application/json"),
+            Content = new StringContent("""{"schemaVersion":1,"kind":"module","group":"com.example","name":"bad","versions":[{"version":"not-a-semver","pushed":"2026-01-01T00:00:00Z","yanked":false,"dependencies":[]}]}""", Encoding.UTF8, "application/json"),
         });
         using var badClient = Client("badreg", 8083, badVerHandler);
         using var badRegs = Registries.Of(badClient);

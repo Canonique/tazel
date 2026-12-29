@@ -162,7 +162,7 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
         (_name, _address) = (name, address.ToString().TrimEnd('/'));
         // Connecting takes at most 10 s (Resolution.md §2) and a small file 30 s. An archive may be large, so the client
         // itself allows five minutes.
-        var own = handler is null ? new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10) } : null;
+        var own = handler is null ? new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10), AllowAutoRedirect = false } : null;
         try
         {
             _http = new HttpClient(own ?? handler!) { Timeout = TimeSpan.FromMinutes(5), MaxResponseContentBufferSize = MaxMetadataSize };

@@ -10,7 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Dsl.Configuration;
 using Canonique.Tazel.Dsl.Registries;
-using Canonique.Tazel.Portal.ModulesProtocol;
+using Canonique.Tazel.Portal.RegistryProtocol;
 using Canonique.Tazel.Project;
 using NuGet.Versioning;
 
@@ -111,7 +111,7 @@ internal sealed class Registries : IDisposable
     /// has it, with that registry; from <paramref name="pinned"/> alone when it is given. Null when no registry has the module.
     /// What is in <c>vendor/</c> came from <paramref name="locked"/>, the registry the lock names for the module.
     /// </summary>
-    public async Task<(ModuleIndex Index, RegistryClient From)?> IndexAsync(
+    public async Task<(RegistryIndex Index, RegistryClient From)?> IndexAsync(
         string group, string module, string? pinned, string? locked, CancellationToken cancel)
     {
         List<RegistryClient> asked = pinned is null
@@ -137,7 +137,7 @@ internal sealed class Registries : IDisposable
     /// The manifest of one version, from <c>vendor/</c> or else from <paramref name="registry"/>, the one it is locked to, with
     /// its path there and who has it.
     /// </summary>
-    public async Task<(ModuleManifest Manifest, string Path, RegistryClient From)> ManifestAsync(
+    public async Task<(RegistryManifest Manifest, string Path, RegistryClient From)> ManifestAsync(
         string group, string module, NuGetVersion version, string? registry, CancellationToken cancel)
     {
         if (_vendor is not null && await _vendor.ManifestAsync(group, module, version, cancel).ConfigureAwait(false) is var (vendored, there, _))

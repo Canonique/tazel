@@ -6,6 +6,11 @@
 
 ## Unreleased
 
+- **Unified registry protocol (`Canonique.Tazel.Portal.RegistryProtocol`).** Replaces the separate `ModulesProtocol` and
+  `PluginsProtocol` NuGet packages with a single contract targeting `https://registry.tazel.net` and
+  `https://schemas.canonique.co/...`. Every `index.json` and `manifest.json` now carries `"kind": "module" | "plugin"`,
+  manifests support both `license` and `licenseFile` under the SPDX recommendation policy, and HTTP redirects are disabled
+  on registry clients so bearer tokens are never forwarded across origins.
 - **`tazel_registries.txt` has a new syntax.** Each registry is a section with `URI=` and `Priority=`, and the highest priority is
   asked first. Tazel refuses a file of the old syntax, a numbered list, and shows it in the new one. New with it:
   - `Priority=0` keeps a registry from being asked unless a module names it, and `Enabled=false` turns one off.

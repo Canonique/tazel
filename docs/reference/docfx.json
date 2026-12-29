@@ -1,7 +1,7 @@
 {
   "metadata": [
     {
-      "src": [{ "src": "../..", "files": ["src/Canonique.Tazel.Dsl/Canonique.Tazel.Dsl.csproj", "src/Canonique.Tazel.PluginApi/Canonique.Tazel.PluginApi.csproj", "src/Canonique.Tazel.Packaging/Canonique.Tazel.Packaging.csproj", "src/Canonique.Tazel.Portal.ModulesProtocol/Canonique.Tazel.Portal.ModulesProtocol.csproj", "src/Canonique.Tazel.Portal.PluginsProtocol/Canonique.Tazel.Portal.PluginsProtocol.csproj"] }],
+      "src": [{ "src": "../..", "files": ["src/Canonique.Tazel.Dsl/Canonique.Tazel.Dsl.csproj", "src/Canonique.Tazel.PluginApi/Canonique.Tazel.PluginApi.csproj", "src/Canonique.Tazel.Packaging/Canonique.Tazel.Packaging.csproj", "src/Canonique.Tazel.Portal.RegistryProtocol/Canonique.Tazel.Portal.RegistryProtocol.csproj"] }],
       "dest": "api",
       "properties": { "TargetFramework": "net10.0" }
     }

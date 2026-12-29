@@ -5,7 +5,7 @@ using System;
 using System.IO;
 using Canonique.Tazel.Output;
 using Canonique.Tazel.Portal;
-using Canonique.Tazel.Portal.PluginsProtocol;
+using Canonique.Tazel.Portal.RegistryProtocol;
 using Spectre.Console;
 
 namespace Canonique.Tazel.Cli;
@@ -20,7 +20,7 @@ internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = n
     public int Login(LoginCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
-        var api = command.ApiAddress ?? PluginProtocolConstants.DefaultApiAddress;
+        var api = command.ApiAddress ?? RegistryProtocolConstants.DefaultApiAddress;
         var token = ReadToken();
         if (token is null)
         {
@@ -45,7 +45,7 @@ internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = n
     public int Logout(LogoutCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
-        var api = command.ApiAddress ?? PluginProtocolConstants.DefaultApiAddress;
+        var api = command.ApiAddress ?? RegistryProtocolConstants.DefaultApiAddress;
         var displayApi = api.GetLeftPart(UriPartial.Path).TrimEnd('/');
         if (PortalCredentials.Remove(api))
         {

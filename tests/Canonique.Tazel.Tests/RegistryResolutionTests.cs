@@ -20,7 +20,7 @@ namespace Canonique.Tazel.Tests;
 [Collection(nameof(RegistryTimingCollection))]
 public sealed class RegistryResolutionTests : IDisposable
 {
-    private const string Index = """{"schemaVersion":1,"group":"com.example","name":"base","versions":[]}""";
+    private const string Index = """{"schemaVersion":1,"kind":"module","group":"com.example","name":"base","versions":[]}""";
     private static readonly string IndexPath = RegistryClient.IndexPath("com.example", "base");
 
     private readonly IReadOnlyList<TimeSpan> _backoff = HttpRegistryFiles.Backoff;

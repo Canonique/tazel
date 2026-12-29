@@ -16,7 +16,7 @@ using Canonique.Tazel.Cli;
 using Canonique.Tazel.Output;
 using Canonique.Tazel.Packaging;
 using Canonique.Tazel.Portal;
-using Canonique.Tazel.Portal.PluginsProtocol;
+using Canonique.Tazel.Portal.RegistryProtocol;
 using Xunit;
 
 namespace Canonique.Tazel.Tests;
@@ -246,12 +246,12 @@ public sealed class LoginAndPluginPublishTests
                 Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Yank, "bad-id@1.0.0", false, Reason: "x", ApiAddress: LoopbackApi), ct));
             }
 
-            Assert.Contains("POST /v1/portal/plugins/push", seen);
-            Assert.Contains("POST /v1/portal/plugins/yank", seen);
-            Assert.Contains("POST /v1/portal/plugins/unyank", seen);
+            Assert.Contains("POST /v1/portal/registry/push", seen);
+            Assert.Contains("POST /v1/portal/registry/yank", seen);
+            Assert.Contains("POST /v1/portal/registry/unyank", seen);
 
-            Assert.Throws<PluginProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample"));
-            Assert.Throws<PluginProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample@1.0.0@extra"));
+            Assert.Throws<RegistryProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample"));
+            Assert.Throws<RegistryProtocolException>(() => PluginsCommands.ParsePluginTarget("com.example.plugins.sample@1.0.0@extra"));
         }
         finally
         {
@@ -278,9 +278,10 @@ public sealed class LoginAndPluginPublishTests
     {
         var bytes = File.ReadAllBytes(archivePath);
         var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        var manifest = new PluginManifest(
-            PluginProtocolConstants.ManifestSchema,
+        var manifest = new RegistryManifest(
+            RegistryProtocolConstants.ManifestSchema,
             1,
+            RegistryProtocolConstants.PluginKind,
             "com.example.plugins",
             "sample",
             "1.0.0",
@@ -290,12 +291,12 @@ public sealed class LoginAndPluginPublishTests
             null,
             null,
             "[0.7.0, )",
-            "[0.7.0, 1.0.0)",
-            RunsPrograms: false,
             [],
-            [new PluginFileEntry("archive", Path.GetFileName(archivePath), bytes.Length, sha)]);
+            [new RegistryFileEntry("archive", Path.GetFileName(archivePath), bytes.Length, sha)],
+            PluginApi: "[0.7.0, 1.0.0)",
+            RunsPrograms: false);
         var path = Path.Combine(tempDir, "manifest.json");
-        File.WriteAllText(path, JsonSerializer.Serialize(manifest, PluginProtocolJson.Options), Encoding.UTF8);
+        File.WriteAllText(path, JsonSerializer.Serialize(manifest, RegistryProtocolJson.Options), Encoding.UTF8);
         return path;
     }
 

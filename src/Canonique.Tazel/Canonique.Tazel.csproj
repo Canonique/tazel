@@ -50,8 +50,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Canonique.Tazel.Packaging/Canonique.Tazel.Packaging.csproj" />
-    <ProjectReference Include="../Canonique.Tazel.Portal.ModulesProtocol/Canonique.Tazel.Portal.ModulesProtocol.csproj" />
-    <ProjectReference Include="../Canonique.Tazel.Portal.PluginsProtocol/Canonique.Tazel.Portal.PluginsProtocol.csproj" />
+    <ProjectReference Include="../Canonique.Tazel.Portal.RegistryProtocol/Canonique.Tazel.Portal.RegistryProtocol.csproj" />
   </ItemGroup>
   <!--
     On Linux and macOS a published Tazel starts with a small C program, src/Canonique.Tazel.Client: it hands commands to a

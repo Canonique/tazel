@@ -11,8 +11,7 @@
     <Project Path="src/Canonique.Tazel.PluginSdk/Canonique.Tazel.PluginSdk.csproj" />
     <Project Path="src/Canonique.Tazel.PluginTemplates/Canonique.Tazel.PluginTemplates.csproj" />
     <Project Path="src/Canonique.Tazel.Reapi/Canonique.Tazel.Reapi.csproj" />
-    <Project Path="src/Canonique.Tazel.Portal.ModulesProtocol/Canonique.Tazel.Portal.ModulesProtocol.csproj" />
-    <Project Path="src/Canonique.Tazel.Portal.PluginsProtocol/Canonique.Tazel.Portal.PluginsProtocol.csproj" />
+    <Project Path="src/Canonique.Tazel.Portal.RegistryProtocol/Canonique.Tazel.Portal.RegistryProtocol.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Canonique.Tazel.Tests/Canonique.Tazel.Tests.csproj" />
