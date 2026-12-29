@@ -1,7 +1,7 @@
-<!-- translation-of: architecture.md sha256:9503ec7bd78a11e8316e6a334b372bc650d6a0f8c1c7bca70404e89215e53a19 -->
+<!-- translation-of: architecture.md sha256:b8b2a43720d6ff277081c9fe409fb742fcc93b985809a50a7214f1f283d9ed89 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
-<!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
 # Architecture
 

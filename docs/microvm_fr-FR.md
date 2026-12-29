@@ -1,7 +1,7 @@
-<!-- translation-of: microvm.md sha256:03976e0314df8580aaa0461625fe357364c2efb4465c889118d1d2c6fa834b25 -->
+<!-- translation-of: microvm.md sha256:0d92acc94e0d2ea7f67f6ec5064d15f353fbf992c9c0a9129b2ee03e65cf1adf -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
-<!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
 # La MicroVM
 
