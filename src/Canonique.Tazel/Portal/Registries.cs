@@ -93,8 +93,22 @@ internal sealed class Registries : IDisposable
     }
 
     /// <summary>The registry named <paramref name="name"/> when it is on, or null.</summary>
-    public RegistryClient? Find(string? name) =>
-        name is null ? null : Clients.FirstOrDefault(client => client.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+    public RegistryClient? Find(string? name)
+    {
+        if (name is null)
+        {
+            return null;
+        }
+
+        var normalized = NormalizeLegacyName(name);
+        return Clients.FirstOrDefault(client => client.Name.Equals(normalized, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string NormalizeLegacyName(string name) =>
+        name.Equals("tazel-portal", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("portal", StringComparison.OrdinalIgnoreCase)
+            ? ModuleResolution.PortalRegistry
+            : name;
 
     /// <summary>
     /// The registry <paramref name="group"/>:<paramref name="module"/> was locked to, or the first one asked for it when the
@@ -122,7 +136,8 @@ internal sealed class Registries : IDisposable
             : [Named(group, $"{group}:{module} asks for the registry {pinned}", pinned, "")];
         if (_vendor is not null && asked.Count > 0 && await _vendor.IndexAsync(group, module, cancel).ConfigureAwait(false) is var (vendored, _))
         {
-            return (vendored, asked.Find(client => client.Name.Equals(locked, StringComparison.OrdinalIgnoreCase)) ?? asked[0]);
+            var normalizedLocked = locked is null ? null : NormalizeLegacyName(locked);
+            return (vendored, asked.Find(client => client.Name.Equals(normalizedLocked, StringComparison.OrdinalIgnoreCase)) ?? asked[0]);
         }
 
         foreach (var client in asked)
@@ -171,8 +186,9 @@ internal sealed class Registries : IDisposable
     // The registry called name, which must be on and not leave out the group.
     private RegistryClient Named(string group, string says, string name, string hint)
     {
-        var client = Find(name) ?? throw new ProjectException(
-            _sources.Exists(source => source.Client.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+        var normalized = NormalizeLegacyName(name);
+        var client = Find(normalized) ?? throw new ProjectException(
+            _sources.Exists(source => source.Client.Name.Equals(normalized, StringComparison.OrdinalIgnoreCase))
                 ? $"{says}, which has Enabled=False in {TazelRegistriesFile.FileName}{hint}"
                 : $"{says}, which {TazelRegistriesFile.FileName} does not name; it names {string.Join(", ", Clients.Select(other => other.Name))}{hint}");
         return OwnerOf(group) is { } owner && owner.Client != client

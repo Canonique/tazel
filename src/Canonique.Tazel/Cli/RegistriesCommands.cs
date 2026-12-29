@@ -233,7 +233,7 @@ internal sealed class RegistriesCommands(Reporter reporter, string workingDirect
 
         var content = string.Join('\n', mirrors) + "\n";
         var parsed = MirrorListParser.Parse(content, fullPath);
-        WriteAtomic(fullPath, content);
+        WriteAtomic(fullPath, content, overwrite: false);
         reporter.Success(string.Create(CultureInfo.InvariantCulture,
             $"created mirror list {fullPath} with {parsed.Count} {(parsed.Count == 1 ? "mirror" : "mirrors")}"));
         return 0;
@@ -387,19 +387,33 @@ internal sealed class RegistriesCommands(Reporter reporter, string workingDirect
         return (item[..eq], item[(eq + 1)..]);
     }
 
-    private static void WriteAtomic(string path, string content)
+    private static void WriteAtomic(string path, string content, bool overwrite = true)
     {
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir))
+        var canonical = Path.GetFullPath(path);
+        RejectReparsePoints(canonical);
+
+        var dir = Path.GetDirectoryName(canonical)
+            ?? throw new IOException($"cannot determine parent directory for '{canonical}'");
+        Directory.CreateDirectory(dir);
+        RejectReparsePoints(canonical);
+
+        var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(content);
+        if (!overwrite)
         {
-            Directory.CreateDirectory(dir);
+            using var create = new FileStream(canonical, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            create.Write(bytes);
+            return;
         }
 
-        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        var temp = Path.Combine(dir, $".{Path.GetFileName(canonical)}.{Guid.NewGuid():N}.tmp");
         try
         {
-            File.WriteAllText(temp, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(temp, path, overwrite: true);
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes);
+            }
+
+            File.Move(temp, canonical, overwrite: true);
         }
         catch
         {
@@ -409,6 +423,31 @@ internal sealed class RegistriesCommands(Reporter reporter, string workingDirect
             }
 
             throw;
+        }
+    }
+
+    private static void RejectReparsePoints(string canonicalPath)
+    {
+        if (File.Exists(canonicalPath) && File.GetAttributes(canonicalPath).HasFlag(FileAttributes.ReparsePoint))
+        {
+            throw new IOException($"refusing to write through symbolic link or reparse point '{canonicalPath}'");
+        }
+
+        var current = Path.GetDirectoryName(canonicalPath);
+        while (!string.IsNullOrEmpty(current))
+        {
+            if (Directory.Exists(current) && File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+            {
+                throw new IOException($"refusing to write under symbolic link or reparse point directory '{current}'");
+            }
+
+            var parent = Path.GetDirectoryName(current);
+            if (string.Equals(parent, current, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            current = parent;
         }
     }
 }

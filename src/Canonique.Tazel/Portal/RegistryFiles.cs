@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -345,15 +346,23 @@ internal sealed class MirrorListRegistryFiles(IReadOnlyList<IRegistryFiles> mirr
 
     public async Task<RegistryAnswer> ReadAsync(string path, string? etag, CancellationToken cancel)
     {
+        var (scopedIndex, scopedTag) = UnwrapMirrorETag(etag);
         ProjectException? lastFailure = null;
-        foreach (var mirror in mirrors)
+        for (var i = 0; i < mirrors.Count; i++)
         {
+            var mirror = mirrors[i];
+            var mirrorEtag = scopedIndex == i ? scopedTag : null;
             try
             {
-                var answer = await mirror.ReadAsync(path, etag, cancel).ConfigureAwait(false);
-                if (answer.Unchanged || answer.Bytes is not null)
+                var answer = await mirror.ReadAsync(path, mirrorEtag, cancel).ConfigureAwait(false);
+                if (answer.Unchanged)
                 {
-                    return answer;
+                    return new RegistryAnswer(null, WrapMirrorETag(i, answer.ETag ?? mirrorEtag), Unchanged: true);
+                }
+
+                if (answer.Bytes is not null)
+                {
+                    return new RegistryAnswer(answer.Bytes, WrapMirrorETag(i, answer.ETag), Unchanged: false);
                 }
             }
             catch (ProjectException error) when (IsFallbackEligible(error))
@@ -368,6 +377,25 @@ internal sealed class MirrorListRegistryFiles(IReadOnlyList<IRegistryFiles> mirr
         }
 
         return default;
+    }
+
+    private static string? WrapMirrorETag(int mirrorIndex, string? rawEtag) =>
+        rawEtag is null ? null : string.Create(CultureInfo.InvariantCulture, $"m{mirrorIndex}|{rawEtag}");
+
+    private static (int MirrorIndex, string? RawEtag) UnwrapMirrorETag(string? etag)
+    {
+        if (string.IsNullOrEmpty(etag) || etag[0] != 'm')
+        {
+            return (-1, null);
+        }
+
+        var pipe = etag.IndexOf('|');
+        if (pipe <= 1 || !int.TryParse(etag.AsSpan(1, pipe - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+        {
+            return (-1, null);
+        }
+
+        return (index, etag[(pipe + 1)..]);
     }
 
     public async Task CopyAsync(string path, string destination, long size, CancellationToken cancel)

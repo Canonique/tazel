@@ -266,6 +266,12 @@ internal sealed partial class RegistriesParser
                 "write a local path such as MirrorList=registries/ours.list");
         }
 
+        if (rawListPath.StartsWith(@"\\", StringComparison.Ordinal) || rawListPath.StartsWith("//", StringComparison.Ordinal))
+        {
+            throw Fail(mirrorList.Value.Line, mirrorList.Value.Column, "MirrorList must be a local file path, not a UNC or network share path",
+                "copy the mirror list locally and reference it by local path");
+        }
+
         var isRelativeList = IniValues.IsRelativePath(rawListPath);
         string resolvedListPath;
         if (isRelativeList)

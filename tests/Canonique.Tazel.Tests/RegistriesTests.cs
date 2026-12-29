@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -613,6 +614,107 @@ public sealed class RegistriesTests
                 trial  https://trial.example.com  only by name
                 portal-registry (built-in)  https://registry.tazel.net  off
                 """, text.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SecurityAndLegacyCompatibilityFixesWork()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // 1. UNC and network-share MirrorList paths are rejected before opening.
+        Assert.Contains("UNC or network share", Assert.Throws<CustomCommandsException>(() =>
+            TazelRegistriesFile.Parse("[corp]\nMirrorList=\\\\server\\share\\m.list\nPriority=10\n", "tazel_registries.txt")).Message, StringComparison.Ordinal);
+        Assert.Contains("UNC or network share", Assert.Throws<CustomCommandsException>(() =>
+            TazelRegistriesFile.Parse("[corp]\nMirrorList=//server/share/m.list\nPriority=10\n", "tazel_registries.txt")).Message, StringComparison.Ordinal);
+
+        // 2. Legacy lockfile built-in registry name "tazel-portal" resolves to "portal-registry".
+        using var regs = Registries.Of(new RegistryClient("portal-registry", new Uri("https://registry.tazel.net"), new DirectoryRegistryFiles("portal-registry", Path.GetTempPath())));
+        Assert.NotNull(regs.Find("tazel-portal"));
+        Assert.Equal("portal-registry", regs.Find("tazel-portal")!.Name);
+        Assert.Equal("portal-registry", regs.ClientOf("com.example", "m", "tazel-portal").Name);
+
+        // 3. MirrorListRegistryFiles scopes ETags per mirror so another mirror never receives a foreign ETag.
+        string? m0SawTag = "sentinel";
+        string? m1SawTag = "sentinel";
+        var failM0 = true;
+        using var h0 = new StubHandler(req =>
+        {
+            m0SawTag = req.Headers.IfNoneMatch.FirstOrDefault()?.Tag;
+            if (failM0)
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadGateway);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent("from-m0"u8.ToArray()),
+                Headers = { ETag = new EntityTagHeaderValue("\"tag-m0\"") },
+            };
+        });
+        using var h1 = new StubHandler(req =>
+        {
+            m1SawTag = req.Headers.IfNoneMatch.FirstOrDefault()?.Tag;
+            if (m1SawTag == "\"tag-m1\"")
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotModified)
+                {
+                    Headers = { ETag = new EntityTagHeaderValue("\"tag-m1\"") },
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent("from-m1"u8.ToArray()),
+                Headers = { ETag = new EntityTagHeaderValue("\"tag-m1\"") },
+            };
+        });
+        using var f0 = new HttpRegistryFiles("corp", new Uri("https://m0.example.com"), h0);
+        using var f1 = new HttpRegistryFiles("corp", new Uri("https://m1.example.com"), h1);
+        using var list = new MirrorListRegistryFiles([f0, f1]);
+
+        var first = await list.ReadAsync("idx.json", null, ct);
+        Assert.Equal("m1|\"tag-m1\"", first.ETag);
+        Assert.Null(m0SawTag);
+        Assert.Null(m1SawTag);
+
+        // Second request while m0 still fails: m0 receives NO ETag, m1 receives its own ETag and returns 304.
+        var second = await list.ReadAsync("idx.json", first.ETag, ct);
+        Assert.True(second.Unchanged);
+        Assert.Equal("m1|\"tag-m1\"", second.ETag);
+        Assert.Null(m0SawTag);
+        Assert.Equal("\"tag-m1\"", m1SawTag);
+
+        // Third request when m0 recovers: m0 receives NO ETag (does not get m1's tag) and serves fresh bytes.
+        failM0 = false;
+        var third = await list.ReadAsync("idx.json", second.ETag, ct);
+        Assert.False(third.Unchanged);
+        Assert.Equal("m0|\"tag-m0\"", third.ETag);
+        Assert.Null(m0SawTag);
+
+        // 4. WriteAtomic rejects symlink target paths (when symlinks can be created).
+        var dir = Path.Combine(Path.GetTempPath(), $"tazel-reg-sym-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var real = Path.Combine(dir, "real.txt");
+            await File.WriteAllTextAsync(real, "[corp]\nMirror=https://a.example.com\nPriority=10\n", ct);
+            var link = Path.Combine(dir, "tazel_registries.txt");
+            try
+            {
+                File.CreateSymbolicLink(link, real);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return;
+            }
+
+            var (status, errOut) = await RunCliAsync(dir, ["registries", "edit", "corp", "--properties=Priority=20"], ct);
+            Assert.NotEqual(0, status);
+            Assert.Contains("symbolic link", errOut, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
