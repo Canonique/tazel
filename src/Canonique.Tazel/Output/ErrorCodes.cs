@@ -354,11 +354,12 @@ internal static partial class ErrorCodes
             "--algorithm ml-kem-768 makes that pair.",
             "PublicKey = \"AAECAwQF...\"", "PublicKey = \"ed25519:AAECAwQF...\"", "MODULE.csx"),
         new(RegistriesInvalid, "a tazel_registries.txt file Tazel cannot read",
-            "tazel_registries.txt has a section [name] for each registry, with URI= (https:// without a query, a " +
-            "fragment or a password; file:/// or ./ and ../ for a directory) and Priority=, from 0 to 100: the highest is asked first, and one with 0 only when a module names it. " +
-            "Enabled=false turns one off, and Groups=com.example.* says that these groups come from it alone; Groups may be " +
-            "repeated. [portal-modules] is built in, has no URI and has the priority 1. # starts a comment.",
-            "[custom]\nURI=http://modules.example.com\nPriority=50", "[custom]\nURI=https://modules.example.com\nPriority=50", "tazel_registries.txt"),
+            "tazel_registries.txt has a section [name] for each registry, with Mirror= (https:// without a query, a " +
+            "fragment or a password; file:/// or relative path for a directory) or MirrorList= (a local file with one address per line), " +
+            "optional Doc=, and Priority= from 0 to 100: the highest is asked first, and one with 0 only when a module names it. " +
+            "Enabled=False turns one off (case-sensitive True/False), and Groups=com.example.* says that these groups come from it alone; Groups may be " +
+            "repeated. [portal-registry] is built in, has no Mirror or MirrorList, and has priority 1. # starts a comment.",
+            "[custom]\nMirror=http://registry.example.com\nPriority=50", "[custom]\nMirror=https://registry.example.com\nPriority=50", "tazel_registries.txt"),
         new(Trash, "a Trash operation that was refused",
             "tazel clean --expunge moves .tazel/ to $TAZEL_HOME/Projects/<key>/Trash/.tazel-<fingerprint>, named by the " +
             "SHA-256 of its contents. An entry is never overwritten, a restore needs the module's .tazel/ to be gone, and " +

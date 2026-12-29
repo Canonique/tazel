@@ -72,6 +72,7 @@ internal static class CommandMakers
         ["options"] = MakeOptions,
         ["tool"] = MakeTool,
         ["ignore"] = MakeIgnore,
+        ["registries"] = MakeRegistries,
         ["custom-cmds"] = (scanned, output) => MakeValidate(scanned, output, ConfigurationKind.Custom),
         ["envs"] = (scanned, output) => MakeValidate(scanned, output, ConfigurationKind.Envs),
         ["cache"] = MakeCache,
@@ -625,6 +626,61 @@ internal static class CommandMakers
             (scanned.Positional.Count > 0 && Suggestions.Nearest(scanned.Positional[0], ["create-from", "validate", "add", "delete"]) is { } near
                 ? $"; did you mean {near}?" : "")),
     };
+
+    private static Command MakeRegistries(ScannedCommand scanned, OutputOptions output)
+    {
+        var positional = scanned.Positional;
+        var user = scanned.Has("user");
+        var properties = scanned.All("properties").ToList();
+        var mirrors = scanned.All("mirrors").ToList();
+
+        if (positional is ["mirrorlist", ..])
+        {
+            if (user || properties.Count > 0)
+            {
+                throw new CommandLineException("tazel registries mirrorlist does not take --user or --properties");
+            }
+
+            return positional switch
+            {
+                ["mirrorlist", "validate", var file] when mirrors.Count == 0 =>
+                    new RegistriesCommand(output, "mirrorlist-validate", file, null, [], [], false),
+                ["mirrorlist", "new", var file] when mirrors.Count > 0 =>
+                    new RegistriesCommand(output, "mirrorlist-new", file, null, [], mirrors, false),
+                ["mirrorlist", "new", _] =>
+                    throw new CommandLineException("tazel registries mirrorlist new requires --mirrors=<url1>,<url2>"),
+                _ => throw new CommandLineException("tazel registries mirrorlist takes validate <file> or new <file> --mirrors=<urls>"),
+            };
+        }
+
+        if (mirrors.Count > 0)
+        {
+            throw new CommandLineException("--mirrors is an option of tazel registries mirrorlist new");
+        }
+
+        if (properties.Count > 0 && positional is not (["new", ..] or ["edit", ..]))
+        {
+            throw new CommandLineException("--properties is an option of tazel registries new and tazel registries edit");
+        }
+
+        return positional switch
+        {
+            ["validate"] => new RegistriesCommand(output, "validate", null, null, [], [], user),
+            ["validate", var file] when !user => new RegistriesCommand(output, "validate", file, null, [], [], false),
+            ["validate", _] => throw new CommandLineException("tazel registries validate takes either a file path or --user, not both"),
+            ["what-is", var target] => new RegistriesCommand(output, "what-is", target, null, [], [], user),
+            ["new", var name] when properties.Count > 0 => new RegistriesCommand(output, "new", name, null, properties, [], user),
+            ["new", _] => throw new CommandLineException("tazel registries new requires --properties=..."),
+            ["edit", var name] when properties.Count > 0 => new RegistriesCommand(output, "edit", name, null, properties, [], user),
+            ["edit", _] => throw new CommandLineException("tazel registries edit requires --properties=..."),
+            ["rename", var oldName, var newName] => new RegistriesCommand(output, "rename", oldName, newName, [], [], user),
+            ["delete", var name] => new RegistriesCommand(output, "delete", name, null, [], [], user),
+            _ => throw new CommandLineException(
+                "tazel registries takes validate [<file>], what-is <property|table>, new <name> --properties=..., edit <name> --properties=..., rename <old> <new>, delete <name>, or mirrorlist validate|new" +
+                (positional.Count > 0 && Suggestions.Nearest(positional[0], ["validate", "what-is", "new", "edit", "rename", "delete", "mirrorlist"]) is { } near
+                    ? $"; did you mean {near}?" : "")),
+        };
+    }
 
     private static Command MakeTool(ScannedCommand scanned, OutputOptions output)
     {

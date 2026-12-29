@@ -132,25 +132,25 @@ public sealed class RegistryResolutionTests : IDisposable
     {
         using var module = new TemporaryModule().Write("MODULE.csx", TemporaryModule.ModuleFile).Write("tazel_registries.txt", """
             [off]
-            URI=https://off.example.com
+            Mirror=https://off.example.com
             Priority=90
-            Enabled=false
+            Enabled=False
             [mirror]
-            URI=https://mirror.example.com:8443/modules
+            Mirror=https://mirror.example.com:8443/modules
             Priority=10
             """);
         using var registries = Registries.For(module.Root, vendor: null, offline: false);
-        Assert.Equal(["mirror", "portal-modules"], registries.Clients.Select(client => client.Name));
+        Assert.Equal(["mirror", "portal-registry"], registries.Clients.Select(client => client.Name));
         Assert.Equal("https://mirror.example.com:8443/modules", registries.Clients[0].Address.AbsoluteUri);
-        Assert.Same(registries.Clients[1], registries.Find("PORTAL-MODULES"));
+        Assert.Same(registries.Clients[1], registries.Find("PORTAL-REGISTRY"));
         Assert.Null(registries.Find(null));
         Assert.Null(registries.Find("off"));
-        Assert.Same(registries.Clients[1], registries.ClientOf("com.example", "base", "portal-modules"));
+        Assert.Same(registries.Clients[1], registries.ClientOf("com.example", "base", "portal-registry"));
         Assert.Same(registries.Clients[0], registries.ClientOf("com.example", "base", null));
     }
 
     private RegistrySource Source(string name, Stub stub, int priority, bool enabled = true, params string[] groups) => new(
-        new Dsl.Registries.RegistryEntry(priority, name, new Uri($"https://{name}.example"), IsBuiltIn: false, Line: 1) { Enabled = enabled, Groups = groups },
+        new Dsl.Registries.RegistryEntry(priority, name, [new Uri($"https://{name}.example")], IsBuiltIn: false, Line: 1) { Enabled = enabled, Groups = groups },
         Client(name, stub));
 
     [Fact]
@@ -195,16 +195,16 @@ public sealed class RegistryResolutionTests : IDisposable
         using var registries = Registries.Of(Source("other", other, 100), Source("ours", new Stub(), 5, enabled: false, "com.example"));
         var error = await Assert.ThrowsAsync<Project.ProjectException>(
             () => registries.IndexAsync("com.example", "base", null, null, TestContext.Current.CancellationToken));
-        Assert.Contains("ours alone, which has Enabled=false", error.Message, StringComparison.Ordinal);
+        Assert.Contains("ours alone, which has Enabled=False", error.Message, StringComparison.Ordinal);
         error = await Assert.ThrowsAsync<Project.ProjectException>(
             () => registries.IndexAsync("org.example", "base", "ours", null, TestContext.Current.CancellationToken));
-        Assert.Contains("the registry ours, which has Enabled=false", error.Message, StringComparison.Ordinal);
+        Assert.Contains("the registry ours, which has Enabled=False", error.Message, StringComparison.Ordinal);
 
         // Nor does a lock that is there already lead elsewhere.
         foreach (var (registry, group, message) in new[]
         {
-            ("ours", "org.example", "is locked to the registry ours, which has Enabled=false"), ("gone", "org.example", "does not name; it names other"),
-            ("other", "com.example", "ours alone, which has Enabled=false"),
+            ("ours", "org.example", "is locked to the registry ours, which has Enabled=False"), ("gone", "org.example", "does not name; it names other"),
+            ("other", "com.example", "ours alone, which has Enabled=False"),
         })
         {
             var refused = Assert.Throws<Project.ProjectException>(() => registries.ClientOf(group, "base", registry));

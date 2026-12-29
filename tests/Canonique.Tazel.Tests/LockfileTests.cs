@@ -19,33 +19,41 @@ public sealed class LockfileTests
         try
         {
             var docA = new LockDocument(
-                "0.5.0", "com.example", "app", "1.0.0",
+                "0.9.0", "com.example", "app", "1.0.0",
                 [
-                    new LockRequest("org.zeta", "z", ">=1.0.0", null, "portal-modules"),
+                    new LockRequest("org.zeta", "z", ">=1.0.0", null, "portal-registry"),
                     new LockRequest("com.alpha", "a", "^2.0.0", "a2", null),
                 ],
                 [
-                    new LockModule("org.zeta", "z", "1.4.0", null, "registry", "portal-modules", "aaaa", "bbbb", null),
+                    new LockModule("org.zeta", "z", "1.4.0", null, "registry", "portal-registry", "aaaa", "bbbb", null),
                     new LockModule("com.alpha", "a", "2.1.0", "a2", "directory", null, "", "cccc", "../alpha"),
                 ],
                 [
                     new LockEdge("com.example", "app", "org.zeta", "z", ">=1.0.0"),
                     new LockEdge("com.example", "app", "com.alpha", "a", "^2.0.0"),
+                ],
+                Plugins:
+                [
+                    new LockPlugin("com.example.plugins", "fmt", "1.0.0", "registry", "portal-registry", "dddd", "eeee", null),
                 ]);
 
             var docB = new LockDocument(
-                "0.5.0", "com.example", "app", "1.0.0",
+                "0.9.1", "com.example", "app", "1.0.0",
                 [
                     new LockRequest("com.alpha", "a", "^2.0.0", "a2", null),
-                    new LockRequest("org.zeta", "z", ">=1.0.0", null, "portal-modules"),
+                    new LockRequest("org.zeta", "z", ">=1.0.0", null, "portal-registry"),
                 ],
                 [
                     new LockModule("com.alpha", "a", "2.1.0", "a2", "directory", null, "", "cccc", "../alpha"),
-                    new LockModule("org.zeta", "z", "1.4.0", null, "registry", "portal-modules", "aaaa", "bbbb", null),
+                    new LockModule("org.zeta", "z", "1.4.0", null, "registry", "portal-registry", "aaaa", "bbbb", null),
                 ],
                 [
                     new LockEdge("com.example", "app", "com.alpha", "a", "^2.0.0"),
                     new LockEdge("com.example", "app", "org.zeta", "z", ">=1.0.0"),
+                ],
+                Plugins:
+                [
+                    new LockPlugin("com.example.plugins", "fmt", "1.0.0", "registry", "portal-registry", "dddd", "eeee", null),
                 ]);
 
             var pathA = Path.Combine(dir, "A.sqlite3");
@@ -58,12 +66,14 @@ public sealed class LockfileTests
             Assert.Equal(hashA, hashB);
 
             var read = Lockfile.Read(pathA);
-            Assert.Equal("0.5.0", read.TazelVersion);
+            Assert.Equal(3, Lockfile.SchemaVersion);
+            Assert.Equal("", read.TazelVersion);
             Assert.Equal("com.example", read.RootGroup);
             Assert.Equal(2, read.Requests.Count);
             Assert.Equal("com.alpha:a", read.Modules[0].Key);
             Assert.Equal("org.zeta:z", read.Modules[1].Key);
             Assert.Equal(2, read.Edges.Count);
+            Assert.Equal("com.example.plugins:fmt", Assert.Single(read.PinnedPlugins).Key);
             Assert.Equal(Lockfile.ExportJson(docA), Lockfile.ExportJson(read));
         }
         finally
@@ -75,21 +85,21 @@ public sealed class LockfileTests
     [Fact]
     public void DiffAndVerifyReportChangesAndMismatches()
     {
-        var reqA = new LockRequest("com.a", "lib", "1.0.0", null, "portal-modules");
-        var reqB = new LockRequest("com.b", "util", "2.0.0", null, "portal-modules");
+        var reqA = new LockRequest("com.a", "lib", "1.0.0", null, "portal-registry");
+        var reqB = new LockRequest("com.b", "util", "2.0.0", null, "portal-registry");
 
         var baseDoc = new LockDocument(
             "0.5.0", "com.example", "app", "1.0.0",
             [reqA],
-            [new LockModule("com.a", "lib", "1.0.0", null, "registry", "portal-modules", "h1", "m1", null)],
+            [new LockModule("com.a", "lib", "1.0.0", null, "registry", "portal-registry", "h1", "m1", null)],
             [new LockEdge("com.example", "app", "com.a", "lib", "1.0.0")]);
 
         var nextDoc = new LockDocument(
             "0.5.0", "com.example", "app", "1.0.0",
             [reqA, reqB],
             [
-                new LockModule("com.a", "lib", "1.1.0", null, "registry", "portal-modules", "h2", "m2", null),
-                new LockModule("com.b", "util", "2.0.0", null, "registry", "portal-modules", "h3", "m3", null),
+                new LockModule("com.a", "lib", "1.1.0", null, "registry", "portal-registry", "h2", "m2", null),
+                new LockModule("com.b", "util", "2.0.0", null, "registry", "portal-registry", "h3", "m3", null),
             ],
             [
                 new LockEdge("com.example", "app", "com.a", "lib", "1.0.0"),

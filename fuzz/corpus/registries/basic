@@ -1,8 +1,8 @@
-# Default and custom module registries
-[custom]
-URI="https://tazel.example.com" # ours
+[corp]
+Mirror=https://registry.example.com/repo
+Doc=Internal company registry
 Priority = 100
 Groups=com.example.*
 
-[portal-modules]
-Enabled=true
+[portal-registry]
+Enabled=True

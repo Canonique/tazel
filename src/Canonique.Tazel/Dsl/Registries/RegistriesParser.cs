@@ -8,23 +8,32 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using Canonique.Tazel.Dsl.Configuration;
 using Canonique.Tazel.Dsl.Custom;
+using Canonique.Tazel.INI;
 
 namespace Canonique.Tazel.Dsl.Registries;
 
-/// <summary>Reads the sections of a <c>tazel_registries.txt</c>.</summary>
+/// <summary>Reads the sections of <c>tazel_registries.txt</c> using <see cref="IniParser"/>.</summary>
 internal sealed partial class RegistriesParser
 {
     private const int HighestPriority = 100;
 
     private const int PortalPriority = 1;
 
-    private static readonly string[] KnownKeys = ["URI", "Priority", "Enabled", "Groups"];
+    private static readonly string[] KnownKeys = ["Mirror", "MirrorList", "Doc", "Priority", "Enabled", "Groups"];
+
+    internal static readonly IniParseOptions ParseOptions = new(
+        AllowDuplicateSections: false,
+        SectionNameComparer: StringComparer.OrdinalIgnoreCase,
+        AllowEmptyQuotedValues: false);
 
     private readonly string _text;
 
     private readonly string _file;
+
+    private readonly string _baseDirectory;
+
+    private readonly Func<string, string?> _readMirrorListFile;
 
     private readonly List<RegistryEntry> _entries = [];
 
@@ -36,51 +45,49 @@ internal sealed partial class RegistriesParser
 
     private readonly Dictionary<int, string> _priorities = [];
 
-    private Section? _section;
-
-    private RegistriesParser(string text, string file) => (_text, _file) = (text, file);
-
-    /// <summary>A value with the place where it stands.</summary>
-    private sealed record Value(string Text, int Line, int Column);
-
-    /// <summary>What a section has said so far.</summary>
-    private sealed class Section(string name, int line)
+    private RegistriesParser(string text, string file, Func<string, string?>? readMirrorListFile)
     {
-        public string Name { get; } = name;
-
-        public int Line { get; } = line;
-
-        public bool IsPortal { get; } = name == TazelRegistriesFile.PortalModulesKeyword;
-
-        public Dictionary<string, Value> Keys { get; } = new(StringComparer.Ordinal);
-
-        public List<Value> Groups { get; } = [];
+        _text = text;
+        _file = file;
+        _baseDirectory = Path.GetDirectoryName(Path.GetFullPath(file)) ?? ".";
+        _readMirrorListFile = readMirrorListFile ?? (path => File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : null);
     }
 
     /// <summary>
     /// The registries of <paramref name="text"/>, the one asked first at the front and those that are off at the end. The
-    /// built-in one is there also when the text does not name it.
+    /// built-in <c>portal-registry</c> is included also when the text does not name it.
     /// </summary>
-    public static IReadOnlyList<RegistryEntry> Parse(string text, string file) => new RegistriesParser(text, file).Parse();
+    public static IReadOnlyList<RegistryEntry> Parse(string text, string file, Func<string, string?>? readMirrorListFile = null) =>
+        new RegistriesParser(text, file, readMirrorListFile).ParseDocument();
 
-    private List<RegistryEntry> Parse()
+    private List<RegistryEntry> ParseDocument()
     {
         var lines = _text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
         RefuseTheOldSyntax(lines);
-        for (var at = 0; at < lines.Length; at++)
+
+        IniDocument doc;
+        try
         {
-            Read(lines[at], at + 1);
+            doc = IniParser.Parse(_text, _file, ParseOptions);
+        }
+        catch (IniException error)
+        {
+            throw Fail(error.Line, error.Column, error.Reason, error.Help ?? "write [name] and Key=Value");
         }
 
-        Close();
-        if (!_names.ContainsKey(TazelRegistriesFile.PortalModulesKeyword))
+        foreach (var section in doc.Sections)
+        {
+            ReadSection(section);
+        }
+
+        if (!_names.ContainsKey(TazelRegistriesFile.PortalRegistryKeyword))
         {
             var portal = TazelRegistriesFile.BuiltInDefault[0];
             if (_priorities.TryGetValue(portal.Priority, out var other))
             {
                 var place = _names[other].Line;
                 throw Fail(place, 1, $"the registry {other} has the priority {portal.Priority}, which {portal.Name} has already",
-                    $"give {other} a priority from 2 to {HighestPriority}, or turn the other off with [{portal.Name}] and Enabled=false");
+                    $"give {other} a priority from 2 to {HighestPriority}, or turn {portal.Name} off with [{portal.Name}] and Enabled=False");
             }
 
             if (portal.TokenEnvironmentVariable is { } variable && _tokens.TryGetValue(variable, out var same))
@@ -95,302 +102,265 @@ internal sealed partial class RegistriesParser
         return [.. _entries.OrderByDescending(entry => entry.Enabled).ThenByDescending(entry => entry.Priority)];
     }
 
-    private void Read(string line, int number)
+    private void ReadSection(IniSection section)
     {
-        var start = line.Length - line.TrimStart().Length;
-        if (start == line.Length || line[start] == '#')
-        {
-            return;
-        }
+        var name = section.Name;
+        CheckName(name, section.Line, 1);
+        _names[name] = (name, section.Line);
 
-        if (line[start] == '[')
+        if (TazelRegistriesFile.TokenEnvironmentVariableFor(name) is { } variable && !_tokens.TryAdd(variable, (name, section.Line)))
         {
-            Open(line, start, number);
-            return;
-        }
-
-        var equals = line.IndexOf('=', StringComparison.Ordinal);
-        if (equals < 0)
-        {
-            throw Fail(number, start + 1, "this is neither a section nor a key with a value", "write [name] or Name=value");
-        }
-
-        if (_section is null)
-        {
-            throw Fail(number, start + 1, "a key stands before the first section", "start with the name of a registry, as [name]");
-        }
-
-        var key = line[start..equals].TrimEnd();
-        var value = ValueAfter(line, equals + 1, number, key);
-        switch (key)
-        {
-            case "Groups":
-                _section.Groups.Add(value);
-                break;
-            case "URI" or "Priority" or "Enabled":
-                if (!_section.Keys.TryAdd(key, value))
-                {
-                    throw Fail(number, start + 1, $"{key} is given twice, first on line {_section.Keys[key].Line}", "keep one of them");
-                }
-
-                break;
-            default:
-                var meant = Array.Find(KnownKeys, known => known.Equals(key, StringComparison.OrdinalIgnoreCase));
-                throw Fail(number, start + 1, $"a registry has no key '{key}'",
-                    meant is null ? "the keys are URI, Priority, Enabled and Groups" : $"write {meant}");
-        }
-    }
-
-    private void Open(string line, int start, int number)
-    {
-        Close();
-        var end = line.IndexOf(']', start);
-        if (end < 0)
-        {
-            throw Fail(number, start + 1, "this section has no ]", "write [name]");
-        }
-
-        if (!IsRest(line[(end + 1)..]))
-        {
-            throw Fail(number, end + 2, "something stands after the name of the section", "put it on a line of its own");
-        }
-
-        var name = line[(start + 1)..end].Trim().Normalize(NormalizationForm.FormC);
-        CheckName(name, number, start + 1);
-        if (!_names.TryAdd(name, (name, number)))
-        {
-            throw Fail(number, start + 1, $"the registry {name} is there twice, first on line {_names[name].Line}",
-                "put its keys into one section, or give one of the two another name");
-        }
-
-        if (TazelRegistriesFile.TokenEnvironmentVariableFor(name) is { } variable && !_tokens.TryAdd(variable, (name, number)))
-        {
-            throw Fail(number, start + 1, $"{name} and {_tokens[variable].Name} on line {_tokens[variable].Line} would take their token from the same variable, {variable}",
+            throw Fail(section.Line, 1, $"{name} and {_tokens[variable].Name} on line {_tokens[variable].Line} would take their token from the same variable, {variable}",
                 "rename one of them");
         }
 
-        _section = new Section(name, number);
+        ValidateKeys(section);
+
+        var isPortal = name == TazelRegistriesFile.PortalRegistryKeyword;
+        var enabled = ReadEnabled(section);
+        var doc = ReadDoc(section, isPortal);
+        var (mirrors, mirrorListPath, isRelative, hasAbsoluteLocal) = ReadMirrors(section, isPortal, name);
+        var priority = ReadPriority(section, isPortal, enabled);
+        var groups = ReadGroups(section, priority);
+
+        _entries.Add(new RegistryEntry(priority, name, mirrors, isPortal, section.Line)
+        {
+            Enabled = enabled,
+            Doc = doc,
+            MirrorListPath = mirrorListPath,
+            IsRelative = isRelative,
+            HasAbsoluteLocalMirror = hasAbsoluteLocal,
+            Groups = groups,
+        });
     }
 
     private void CheckName(string name, int line, int column)
     {
-        if (name.Length == 0)
-        {
-            throw Fail(line, column, "this section has no name", "write [name]");
-        }
-
-        if (name.Any(char.IsControl) || name.Contains('[', StringComparison.Ordinal))
-        {
-            throw Fail(line, column, "the name of a registry has no control characters and no [", "use printable characters");
-        }
-
         if (name.EnumerateRunes().Count() > TazelRegistriesFile.MaxNameLength)
         {
             throw Fail(line, column, $"the name of a registry has at most {TazelRegistriesFile.MaxNameLength} characters", "use a shorter one");
         }
 
-        const StringComparison Ordinal = StringComparison.Ordinal;
-        var portal = TazelRegistriesFile.PortalModulesKeyword;
-        if (name.Equals(portal, StringComparison.OrdinalIgnoreCase) && !name.Equals(portal, Ordinal))
+        var portal = TazelRegistriesFile.PortalRegistryKeyword;
+        if (name.Equals(portal, StringComparison.OrdinalIgnoreCase) && !name.Equals(portal, StringComparison.Ordinal))
         {
             throw Fail(line, column, $"'{name}' is reserved for the built-in registry {portal}", $"write [{portal}], or choose another name");
         }
+
+        if (name.Equals("portal-modules", StringComparison.OrdinalIgnoreCase))
+        {
+            throw Fail(line, column, "'portal-modules' was renamed to 'portal-registry'", $"write [{portal}] instead");
+        }
     }
 
-    // What stands after = without the spaces around it, its quotes and a comment.
-    private Value ValueAfter(string line, int start, int number, string key)
+    private void ValidateKeys(IniSection section)
     {
-        while (start < line.Length && char.IsWhiteSpace(line[start]))
+        foreach (var entry in section.Entries)
         {
-            start++;
+            if (Array.IndexOf(KnownKeys, entry.Key) >= 0)
+            {
+                continue;
+            }
+
+            if (entry.Key.Equals("URI", StringComparison.OrdinalIgnoreCase))
+            {
+                throw Fail(entry.Line, entry.KeyColumn, $"key '{entry.Key}' was replaced by Mirror= or MirrorList=",
+                    "write Mirror=https://... for one address, or MirrorList=registries/<name>.list for several");
+            }
+
+            var meant = Array.Find(KnownKeys, known => known.Equals(entry.Key, StringComparison.OrdinalIgnoreCase));
+            throw Fail(entry.Line, entry.KeyColumn, $"a registry has no key '{entry.Key}'",
+                meant is null ? "the keys are Mirror, MirrorList, Doc, Priority, Enabled, and Groups" : $"write {meant}");
+        }
+    }
+
+    private IniEntry? SingleOf(IniSection section, string key)
+    {
+        try
+        {
+            return section.GetSingle(key, _file);
+        }
+        catch (IniException error)
+        {
+            throw Fail(error.Line, error.Column, error.Reason, error.Help ?? "keep one of them");
+        }
+    }
+
+    private bool ReadEnabled(IniSection section)
+    {
+        if (SingleOf(section, "Enabled") is not { } entry)
+        {
+            return true;
         }
 
-        string text;
-        if (start < line.Length && line[start] is '"' or '\'')
+        try
         {
-            var end = line.IndexOf(line[start], start + 1);
-            if (end < 0)
+            return IniValues.ParseBoolean(entry.Value, _file, "Enabled");
+        }
+        catch (IniException error)
+        {
+            throw Fail(error.Line, error.Column, error.Reason, error.Help ?? "write Enabled=True or Enabled=False");
+        }
+    }
+
+    private string? ReadDoc(IniSection section, bool isPortal)
+    {
+        if (SingleOf(section, "Doc") is not { } entry)
+        {
+            return isPortal ? TazelRegistriesFile.PortalRegistryDoc : null;
+        }
+
+        if (entry.Value.Text.Any(char.IsControl))
+        {
+            throw Fail(entry.Value.Line, entry.Value.Column, "Doc cannot contain control characters",
+                "use printable characters on a single line");
+        }
+
+        return entry.Value.Text;
+    }
+
+    private (IReadOnlyList<Uri> Mirrors, string? MirrorListPath, bool IsRelative, bool HasAbsoluteLocal) ReadMirrors(
+        IniSection section,
+        bool isPortal,
+        string name)
+    {
+        var mirror = SingleOf(section, "Mirror");
+        var mirrorList = SingleOf(section, "MirrorList");
+
+        if (isPortal)
+        {
+            if (mirror is not null || mirrorList is not null)
             {
-                throw Fail(number, start + 1, $"the value of {key} has no closing {line[start]}", "close it on the same line");
+                var bad = mirror ?? mirrorList!;
+                throw Fail(bad.Line, bad.KeyColumn, $"{name} is built in and has no {bad.Key}",
+                    "leave the line out, or choose another name");
             }
 
-            if (!IsRest(line[(end + 1)..]))
-            {
-                throw Fail(number, end + 2, $"something stands after the value of {key}", "put it on a line of its own");
-            }
+            return ([TazelRegistriesFile.PortalRegistryUri], null, false, false);
+        }
 
-            text = line[(start + 1)..end];
+        if (mirror is not null && mirrorList is not null)
+        {
+            throw Fail(mirrorList.Line, mirrorList.KeyColumn, $"the registry {name} specifies both Mirror and MirrorList",
+                "keep Mirror= for one address or MirrorList= for a file of mirrors, not both");
+        }
+
+        if (mirror is null && mirrorList is null)
+        {
+            throw Fail(section.Line, 1, $"the registry {name} has neither Mirror nor MirrorList",
+                "add Mirror=https://... or MirrorList=registries/<name>.list");
+        }
+
+        var tokenHint = TazelRegistriesFile.TokenEnvironmentVariableFor(name);
+        if (mirror is not null)
+        {
+            var parsed = MirrorListParser.ParseAddress(
+                mirror.Value.Text, _baseDirectory, _text, _file, mirror.Value.Line, mirror.Value.Column, tokenHint);
+            return ([parsed.Address], null, parsed.IsRelative, parsed.Address.IsFile && !parsed.IsRelative);
+        }
+
+        var rawListPath = mirrorList!.Value.Text;
+        if (rawListPath.Contains("://", StringComparison.Ordinal))
+        {
+            throw Fail(mirrorList.Value.Line, mirrorList.Value.Column, "MirrorList must be a local file path, not a URL",
+                "write a local path such as MirrorList=registries/ours.list");
+        }
+
+        var isRelativeList = IniValues.IsRelativePath(rawListPath);
+        string resolvedListPath;
+        if (isRelativeList)
+        {
+            resolvedListPath = IniValues.ResolveRelativePath(rawListPath, _baseDirectory);
+        }
+        else if (Path.IsPathFullyQualified(rawListPath))
+        {
+            resolvedListPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rawListPath));
         }
         else
         {
-            var end = start;
-            while (end < line.Length && !(line[end] == '#' && char.IsWhiteSpace(line[end - 1])) && !(line[end] == '#' && end == start))
-            {
-                end++;
-            }
-
-            text = line[start..end].TrimEnd();
+            throw Fail(mirrorList.Value.Line, mirrorList.Value.Column, $"'{rawListPath}' is not a valid local mirror list path",
+                "write a relative path such as MirrorList=registries/ours.list or an absolute file path");
         }
 
-        return text.Length > 0
-            ? new Value(text, number, start + 1)
-            : throw Fail(number, Math.Min(start, line.Length) + 1, $"{key} has no value", $"write {key}=..., or leave the line out");
-    }
-
-    // Nothing, or a comment.
-    private static bool IsRest(string text) => text.TrimStart() is "" or ['#', ..];
-
-    // Makes the registry of the section that ends here.
-    private void Close()
-    {
-        if (_section is not { } section)
+        var listContents = _readMirrorListFile(resolvedListPath);
+        if (listContents is null)
         {
-            return;
+            throw Fail(mirrorList.Value.Line, mirrorList.Value.Column, $"mirror list file '{rawListPath}' was not found ({resolvedListPath})",
+                "create the mirror list file with `tazel registries mirrorlist new` or check the path");
         }
 
-        _section = null;
-        var enabled = section.Keys.GetValueOrDefault("Enabled") is not { } on || on.Text switch
-        {
-            "true" => true,
-            "false" => false,
-            _ => throw Fail(on.Line, on.Column, $"Enabled is true or false, not '{on.Text}'", $"write Enabled=true or Enabled=false"),
-        };
-        var address = AddressOf(section);
-        var priority = PriorityOf(section, enabled);
-        _entries.Add(new RegistryEntry(priority, section.Name, address, section.IsPortal, section.Line)
-        {
-            Enabled = enabled,
-            IsRelative = section.Keys.TryGetValue("URI", out var uri) && IsRelative(uri.Text),
-            Groups = GroupsOf(section, priority),
-        });
+        var parsedMirrors = MirrorListParser.Parse(listContents, resolvedListPath, tokenHint);
+        var uris = parsedMirrors.Select(m => m.Address).ToList();
+        var hasAbsoluteLocal = parsedMirrors.Any(m => m.Address.IsFile && !m.IsRelative);
+        return (uris, resolvedListPath, isRelativeList, hasAbsoluteLocal);
     }
 
-    private int PriorityOf(Section section, bool enabled)
+    private int ReadPriority(IniSection section, bool isPortal, bool enabled)
     {
-        if (!section.Keys.TryGetValue("Priority", out var value))
+        var entry = SingleOf(section, "Priority");
+        int priority;
+        if (entry is null)
         {
-            if (!section.IsPortal)
+            if (!isPortal)
             {
                 throw Fail(section.Line, 1, $"the registry {section.Name} has no Priority",
                     $"add Priority=, from 1 to {HighestPriority} with the highest asked first, or 0 to ask it only by name");
             }
 
-            value = new Value(PortalPriority.ToString(CultureInfo.InvariantCulture), section.Line, 1);
+            priority = PortalPriority;
         }
-
-        if (!int.TryParse(value.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var priority) || priority > HighestPriority)
+        else
         {
-            throw Fail(value.Line, value.Column, $"Priority is a number from 0 to {HighestPriority}, not '{value.Text}'",
-                "the registry with the highest number is asked first, and one with 0 only by name");
+            try
+            {
+                priority = IniValues.ParseInt(entry.Value, _file, "Priority", 0, HighestPriority);
+            }
+            catch (IniException)
+            {
+                throw Fail(entry.Value.Line, entry.Value.Column, $"Priority is a number from 0 to {HighestPriority}, not '{entry.Value.Text}'",
+                    "the registry with the highest number is asked first, and one with 0 only by name");
+            }
         }
 
-        // The order among those that are off, or are asked by name only, does not matter.
+        var line = entry?.Value.Line ?? section.Line;
+        var col = entry?.Value.Column ?? 1;
         return !enabled || priority == 0 || _priorities.TryAdd(priority, section.Name)
             ? priority
-            : throw Fail(value.Line, value.Column, $"{_priorities[priority]} has the priority {priority} already",
+            : throw Fail(line, col, $"{_priorities[priority]} has the priority {priority} already",
                 "give each registry its own, so that it is clear which one is asked first");
     }
 
-    private List<string> GroupsOf(Section section, int priority)
+    private List<string> ReadGroups(IniSection section, int priority)
     {
-        foreach (var group in section.Groups)
+        var groupEntries = section.GetAll("Groups");
+        foreach (var group in groupEntries)
         {
-            if (!GroupPattern().IsMatch(group.Text))
+            if (!GroupPattern().IsMatch(group.Value.Text))
             {
-                throw Fail(group.Line, group.Column, $"'{group.Text}' is no group of modules",
+                throw Fail(group.Value.Line, group.Value.Column, $"'{group.Value.Text}' is no group of modules",
                     "write a group such as com.example, or com.example.* for it and all below it; repeat Groups= for another one");
             }
 
             if (priority == 0)
             {
-                throw Fail(group.Line, group.Column, $"{section.Name} has groups and the priority 0",
+                throw Fail(group.Value.Line, group.Value.Column, $"{section.Name} has groups and the priority 0",
                     "0 keeps a registry from being chosen by itself, and Groups chooses it for these modules; keep one of the two");
             }
 
-            if (!_groups.TryAdd(group.Text, (section.Name, group.Line)))
+            if (!_groups.TryAdd(group.Value.Text, (section.Name, group.Value.Line)))
             {
-                var (name, line) = _groups[group.Text];
-                throw Fail(group.Line, group.Column, $"{group.Text} belongs to {name} already, on line {line}",
+                var (ownerName, ownerLine) = _groups[group.Value.Text];
+                throw Fail(group.Value.Line, group.Value.Column, $"{group.Value.Text} belongs to {ownerName} already, on line {ownerLine}",
                     "a group comes from one registry");
             }
         }
 
-        return [.. section.Groups.Select(group => group.Text)];
-    }
-
-    private Uri AddressOf(Section section)
-    {
-        var given = section.Keys.GetValueOrDefault("URI");
-        if (section.IsPortal)
-        {
-            return given is null
-                ? TazelRegistriesFile.PortalModulesUri
-                : throw Fail(given.Line, given.Column, $"{section.Name} is built in and has no URI", "leave the line out, or choose another name");
-        }
-
-        if (given is null)
-        {
-            throw Fail(section.Line, 1, $"the registry {section.Name} has no URI", "add URI=https://...");
-        }
-
-        if (IsRelative(given.Text))
-        {
-            return new Uri(Path.TrimEndingDirectorySeparator(Path.GetFullPath(given.Text, Path.GetDirectoryName(Path.GetFullPath(_file))!)));
-        }
-
-        if (!Uri.TryCreate(given.Text, UriKind.Absolute, out var uri) || !given.Text.Contains(':', StringComparison.Ordinal))
-        {
-            throw Fail(given.Line, given.Column, $"'{given.Text}' is no address",
-                "write one such as https://modules.example.com, file:///home/user/registry or ../registry");
-        }
-
-        if (uri.IsFile)
-        {
-            return DirectoryOf(given, uri);
-        }
-
-        if (uri.Scheme != Uri.UriSchemeHttps)
-        {
-            throw Fail(given.Line, given.Column, $"a registry cannot be at {uri.Scheme}://", uri.Scheme switch
-            {
-                "http" or "tazel" => "that is not encrypted; use https://",
-                "tazels" => "this Tazel does not speak the TazelS Protocol yet; use https://",
-                _ => "use https://, or file:// for a directory",
-            });
-        }
-
-        if (uri.Query.Length > 0 || uri.Fragment.Length > 0)
-        {
-            throw Fail(given.Line, given.Column, "the address of a registry has no query and no fragment", "leave out what follows ? or #");
-        }
-
-        return uri.UserInfo.Length == 0
-            ? new Uri(uri.AbsoluteUri.TrimEnd('/'))
-            : throw Fail(given.Line, given.Column, "the address of a registry has no user and no password",
-                $"this file is in Git; put the token into {TazelRegistriesFile.TokenEnvironmentVariableFor(section.Name) ?? "a variable"}");
-    }
-
-    private static bool IsRelative(string address) =>
-        address.StartsWith("./", StringComparison.Ordinal) || address.StartsWith("../", StringComparison.Ordinal);
-
-    // Opening \\server\share can send the user's credentials to that server, so an address with a host is no directory.
-    private Uri DirectoryOf(Value given, Uri uri)
-    {
-        if (uri.IsUnc || uri.Host.Length > 0)
-        {
-            throw Fail(given.Line, given.Column, $"'{given.Text}' names a host, and a directory of this machine has none",
-                "write three slashes before the path, as in file:///home/user/registry");
-        }
-
-        return uri.Query.Length == 0 && uri.Fragment.Length == 0 && Path.IsPathFullyQualified(uri.LocalPath)
-            ? new Uri(Path.TrimEndingDirectorySeparator(Path.GetFullPath(uri.LocalPath)))
-            : throw Fail(given.Line, given.Column, $"'{given.Text}' is no directory of this machine", "write its whole path, with %23 for # and %3F for ?");
+        return [.. groupEntries.Select(g => g.Value.Text)];
     }
 
     // Until 0.8 a registry was a number with a name and, indented below it, an address in quotes.
     private void RefuseTheOldSyntax(string[] all)
     {
-        // It had comments from <# to #>, which may hold lines that look like entries.
         var lines = OldComment().Replace(string.Join('\n', all), comment => new string('\n', comment.Value.Count(ch => ch == '\n'))).Split('\n');
         var first = Array.FindIndex(lines, line => line.TrimStart() is not ("" or ['#', ..]));
         if (first < 0 || !OldName().IsMatch(lines[first]))
@@ -404,7 +374,10 @@ internal sealed partial class RegistriesParser
             if (OldName().Match(line) is { Success: true } name)
             {
                 var number = int.TryParse(name.Groups["number"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? parsed : int.MaxValue;
-                old.Add((number, name.Groups["name"].Value, null));
+                var mappedName = name.Groups["name"].Value.Equals("portal-modules", StringComparison.OrdinalIgnoreCase)
+                    ? TazelRegistriesFile.PortalRegistryKeyword
+                    : name.Groups["name"].Value;
+                old.Add((number, mappedName, null));
             }
             else if (old.Count > 0 && OldAddress().Match(line) is { Success: true } address)
             {
@@ -413,27 +386,26 @@ internal sealed partial class RegistriesParser
         }
 
         old = [.. old.OrderBy(entry => entry.Number)];
-        var portal = old.FindIndex(entry => entry.Name == TazelRegistriesFile.PortalModulesKeyword);
+        var portal = old.FindIndex(entry => entry.Name == TazelRegistriesFile.PortalRegistryKeyword);
         var step = Math.Max(1, Math.Min(10, HighestPriority / old.Count));
         var written = new StringBuilder("write it as sections, the highest priority first:");
         for (var at = 0; at < old.Count; at++)
         {
-            // The built-in one is the last by itself.
             if (at != portal || at != old.Count - 1)
             {
                 written.Append(CultureInfo.InvariantCulture, $"\n\n[{old[at].Name}]");
-                written.Append(old[at].Address is { } address ? "\nURI=" + address.Replace("tazel+https:", "https:", StringComparison.Ordinal) : "");
+                written.Append(old[at].Address is { } address ? "\nMirror=" + address.Replace("tazel+https:", "https:", StringComparison.Ordinal) : "");
                 written.Append(CultureInfo.InvariantCulture, $"\nPriority={Math.Max(PortalPriority + 1, HighestPriority - (at * step))}");
             }
         }
 
-        written.Append(portal < 0 ? $"\n\n[{TazelRegistriesFile.PortalModulesKeyword}]\nEnabled=false" : "");
+        written.Append(portal < 0 ? $"\n\n[{TazelRegistriesFile.PortalRegistryKeyword}]\nEnabled=False" : "");
         throw Fail(first + 1, 1, "this file has the syntax of Tazel 0.8 and older", written.ToString());
     }
 
     private CustomCommandsException Fail(int line, int column, string message, string help) =>
         new(Diagnostic.At(Output.ErrorCodes.RegistriesInvalid, _text, _file, new Place(line, column, 1), message, "here", help,
-            "tazel_registries.txt has a section for each registry, with its URI and its Priority."));
+            "tazel_registries.txt has a section for each registry, with its Mirror or MirrorList and its Priority."));
 
     [GeneratedRegex(@"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*(?:\.\*)?$", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex GroupPattern();

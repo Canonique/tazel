@@ -21,8 +21,8 @@ namespace Canonique.Tazel.Project;
 /// </summary>
 internal static class ModuleResolution
 {
-    /// <summary>The registry name the lock records for Tazel Portal Modules.</summary>
-    public const string PortalRegistry = "portal-modules";
+    /// <summary>The registry name the lock records for Tazel Portal Registry.</summary>
+    public const string PortalRegistry = "portal-registry";
 
     /// <summary>The group the lock gives local modules.</summary>
     public const string LocalGroup = "local";

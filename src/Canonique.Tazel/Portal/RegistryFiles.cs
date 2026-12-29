@@ -65,7 +65,7 @@ internal sealed class DirectoryRegistryFiles(string name, string root) : IRegist
 
     public async Task CopyAsync(string path, string destination, long size, CancellationToken cancel)
     {
-        var file = Find(path) ?? throw new ProjectException($"the registry {name}: {Show(path)} is not there");
+        var file = Find(path) ?? throw MirrorListRegistryFiles.MarkFallback(new ProjectException($"the registry {name}: {Show(path)} is not there"));
         try
         {
             var input = File.OpenRead(file);
@@ -86,7 +86,7 @@ internal sealed class DirectoryRegistryFiles(string name, string root) : IRegist
     {
         if (!Directory.Exists(root))
         {
-            throw new ProjectException($"the registry {name}: there is no directory {root}");
+            throw MirrorListRegistryFiles.MarkFallback(new ProjectException($"the registry {name}: there is no directory {root}"));
         }
 
         return Walk($"the registry {name}", root, path);
@@ -214,7 +214,7 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
             failure = failed;
         }
 
-        throw new ProjectException($"the registry {_name}: {Show(path)} {failure}, {Backoff.Count + 1} times");
+        throw MirrorListRegistryFiles.MarkFallback(new ProjectException($"the registry {_name}: {Show(path)} {failure}, {Backoff.Count + 1} times"));
     }
 
     public async Task CopyAsync(string path, string destination, long size, CancellationToken cancel)
@@ -225,7 +225,13 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
             using var response = await _http.GetAsync(new Uri(Show(path)), HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                throw Refused(path, response.StatusCode);
+                var error = Refused(path, response.StatusCode);
+                if (response.StatusCode == HttpStatusCode.NotFound || (int)response.StatusCode >= 500)
+                {
+                    throw MirrorListRegistryFiles.MarkFallback(error);
+                }
+
+                throw error;
             }
 
             var input = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
@@ -233,6 +239,10 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
             {
                 await CopyAsync(input, destination, size, Show(path), cancel).ConfigureAwait(false);
             }
+        }
+        catch (OperationCanceledException error) when (!cancel.IsCancellationRequested)
+        {
+            throw MirrorListRegistryFiles.MarkFallback(new ProjectException($"the registry {_name}: {Show(path)} timed out", error));
         }
         catch (HttpRequestException error)
         {
@@ -303,5 +313,96 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
         ? $"the registry {_name} refused {Show(path)} ({(int)code}): check its credentials (tazel login --registry {_name})"
         : $"the registry {_name}: {Show(path)} answered {(int)code}");
 
-    private ProjectException Unreachable(HttpRequestException error) => new($"the registry {_name} at {_address} cannot be reached: {error.Message}", error);
+    private ProjectException Unreachable(HttpRequestException error) =>
+        MirrorListRegistryFiles.MarkFallback(new ProjectException($"the registry {_name} at {_address} cannot be reached: {error.Message}", error));
+}
+
+/// <summary>
+/// Tries multiple mirrors of one registry in file order (FIFO): falls through on unreachable/5xx/timeout errors
+/// (never on 401/403 authentication errors), and treats a module as absent only when every mirror reports it absent.
+/// </summary>
+internal sealed class MirrorListRegistryFiles(IReadOnlyList<IRegistryFiles> mirrors) : IRegistryFiles, IDisposable
+{
+    private const string FallbackDataKey = "Tazel.MirrorFallback";
+
+    public bool AreLocal
+    {
+        get
+        {
+            foreach (var mirror in mirrors)
+            {
+                if (!mirror.AreLocal)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    public string Show(string path) => mirrors[0].Show(path);
+
+    public async Task<RegistryAnswer> ReadAsync(string path, string? etag, CancellationToken cancel)
+    {
+        ProjectException? lastFailure = null;
+        foreach (var mirror in mirrors)
+        {
+            try
+            {
+                var answer = await mirror.ReadAsync(path, etag, cancel).ConfigureAwait(false);
+                if (answer.Unchanged || answer.Bytes is not null)
+                {
+                    return answer;
+                }
+            }
+            catch (ProjectException error) when (IsFallbackEligible(error))
+            {
+                lastFailure = error;
+            }
+        }
+
+        if (lastFailure is not null)
+        {
+            throw lastFailure;
+        }
+
+        return default;
+    }
+
+    public async Task CopyAsync(string path, string destination, long size, CancellationToken cancel)
+    {
+        ProjectException? lastFailure = null;
+        foreach (var mirror in mirrors)
+        {
+            try
+            {
+                await mirror.CopyAsync(path, destination, size, cancel).ConfigureAwait(false);
+                return;
+            }
+            catch (ProjectException error) when (IsFallbackEligible(error))
+            {
+                lastFailure = error;
+            }
+        }
+
+        throw lastFailure ?? new ProjectException($"no mirror could provide {path}");
+    }
+
+    public void Dispose()
+    {
+        foreach (var mirror in mirrors)
+        {
+            (mirror as IDisposable)?.Dispose();
+        }
+    }
+
+    internal static ProjectException MarkFallback(ProjectException error)
+    {
+        error.Data[FallbackDataKey] = true;
+        return error;
+    }
+
+    internal static bool IsFallbackEligible(ProjectException error) =>
+        error.Data.Contains(FallbackDataKey) && error.Data[FallbackDataKey] is true;
 }
