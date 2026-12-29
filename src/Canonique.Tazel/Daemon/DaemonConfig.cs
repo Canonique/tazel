@@ -196,7 +196,7 @@ internal sealed record DaemonConfig(
             return Path.Combine(local, "Tazel", "Daemon");
         }
 
-        return Path.Combine(Path.GetTempPath(), "tazel-daemon");
+        return Path.Combine(Path.GetTempPath(), $"tazel-daemon-{DaemonPeerCredentials.CurrentUserTag()}");
     }
 
     private static string ResolveExecutable()

@@ -73,7 +73,7 @@ internal sealed partial class DaemonServer
             {
                 // Without a daemon only commands that write the same .tazel/ wait for each other. The others go on in their
                 // own process, so that nobody waits for the tests of another project.
-                if (module != _activeModule || request.Arguments.Contains("query"))
+                if (module != _activeModule || IsQueryCommand(request.Arguments))
                 {
                     Send(client, gate, DaemonFrameKind.Declined, []);
                     return;
@@ -122,16 +122,62 @@ internal sealed partial class DaemonServer
         }
     }
 
+    private static readonly AsyncLocal<Action?> AcceptedCallback = new();
+
+    /// <summary>
+    /// Marks the currently executing daemon command as accepted (safe to emit after <c>DeclineForDaemon</c> passes).
+    /// Idempotent when called more than once or outside a daemon command.
+    /// </summary>
+    internal static void NotifyAccepted() => AcceptedCallback.Value?.Invoke();
+
+    /// <summary>
+    /// Returns true when the command verb (first non-option argument before <c>--</c>) is <c>query</c>,
+    /// rather than a target label such as <c>tazel build //pkg:query</c>.
+    /// </summary>
+    internal static bool IsQueryCommand(IReadOnlyList<string> arguments)
+    {
+        for (var i = 0; i < arguments.Count && arguments[i] != "--"; i++)
+        {
+            var arg = arguments[i];
+            if (arg.StartsWith('-'))
+            {
+                if (!arg.Contains('=', StringComparison.Ordinal) &&
+                    !arg.Contains(':', StringComparison.Ordinal) &&
+                    arg is "--color" or "--progress" or "--message-format" or "--message-language" or "--dotnet-settings" or "-o" or "--output")
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            return string.Equals(arg, "query", StringComparison.Ordinal);
+        }
+
+        return false;
+    }
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A fault in one command ends that command, as it would end its process, and not the daemon.")]
     private async Task ExecuteAsync(
         NetworkStream client, System.Threading.Lock gate, DaemonRunRequest request, CancellationToken cancel)
     {
+        var accepted = false;
+        void EmitAcceptedOnce()
+        {
+            if (!accepted)
+            {
+                accepted = true;
+                Send(client, gate, DaemonFrameKind.Accepted, []);
+            }
+        }
+
+        var prevCallback = AcceptedCallback.Value;
+        AcceptedCallback.Value = EmitAcceptedOnce;
         try
         {
             Become(request.Directory, request.Environment);
-            Send(client, gate, DaemonFrameKind.Accepted, []);
-            var frames = new DaemonFrameStream(client, DaemonFrameKind.Output, gate);
+            var frames = new DaemonFrameStream(client, DaemonFrameKind.Output, gate, EmitAcceptedOnce);
             var output = new StreamWriter(frames, new UTF8Encoding(false)) { AutoFlush = true, NewLine = Environment.NewLine };
             int status;
             await using (output.ConfigureAwait(false))
@@ -139,19 +185,30 @@ internal sealed partial class DaemonServer
                 status = await command!(request.Arguments, request.Directory, output, request.Terminal, cancel).ConfigureAwait(false);
             }
 
+            EmitAcceptedOnce();
             SendExit(client, gate, status);
         }
         catch (DaemonDeclinedException)
         {
-            Send(client, gate, DaemonFrameKind.Declined, []);
+            if (!accepted)
+            {
+                Send(client, gate, DaemonFrameKind.Declined, []);
+            }
+            else
+            {
+                SendExit(client, gate, 1);
+            }
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
+            EmitAcceptedOnce();
             Send(client, gate, DaemonFrameKind.Error, Encoding.UTF8.GetBytes($"Unhandled exception. {error}\n"));
             SendExit(client, gate, 1);
         }
         finally
         {
+            AcceptedCallback.Value = prevCallback;
+            Dsl.Options.TazelOptionsFile.Skipped = Dsl.Options.SkippedOptions.None;
             // So that the daemon does not keep a directory from being removed.
             Directory.SetCurrentDirectory(config.DirectoryPath);
         }
@@ -172,10 +229,14 @@ internal sealed partial class DaemonServer
             throw new DaemonDeclinedException("the daemon cannot enter the directory", error);
         }
 
+        var envKeys = OperatingSystem.IsWindows()
+            ? new HashSet<string>(environment.Keys, StringComparer.OrdinalIgnoreCase)
+            : null;
         foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
         {
             var name = (string)entry.Key;
-            if (!environment.ContainsKey(name))
+            var keep = envKeys is not null ? envKeys.Contains(name) : environment.ContainsKey(name);
+            if (!keep)
             {
                 Environment.SetEnvironmentVariable(name, null);
             }

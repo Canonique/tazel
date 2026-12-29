@@ -247,7 +247,7 @@ public sealed class DaemonTests
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            DeleteDirectoryWithRetry(dir);
         }
     }
 
@@ -289,7 +289,37 @@ public sealed class DaemonTests
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            DeleteDirectoryWithRetry(dir);
         }
+    }
+
+    private static void DeleteDirectoryWithRetry(string path)
+    {
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, recursive: true);
+                }
+
+                return;
+            }
+            catch (IOException) when (attempt < 19)
+            {
+                Thread.Sleep(50);
+            }
+        }
+    }
+
+    [Fact]
+    public void DaemonSecurityAndProtocolHelpersWork()
+    {
+        Assert.True(DaemonServer.IsQueryCommand(["query", "//..."]));
+        Assert.True(DaemonServer.IsQueryCommand(["--color", "never", "query", "//..."]));
+        Assert.False(DaemonServer.IsQueryCommand(["build", "//pkg:query"]));
+        Assert.False(DaemonServer.IsQueryCommand(["build", "--", "query"]));
+        Assert.False(string.IsNullOrWhiteSpace(DaemonPeerCredentials.CurrentUserTag()));
     }
 }

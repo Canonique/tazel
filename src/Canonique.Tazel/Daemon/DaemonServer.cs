@@ -28,6 +28,16 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
     public async Task<int> RunAsync(CancellationToken cancel)
     {
         config.EnsureDirectory();
+        if (Directory.Exists(config.DirectoryPath) && File.GetAttributes(config.DirectoryPath).HasFlag(FileAttributes.ReparsePoint))
+        {
+            throw new IOException($"refusing to bind daemon socket inside symbolic link directory '{config.DirectoryPath}'");
+        }
+
+        if (File.Exists(config.SocketPath) && File.GetAttributes(config.SocketPath).HasFlag(FileAttributes.ReparsePoint))
+        {
+            throw new IOException($"refusing to overwrite symbolic link socket path '{config.SocketPath}'");
+        }
+
         DeleteIfExists(config.SocketPath);
 
         using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
@@ -116,6 +126,11 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
         {
             try
             {
+                if (!DaemonPeerCredentials.IsSameUser(client))
+                {
+                    return;
+                }
+
                 using var clientTimeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 clientTimeout.CancelAfter(ClientTimeout);
                 var cancel = clientTimeout.Token;

@@ -564,6 +564,18 @@ public sealed class DaemonRunTests : IAsyncLifetime
         Assert.Equal(expected, DaemonRunner.IsForDaemon(arguments));
 
     [Fact]
+    public async Task DeclinedCommandReceivesDeclinedWithoutPrematureAccepted()
+    {
+        await StartAsync((_, _, _, _, _) => throw new DaemonDeclinedException("not for daemon"));
+
+        using var socket = await ConnectAsync();
+        await using var stream = new NetworkStream(socket);
+        await stream.WriteAsync(Request("decline").ToBytes(), Cancel);
+        var first = await DaemonFrames.ReadAsync(stream, Cancel);
+        Assert.Equal(DaemonFrameKind.Declined, first?.Kind);
+    }
+
+    [Fact]
     public async Task ProgramLeavesOtherCommandsAndRuntimeSettingsToTheClient()
     {
         using var output = new StringWriter();
