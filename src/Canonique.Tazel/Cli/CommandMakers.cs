@@ -160,7 +160,7 @@ internal static class CommandMakers
         }
 
         var settings = FermeOptionsFile.Server.Names.Union(FermeOptionsFile.Worker.Names, StringComparer.Ordinal).Append("scopes").Where(name => scanned.Has(name))
-            .ToDictionary(name => name, name => scanned.Last(name)!, StringComparer.Ordinal);
+            .ToDictionary(name => name, name => name == "properties" ? string.Join(',', scanned.All(name)) : scanned.Last(name)!, StringComparer.Ordinal);
         // The commands for tokens take only the directory, and scopes for a new one.
         string[] OwnersOf(string name) => name switch
         {
