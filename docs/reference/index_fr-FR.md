@@ -1,7 +1,7 @@
-<!-- translation-of: index.md sha256:25a69d08432913237e729e9991b6eb1af35f5606f24211630f18a93bd534876f -->
+<!-- translation-of: index.md sha256:9eec37bc9576e3e48af69fe080c5ba9fbe301189907a1d772f680316d1adfb09 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
-<!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
 # Fichiers de projet de Tazel
 

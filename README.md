@@ -85,5 +85,5 @@ dotnet run --project src/Canonique.Tazel -- version
 
 Tazel is licensed under the [MIT License](LICENSE.txt), with the [patent grants](PATENTS.md) of Progmasoft and
 Canonique. The text of the documentation in `docs/` is licensed under [CC BY 4.0](LICENSES/CC-BY-4.0.txt), and its code
-samples under [CC0 1.0](LICENSES/CC0-1.0.txt). The libraries Tazel ships with are listed in
+samples under [0BSD](LICENSES/0BSD.txt). The libraries Tazel ships with are listed in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

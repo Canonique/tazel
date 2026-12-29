@@ -1,7 +1,7 @@
-<!-- translation-of: README.md sha256:d1c64514759bcf1a375ac84af8871a48ee0bc76f1afb46630a7dcd4d453be75a -->
+<!-- translation-of: README.md sha256:7d7a9dc47af2dc02e62fbe458a086e37f5e7dcd15fec15995f3cb728528c6f15 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
-<!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
 # Documentation de Tazel
 

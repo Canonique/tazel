@@ -1,7 +1,7 @@
-<!-- translation-of: remote-cache.md sha256:fb73dfb7bea2337a9f54533e2543f5d3d590f54230bfb2c8741e996e0884ff59 -->
+<!-- translation-of: remote-cache.md sha256:0b966e31683d07833e099203f81d83b2e21862266676b670291e11022270061e -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
-<!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
 # Cache distant
 
