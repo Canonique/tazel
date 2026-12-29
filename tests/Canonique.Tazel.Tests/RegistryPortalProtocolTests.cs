@@ -83,6 +83,8 @@ public sealed class RegistryPortalProtocolTests
         Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateRelativePath("a#frag", "p"));
         Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateRelativePath("https://x/y", "p"));
         Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateRelativePath("../escape", "p"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateRelativePath("%2e%2e/escape", "p"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateRelativePath("a%2fb/file", "p"));
         Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateRelativePath("./.", "p"));
 
         var pluginManifest = MakePluginManifest("1.0.0", SampleSha, 10, pluginApi: "[0.9.0, 1.0.0)");
@@ -195,135 +197,162 @@ public sealed class RegistryPortalProtocolTests
                 ],
             }, "com.example", "dep", "1.0.0"));
 
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateIndex(
+            moduleIndex with { Versions = [null!] }, "com.example", "dep"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateIndex(
+            moduleIndex with { Versions = [moduleIndex.Versions[0] with { Dependencies = [null!] }] }, "com.example", "dep"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(
+            moduleManifest with { Files = [null!] }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(
+            moduleManifest with
+            {
+                Files =
+                [
+                    new RegistryFileEntry("archive", "a.tazel.tar.xz", 10, SampleSha),
+                    new RegistryFileEntry("sbom", "a.cdx.json", RegistryProtocolConstants.MaxSbomSizeBytes + 1, SampleSha),
+                ],
+            }, "com.example", "dep", "1.0.0"));
+
         var pluginManifest = MakePluginManifest("1.0.0", SampleSha, 100);
         RegistryProtocolValidation.ValidateManifest(pluginManifest, "com.example", "dep", "1.0.0", RegistryProtocolConstants.PluginKind);
         Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(pluginManifest with { PluginApi = null }, "com.example", "dep", "1.0.0"));
     }
 
     [Fact]
-    public async Task ClientReadsVerifiesDownloadsAndPublishesModulesAndPlugins()
+    public void CoversValidationEdgeBranches()
+    {
+        // Relative path collapsing an inner ".." without escaping root.
+        Assert.Equal("a/c.txt", RegistryProtocolValidation.ValidateRelativePath("a/b/../c.txt", "p"));
+
+        // Empty name, empty version, null SHA-256, digit/underscore group, invalid non-start group char.
+        RegistryProtocolValidation.ValidateGroup("com.ex_1.a2");
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateGroup("com.a-b"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateName(""));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateVersion(""));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateSha256(null!, "ctx"));
+
+        // License suggestions (typo of MIT) and non-SPDX without suggestion.
+        var typoWarnings = RegistryProtocolValidation.CheckLicense("MITT", null);
+        Assert.Single(typoWarnings);
+        Assert.Contains("did you mean", typoWarnings[0], StringComparison.Ordinal);
+        var unknownWarnings = RegistryProtocolValidation.CheckLicense("ZZZ-CUSTOM-999", null);
+        Assert.Single(unknownWarnings);
+
+        // PluginApi compatibility with null/invalid range.
+        var plugin = MakePluginManifest("1.0.0", SampleSha, 100);
+        Assert.False(RegistryProtocolValidation.IsCompatibleWithPluginApi(plugin with { PluginApi = null }, NuGetVersion.Parse("0.9.0")));
+        Assert.False(RegistryProtocolValidation.IsCompatibleWithPluginApi(plugin with { PluginApi = "bad-range" }, NuGetVersion.Parse("0.9.0")));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(plugin with { PluginApi = "bad-range" }, "com.example", "dep", "1.0.0"));
+
+        // SelectHighestVersion when only prereleases exist or all are yanked.
+        var preOnly = new RegistryIndex(
+            RegistryProtocolConstants.IndexSchema, 1, RegistryProtocolConstants.ModuleKind, "com.example", "dep",
+            [new RegistryIndexVersion("1.0.0-alpha.1", DateTimeOffset.UnixEpoch, false, null, null, [], new RegistryManifestReference("versions/1.0.0-alpha.1/manifest.json", SampleSha))]);
+        Assert.Equal("1.0.0-alpha.1", RegistryProtocolValidation.SelectHighestVersion(preOnly)!.Version);
+        Assert.Null(RegistryProtocolValidation.SelectHighestVersion(preOnly with { Versions = [preOnly.Versions[0] with { Yanked = true }] }));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateIndex(preOnly with { Group = "org.other" }, "com.example", "dep"));
+
+        // Manifest identity/metadata/files edge branches.
+        var mod = MakeModuleManifest("1.0.0", SampleSha, 100);
+        RegistryProtocolValidation.ValidateManifest(mod with { Tazel = "[0.9.0, 1.0.0)", Homepage = "https://example.com" }, "com.example", "dep", "1.0.0");
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Group = "org.other" }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Name = "other" }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Authors = null! }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Authors = ["  "] }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Homepage = "not a uri" }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Dependencies = [new RegistryDependency("com.example", "b", "")] }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(mod with { Files = null! }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(
+            mod with { Files = [new RegistryFileEntry("sbom", "a.cdx.json", 10, SampleSha)] }, "com.example", "dep", "1.0.0"));
+        Assert.Throws<RegistryProtocolException>(() => RegistryProtocolValidation.ValidateManifest(
+            mod with
+            {
+                Files =
+                [
+                    new RegistryFileEntry("archive", "a.tazel.tar.xz", 10, SampleSha),
+                    new RegistryFileEntry("archive", "b.tazel.tar.xz", 10, SampleSha),
+                ],
+            }, "com.example", "dep", "1.0.0"));
+    }
+
+    [Fact]
+    public async Task ClientReadsVerifiesAndDownloadsPackages()
     {
         var ct = TestContext.Current.CancellationToken;
         var tempDir = Directory.CreateTempSubdirectory("tazel-regproto-").FullName;
         try
         {
-            var archiveBytes = Encoding.UTF8.GetBytes("fake-xz-archive-payload");
-            var archivePath = Path.Combine(tempDir, "com.example.dep-1.0.0.tazel.tar.xz");
-            await File.WriteAllBytesAsync(archivePath, archiveBytes, ct);
-            var archiveSha = Sha256Sums.Sha256(archivePath);
+            var (archivePath, archiveBytes, archiveSha, sbomText, sbomBytes, manifest, manifestJson, index, indexJson) =
+                await CreateSamplePackageFixtureAsync(tempDir, ct);
 
-            var sbomText = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\"}";
-            var sbomBytes = Encoding.UTF8.GetBytes(sbomText);
-            var sbomSha = Convert.ToHexStringLower(SHA256.HashData(sbomBytes));
+            using var handler = new StubHandler(req =>
+            {
+                var path = req.RequestUri!.AbsolutePath;
+                return path switch
+                {
+                    "/com.example/missing/index.json" => new HttpResponseMessage(HttpStatusCode.NotFound),
+                    "/com.example/dep/index.json" when req.Headers.IfNoneMatch.ToString() == "\"v1\"" => new HttpResponseMessage(HttpStatusCode.NotModified),
+                    "/com.example/dep/index.json" => WithETag(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(indexJson, Encoding.UTF8, "application/json") }, "\"v1\""),
+                    "/com.example/dep/versions/1.0.0/manifest.json" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifestJson, Encoding.UTF8, "application/json") },
+                    "/com.example/dep/versions/1.0.0/com.example.dep-1.0.0.tazel.tar.xz" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archiveBytes) },
+                    "/com.example/dep/versions/1.0.0/com.example.dep-1.0.0.cdx.json" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(sbomBytes) },
+                    _ => new HttpResponseMessage(HttpStatusCode.InternalServerError),
+                };
+            });
 
-            var manifest = new RegistryManifest(
-                RegistryProtocolConstants.ManifestSchema,
-                1,
-                RegistryProtocolConstants.ModuleKind,
-                "com.example",
-                "dep",
-                "1.0.0",
-                "Example module.",
-                null,
-                ["Jane Doe"],
-                "https://example.com",
-                "https://github.com/example/dep.git",
-                "[0.9.0, )",
-                [],
-                [
-                    new RegistryFileEntry("archive", "com.example.dep-1.0.0.tazel.tar.xz", archiveBytes.Length, archiveSha),
-                    new RegistryFileEntry("sbom", "com.example.dep-1.0.0.cdx.json", sbomBytes.Length, sbomSha),
-                ],
-                LicenseFile: "LICENSES/EF-1.0.txt");
-            var manifestJson = JsonSerializer.Serialize(manifest, RegistryProtocolJson.Options);
-            var manifestSha = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifestJson)));
+            using var client = new RegistryPortalClient(LoopbackRepo, LoopbackApi, handler, "tazel_pat_test", "test-agent/1.0");
+            Assert.Equal("com.example/dep/index.json", RegistryPortalClient.IndexPath("com.example", "dep"));
+            Assert.Null(await client.GetIndexAsync("com.example", "missing", ct));
 
-            var index = new RegistryIndex(
-                RegistryProtocolConstants.IndexSchema,
-                1,
-                RegistryProtocolConstants.ModuleKind,
-                "com.example",
-                "dep",
-                [new RegistryIndexVersion("1.0.0", DateTimeOffset.UnixEpoch, false, null, null, [], new RegistryManifestReference("versions/1.0.0/manifest.json", manifestSha))]);
-            var indexJson = JsonSerializer.Serialize(index, RegistryProtocolJson.Options);
+            var fetchedIndex = await client.GetIndexAsync("com.example", "dep", ct);
+            Assert.Equal("\"v1\"", fetchedIndex!.ETag);
+            Assert.Equal(RegistryProtocolConstants.ModuleKind, fetchedIndex.Index!.Kind);
+            Assert.True((await client.GetIndexAsync("com.example", "dep", RegistryProtocolConstants.ModuleKind, "\"v1\"", ct))!.NotModified);
+
+            var fetchedManifest = await client.GetManifestAsync("com.example", "dep", "1.0.0", index.Versions[0].Manifest, ct);
+            Assert.Equal("LICENSES/EF-1.0.txt", fetchedManifest.Manifest.LicenseFile);
+
+            var downloaded = await client.DownloadArchiveAsync("versions/1.0.0/manifest.json", fetchedManifest.Manifest, Path.Combine(tempDir, "dl"), ct);
+            Assert.Equal(archiveSha, downloaded.Sha256);
+            Assert.Equal(archiveBytes.Length, downloaded.Size);
+            Assert.Equal(sbomText, await client.DownloadSbomAsync("versions/1.0.0/manifest.json", fetchedManifest.Manifest, ct));
+            Assert.Null(await client.DownloadSbomAsync("versions/1.0.0/manifest.json", MakeModuleManifest("1.0.0", archiveSha, archiveBytes.Length), ct));
+            Assert.True(File.Exists(archivePath));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ClientChecksNamespacePublishesYanksAndEnforcesGuards()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Directory.CreateTempSubdirectory("tazel-regpub-").FullName;
+        try
+        {
+            var (archivePath, archiveBytes, archiveSha, sbomText, _, manifest, _, _, _) =
+                await CreateSamplePackageFixtureAsync(tempDir, ct);
 
             var requests = new List<string>();
             using var handler = new StubHandler(req =>
             {
                 var path = req.RequestUri!.AbsolutePath;
                 requests.Add($"{req.Method} {path}");
-                if (path == "/com.example/missing/index.json")
-                {
-                    return new HttpResponseMessage(HttpStatusCode.NotFound);
-                }
-
-                if (path == "/com.example/dep/index.json")
-                {
-                    if (req.Headers.IfNoneMatch.ToString() == "\"v1\"")
-                    {
-                        return new HttpResponseMessage(HttpStatusCode.NotModified);
-                    }
-
-                    var ok = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(indexJson, Encoding.UTF8, "application/json") };
-                    ok.Headers.ETag = new EntityTagHeaderValue("\"v1\"");
-                    return ok;
-                }
-
-                if (path == "/com.example/dep/versions/1.0.0/manifest.json")
-                {
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifestJson, Encoding.UTF8, "application/json") };
-                }
-
-                if (path == "/com.example/dep/versions/1.0.0/com.example.dep-1.0.0.tazel.tar.xz")
-                {
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archiveBytes) };
-                }
-
-                if (path == "/com.example/dep/versions/1.0.0/com.example.dep-1.0.0.cdx.json")
-                {
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(sbomBytes) };
-                }
-
                 if (path == "/v1/portal/namespaces/com.example")
                 {
                     var ns = JsonSerializer.Serialize(new RegistryNamespaceStatus("com.example", true, "Jane", null), RegistryProtocolJson.Options);
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ns, Encoding.UTF8, "application/json") };
                 }
 
-                if (path is "/v1/portal/registry/push" or "/v1/portal/registry/yank" or "/v1/portal/registry/unyank")
-                {
-                    return new HttpResponseMessage(HttpStatusCode.OK);
-                }
-
-                return new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("unexpected") };
+                return path is "/v1/portal/registry/push" or "/v1/portal/registry/yank" or "/v1/portal/registry/unyank"
+                    ? new HttpResponseMessage(HttpStatusCode.OK)
+                    : new HttpResponseMessage(HttpStatusCode.InternalServerError);
             });
 
             using var client = new RegistryPortalClient(LoopbackRepo, LoopbackApi, handler, "tazel_pat_test", "test-agent/1.0");
-            Assert.Equal("com.example/dep/index.json", RegistryPortalClient.IndexPath("com.example", "dep"));
-
-            Assert.Null(await client.GetIndexAsync("com.example", "missing", ct));
-            var fetchedIndex = await client.GetIndexAsync("com.example", "dep", ct);
-            Assert.NotNull(fetchedIndex);
-            Assert.Equal("\"v1\"", fetchedIndex.ETag);
-            Assert.Equal(RegistryProtocolConstants.ModuleKind, fetchedIndex.Index!.Kind);
-
-            var notMod = await client.GetIndexAsync("com.example", "dep", RegistryProtocolConstants.ModuleKind, "\"v1\"", ct);
-            Assert.True(notMod!.NotModified);
-
-            var fetchedManifest = await client.GetManifestAsync("com.example", "dep", "1.0.0", index.Versions[0].Manifest, ct);
-            Assert.Equal("LICENSES/EF-1.0.txt", fetchedManifest.Manifest.LicenseFile);
-
-            var outDir = Path.Combine(tempDir, "dl");
-            var downloaded = await client.DownloadArchiveAsync("versions/1.0.0/manifest.json", fetchedManifest.Manifest, outDir, ct);
-            Assert.Equal(archiveSha, downloaded.Sha256);
-            Assert.Equal(archiveBytes.Length, downloaded.Size);
-
-            var sbom = await client.DownloadSbomAsync("versions/1.0.0/manifest.json", fetchedManifest.Manifest, ct);
-            Assert.Equal(sbomText, sbom);
-            Assert.Null(await client.DownloadSbomAsync("versions/1.0.0/manifest.json", MakeModuleManifest("1.0.0", archiveSha, archiveBytes.Length), ct));
-
-            var nsStatus = await client.CheckNamespaceAsync("com.example", ct);
-            Assert.True(nsStatus.Authorized);
+            Assert.True((await client.CheckNamespaceAsync("com.example", ct)).Authorized);
 
             await client.PushAsync(manifest, archivePath, sbomText, ct);
             await client.PushAsync(MakeModuleManifest("1.0.0", archiveSha, archiveBytes.Length), archivePath, ct);
@@ -334,21 +363,14 @@ public sealed class RegistryPortalProtocolTests
             Assert.Contains("POST /v1/portal/registry/yank", requests);
             Assert.Contains("POST /v1/portal/registry/unyank", requests);
 
-            // Integrity, auth, address, and input error guards.
             Assert.Throws<RegistryProtocolException>(() => new RegistryPortalClient(new Uri("relative", UriKind.Relative), null, handler, null, null));
             Assert.Throws<RegistryProtocolException>(() => new RegistryPortalClient(new Uri("http://registry.example.com"), null, handler, null, null));
             Assert.Throws<RegistryProtocolException>(() => new RegistryPortalClient(new Uri("https://u:p@registry.example.com"), null, handler, null, null));
 
-            await Assert.ThrowsAsync<RegistryProtocolException>(() =>
-                client.GetManifestAsync("com.example", "dep", "1.0.0", new RegistryManifestReference("versions/1.0.0/manifest.json", SampleSha), ct));
-            await Assert.ThrowsAsync<RegistryProtocolException>(() =>
-                client.YankAsync(RegistryProtocolConstants.ModuleKind, "com.example", "dep", "1.0.0", "  ", ct));
-            await Assert.ThrowsAsync<RegistryProtocolException>(() =>
-                client.PushAsync(manifest, Path.Combine(tempDir, "nope.tazel.tar.xz"), sbomText, ct));
-            await Assert.ThrowsAsync<RegistryProtocolException>(() =>
-                client.PushAsync(manifest, archivePath, null, ct));
-            await Assert.ThrowsAsync<RegistryProtocolException>(() =>
-                client.PushAsync(manifest, archivePath, "wrong-sbom", ct));
+            await Assert.ThrowsAsync<RegistryProtocolException>(() => client.YankAsync(RegistryProtocolConstants.ModuleKind, "com.example", "dep", "1.0.0", "  ", ct));
+            await Assert.ThrowsAsync<RegistryProtocolException>(() => client.PushAsync(manifest, Path.Combine(tempDir, "nope.tazel.tar.xz"), sbomText, ct));
+            await Assert.ThrowsAsync<RegistryProtocolException>(() => client.PushAsync(manifest, archivePath, null, ct));
+            await Assert.ThrowsAsync<RegistryProtocolException>(() => client.PushAsync(manifest, archivePath, "wrong-sbom", ct));
 
             using var unauth = new RegistryPortalClient(LoopbackRepo, LoopbackApi, handler, null, null);
             await Assert.ThrowsAsync<RegistryProtocolException>(() => unauth.CheckNamespaceAsync("com.example", ct));
@@ -407,7 +429,7 @@ public sealed class RegistryPortalProtocolTests
             responder = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("0987654321")) };
             await Assert.ThrowsAsync<RegistryProtocolException>(() => client.DownloadArchiveAsync("manifest.json", manifest, tempDir, ct));
 
-            // DownloadSbomAsync: size mismatch & SHA mismatch.
+            // DownloadSbomAsync: oversized, undersized, and SHA mismatch.
             var sbomManifest = manifest with
             {
                 Files =
@@ -416,12 +438,17 @@ public sealed class RegistryPortalProtocolTests
                     new RegistryFileEntry("sbom", "a.cdx.json", payload.Length, payloadSha),
                 ],
             };
+            responder = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[payload.Length + 5]) };
+            await Assert.ThrowsAsync<RegistryProtocolException>(() => client.DownloadSbomAsync("manifest.json", sbomManifest, ct));
             responder = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[2]) };
             await Assert.ThrowsAsync<RegistryProtocolException>(() => client.DownloadSbomAsync("manifest.json", sbomManifest, ct));
             responder = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("0987654321")) };
             await Assert.ThrowsAsync<RegistryProtocolException>(() => client.DownloadSbomAsync("manifest.json", sbomManifest, ct));
 
-            // PushAsync: local archive size mismatch & SHA mismatch.
+            // Manifest SHA mismatch + PushAsync: local archive size mismatch & SHA mismatch.
+            responder = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+            await Assert.ThrowsAsync<RegistryProtocolException>(() =>
+                client.GetManifestAsync("com.example", "dep", "1.0.0", new RegistryManifestReference("versions/1.0.0/manifest.json", SampleSha), ct));
             await Assert.ThrowsAsync<RegistryProtocolException>(() => client.PushAsync(MakeModuleManifest("1.0.0", payloadSha, payload.Length + 1), archivePath, ct));
             await Assert.ThrowsAsync<RegistryProtocolException>(() => client.PushAsync(MakeModuleManifest("1.0.0", SampleSha, payload.Length), archivePath, ct));
         }
@@ -429,6 +456,59 @@ public sealed class RegistryPortalProtocolTests
         {
             Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    private static HttpResponseMessage WithETag(HttpResponseMessage response, string etag)
+    {
+        response.Headers.ETag = new EntityTagHeaderValue(etag);
+        return response;
+    }
+
+    private static async Task<(string ArchivePath, byte[] ArchiveBytes, string ArchiveSha, string SbomText, byte[] SbomBytes, RegistryManifest Manifest, string ManifestJson, RegistryIndex Index, string IndexJson)> CreateSamplePackageFixtureAsync(
+        string tempDir,
+        CancellationToken ct)
+    {
+        var archiveBytes = Encoding.UTF8.GetBytes("fake-xz-archive-payload");
+        var archivePath = Path.Combine(tempDir, "com.example.dep-1.0.0.tazel.tar.xz");
+        await File.WriteAllBytesAsync(archivePath, archiveBytes, ct);
+        var archiveSha = Sha256Sums.Sha256(archivePath);
+
+        var sbomText = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\"}";
+        var sbomBytes = Encoding.UTF8.GetBytes(sbomText);
+        var sbomSha = Convert.ToHexStringLower(SHA256.HashData(sbomBytes));
+
+        var manifest = new RegistryManifest(
+            RegistryProtocolConstants.ManifestSchema,
+            1,
+            RegistryProtocolConstants.ModuleKind,
+            "com.example",
+            "dep",
+            "1.0.0",
+            "Example module.",
+            null,
+            ["Jane Doe"],
+            "https://example.com",
+            "https://github.com/example/dep.git",
+            "[0.9.0, )",
+            [],
+            [
+                new RegistryFileEntry("archive", "com.example.dep-1.0.0.tazel.tar.xz", archiveBytes.Length, archiveSha),
+                new RegistryFileEntry("sbom", "com.example.dep-1.0.0.cdx.json", sbomBytes.Length, sbomSha),
+            ],
+            LicenseFile: "LICENSES/EF-1.0.txt");
+        var manifestJson = JsonSerializer.Serialize(manifest, RegistryProtocolJson.Options);
+        var manifestSha = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifestJson)));
+
+        var index = new RegistryIndex(
+            RegistryProtocolConstants.IndexSchema,
+            1,
+            RegistryProtocolConstants.ModuleKind,
+            "com.example",
+            "dep",
+            [new RegistryIndexVersion("1.0.0", DateTimeOffset.UnixEpoch, false, null, null, [], new RegistryManifestReference("versions/1.0.0/manifest.json", manifestSha))]);
+        var indexJson = JsonSerializer.Serialize(index, RegistryProtocolJson.Options);
+
+        return (archivePath, archiveBytes, archiveSha, sbomText, sbomBytes, manifest, manifestJson, index, indexJson);
     }
 
     private static RegistryManifest MakeModuleManifest(string version, string sha, long size) =>

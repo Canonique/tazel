@@ -637,9 +637,9 @@ public sealed class PortalTests
     }
 
     [Theory]
-    [InlineData("com.example", "..", "is not a valid module name")]
-    [InlineData("../etc", "json", "is not a valid module group")]
-    [InlineData("Com.Example", "json", "is not a valid module group")]
+    [InlineData("com.example", "..", "is not a valid package name")]
+    [InlineData("../etc", "json", "is not a valid group")]
+    [InlineData("Com.Example", "json", "is not a valid group")]
     public async Task ANameThatIsNotOneIsRefusedBeforeItBecomesAPath(string group, string name, string message)
     {
         using var module = new TemporaryModule();
@@ -665,7 +665,7 @@ public sealed class PortalTests
             """);
         using var address = new EnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", portal.Address);
         var error = await Assert.ThrowsAsync<Project.ProjectException>(() => module.LoadAsync());
-        Assert.Contains("com.example/json/index.json: '..' is not a valid module name", error.Message, StringComparison.Ordinal);
+        Assert.Contains("com.example/json/index.json: '..' is not a valid package name", error.Message, StringComparison.Ordinal);
     }
 
 }

@@ -1,7 +1,7 @@
-<!-- translation-of: commands.md sha256:303f6db2de0d5a6b520ca5a056a26bc7c5628b2637f760b19adbdcb77b920d6b -->
+<!-- translation-of: commands.md sha256:7f6f5c78e993cb954f207d969f722f84243b170f995548af0a94560d121a34f3 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
-<!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
 # Commandes
 

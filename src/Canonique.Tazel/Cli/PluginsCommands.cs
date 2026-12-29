@@ -208,8 +208,10 @@ internal sealed class PluginsCommands(
             }
 
             var raw = File.ReadAllText(full, Encoding.UTF8);
-            return JsonSerializer.Deserialize<RegistryManifest>(raw, RegistryProtocolJson.Options)
+            var loaded = JsonSerializer.Deserialize<RegistryManifest>(raw, RegistryProtocolJson.Options)
                 ?? throw new RegistryProtocolException($"{manifestPath} is not a valid plugin manifest");
+            RegistryProtocolValidation.ValidateManifest(loaded, pkg.Group, pkg.Name, pkg.Version, RegistryProtocolConstants.PluginKind);
+            return loaded;
         }
 
         var archiveName = Path.GetFileName(archivePath);

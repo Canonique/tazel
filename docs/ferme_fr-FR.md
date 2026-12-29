@@ -1,6 +1,6 @@
-<!-- translation-of: ferme.md sha256:6dea8df85ae370e467ce5c9574ba248f71106d2a2b0e881ad17e5e74de1bb6d9 -->
+<!-- translation-of: ferme.md sha256:5442c214f7f255034418be2b96786584bc3f333691b6fe3948dc7222f679f317 -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
-<!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
 # Ferme de Compilation
 

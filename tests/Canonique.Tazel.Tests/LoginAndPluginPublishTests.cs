@@ -241,6 +241,9 @@ public sealed class LoginAndPluginPublishTests
                 var manifestPath = WriteExplicitManifest(tempDir, archivePath);
                 Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Push, archivePath, false, ApiAddress: LoopbackApi, ManifestPath: manifestPath), ct));
 
+                var moduleManifestPath = WriteExplicitManifest(tempDir, archivePath, RegistryProtocolConstants.ModuleKind, "module-manifest.json");
+                Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Push, archivePath, false, ApiAddress: LoopbackApi, ManifestPath: moduleManifestPath), ct));
+
                 Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Yank, "com.example.plugins.sample@1.0.0", false, Reason: "superseded", ApiAddress: LoopbackApi), ct));
                 Assert.Equal(0, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Unyank, "com.example.plugins.sample@1.0.0", false, ApiAddress: LoopbackApi), ct));
                 Assert.Equal(1, await cmds.RunAsync(new PluginsCommand(DefaultOutput, PluginsAction.Yank, "bad-id@1.0.0", false, Reason: "x", ApiAddress: LoopbackApi), ct));
@@ -274,14 +277,19 @@ public sealed class LoginAndPluginPublishTests
         return archivePath;
     }
 
-    private static string WriteExplicitManifest(string tempDir, string archivePath)
+    private static string WriteExplicitManifest(
+        string tempDir,
+        string archivePath,
+        string kind = "plugin",
+        string fileName = "manifest.json")
     {
         var bytes = File.ReadAllBytes(archivePath);
         var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var isPlugin = kind == RegistryProtocolConstants.PluginKind;
         var manifest = new RegistryManifest(
             RegistryProtocolConstants.ManifestSchema,
             1,
-            RegistryProtocolConstants.PluginKind,
+            kind,
             "com.example.plugins",
             "sample",
             "1.0.0",
@@ -293,9 +301,9 @@ public sealed class LoginAndPluginPublishTests
             "[0.7.0, )",
             [],
             [new RegistryFileEntry("archive", Path.GetFileName(archivePath), bytes.Length, sha)],
-            PluginApi: "[0.7.0, 1.0.0)",
-            RunsPrograms: false);
-        var path = Path.Combine(tempDir, "manifest.json");
+            PluginApi: isPlugin ? "[0.7.0, 1.0.0)" : null,
+            RunsPrograms: isPlugin ? false : null);
+        var path = Path.Combine(tempDir, fileName);
         File.WriteAllText(path, JsonSerializer.Serialize(manifest, RegistryProtocolJson.Options), Encoding.UTF8);
         return path;
     }

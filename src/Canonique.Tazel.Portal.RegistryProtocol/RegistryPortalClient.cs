@@ -310,10 +310,11 @@ public sealed class RegistryPortalClient : IDisposable
         var uri = BuildRepositoryUri($"{manifest.Group}/{manifest.Name}/{relativeSbomPath}");
 
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, uri, cancellationToken).ConfigureAwait(false);
 
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        var maxAllowed = Math.Min(sbomEntry.Size, RegistryProtocolConstants.MaxSbomSizeBytes);
+        var bytes = await ReadBoundedBytesAsync(response, uri, maxAllowed, "SBOM", cancellationToken).ConfigureAwait(false);
         if (bytes.LongLength != sbomEntry.Size)
         {
             throw new RegistryProtocolException(
@@ -328,6 +329,40 @@ public sealed class RegistryPortalClient : IDisposable
         }
 
         return Encoding.UTF8.GetString(bytes);
+    }
+
+    private static async Task<byte[]> ReadBoundedBytesAsync(
+        HttpResponseMessage response,
+        Uri uri,
+        long maxBytes,
+        string label,
+        CancellationToken cancellationToken)
+    {
+        var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using (stream.ConfigureAwait(false))
+        {
+            using var memory = new MemoryStream();
+            var buffer = new byte[16384];
+            long total = 0;
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+                if (total > maxBytes)
+                {
+                    throw new RegistryProtocolException($"{label} {uri} exceeded declared size ({maxBytes} bytes).");
+                }
+
+                await memory.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            }
+
+            return memory.ToArray();
+        }
     }
 
     /// <summary>Checks whether the authenticated PAT is authorized to push to <paramref name="group"/>.</summary>

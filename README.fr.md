@@ -1,4 +1,4 @@
-<!-- translation-of: README.md sha256:c524e0fd250b6c78cd2b90f0c3b15a8677e96c293aa6e6df7d7c4fb5d98d9f98 -->
+<!-- translation-of: README.md sha256:b9937e75823ddad9528c8fbcc7d20b3dd68e865dbbcc678e705de8f67deabba5 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: MIT -->
@@ -87,5 +87,5 @@ dotnet run --project src/Canonique.Tazel -- version
 
 Tazel est sous [licence MIT](LICENSE.txt), avec les [concessions de brevets](PATENTS.md) de Progmasoft et de Canonique. Le
 texte de la documentation dans `docs/` est sous [CC BY 4.0](LICENSES/CC-BY-4.0.txt), et ses exemples de code sous
-[CC0 1.0](LICENSES/CC0-1.0.txt). Les bibliothèques livrées avec Tazel sont listées dans
+[0BSD](LICENSES/0BSD.txt). Les bibliothèques livrées avec Tazel sont listées dans
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -1,7 +1,7 @@
-<!-- translation-of: plugins.md sha256:098752097348c53a43385069007d1e41b6faee1f99d87a9e61f00bdf0a72458b -->
+<!-- translation-of: plugins.md sha256:4602c06ef03bf322a739b253f97dd7e5998efee25679f39d56b23413f3fadfe4 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
-<!-- SPDX-License-Identifier: CC-BY-4.0 AND CC0-1.0 -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
 # Plugins
 
