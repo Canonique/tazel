@@ -5,6 +5,7 @@
     <Project Path="src/Canonique.Tazel.FermeDeCompilation/Canonique.Tazel.FermeDeCompilation.csproj" />
     <Project Path="src/Canonique.Tazel/Canonique.Tazel.csproj" />
     <Project Path="src/Canonique.Tazel.Guest/Canonique.Tazel.Guest.csproj" />
+    <Project Path="src/Canonique.Tazel.INI/Canonique.Tazel.INI.csproj" />
     <Project Path="src/Canonique.Tazel.Packaging/Canonique.Tazel.Packaging.csproj" />
     <Project Path="src/Canonique.Tazel.PluginApi/Canonique.Tazel.PluginApi.csproj" />
     <Project Path="src/Canonique.Tazel.PluginHost/Canonique.Tazel.PluginHost.csproj" />

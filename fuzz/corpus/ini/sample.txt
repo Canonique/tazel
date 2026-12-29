@@ -1,0 +1,12 @@
+# Sample settings file in Tazel's settings syntax
+[Sandbox]
+Enabled=True
+Network=False
+
+[Compilation.LocalResources]
+CPU=host-cpus
+Memory=host-ram*0.67 # keep one third free
+
+[SetShellOutputs]
+Cmd="sh -c \"echo #1 \\\\ ok\""
+Raw='C:\dev\tools\zig.exe'
