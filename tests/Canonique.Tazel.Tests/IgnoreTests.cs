@@ -146,12 +146,12 @@ public sealed class IgnoreTests
 
     [Theory]
     [InlineData("regex:([a-z", "is not a regular expression")]
-    [InlineData("pragma:twice", "is not a pragma")]
-    [InlineData("*.log\npragma:once", "must come first")]
-    [InlineData("include:nothing", "needs one path")]
-    [InlineData("include:\"*.txt\"", "has a wildcard")]
-    [InlineData("include:\"missing.txt\"", "is not a file beside this one")]
-    [InlineData("import:</etc/x>", "is absolute")]
+    [InlineData("pragma:twice", "removed from .tazelignore")]
+    [InlineData("*.log\npragma:once", "removed from .tazelignore")]
+    [InlineData("include:nothing", "removed from .tazelignore")]
+    [InlineData("include:\"*.txt\"", "removed from .tazelignore")]
+    [InlineData("import:\"other.txt\"", "removed from .tazelignore")]
+    [InlineData("import:</etc/x>", "removed from .tazelignore")]
     public void SaysWhatIsWrongWithALine(string text, string message)
     {
         using var module = new TemporaryModule().Write(".tazelignore", text);
@@ -161,32 +161,36 @@ public sealed class IgnoreTests
     }
 
     [Fact]
-    public void IncludesImportsAndOnce()
+    public async Task WhyExplainsIgnoredKeptDotDirectoryAndUnmatchedPaths()
     {
         using var module = new TemporaryModule()
-            .Write("config/a.ignore.txt", "include:\"b.ignore.txt\"\n*.a\n")
-            .Write("config/b.ignore.txt", "pragma:once\n*.b\n")
-            .Write("config/loop.ignore.txt", "include:\"loop.ignore.txt\"\n");
-        var root = Path.Combine(module.Root, ".tazelignore");
-        var rules = IgnoreFile.Read(root, "include:\"config/a.ignore.txt\"\nimport:\"config/a.ignore.txt\"\ninclude:\"config/b.ignore.txt\"\n*.c\n");
-        Assert.Equal(["*.b", "*.a", "*.c"], rules.Select(rule => rule.Text));
-        var cycle = Problem(() => IgnoreFile.Read(root, "include:\"config/loop.ignore.txt\"\n"));
-        Assert.Contains("includes itself", cycle.Diagnostic!.Message, StringComparison.Ordinal);
-    }
+            .Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write(".tazelignore", "*.o\n!keep.o\nbuild/\n")
+            .Write("sub/.tazelignore", "regex:^gen_.*\\.c$\n");
 
-    [Fact]
-    public void GlobalIncludesComeFromTazelHome()
-    {
-        using var module = new TemporaryModule().Write("home/Include/Ignore/common.ignore.txt", "*.o\n");
-        using var home = new Home(Path.Combine(module.Root, "home"));
-        var file = Path.Combine(module.Root, ".tazelignore");
-        Assert.Equal("*.o", Assert.Single(IgnoreFile.Read(file, "import:<common.ignore.txt>\n")).Text);
-        // Where a file is does not choose the directive: include: reads it each time, import: once, both ways.
-        module.Write("local.ignore.txt", "*.l\n");
-        Assert.Equal(2, IgnoreFile.Read(file, "include:<common.ignore.txt>\ninclude:<common.ignore.txt>\n").Count);
-        Assert.Equal(2, IgnoreFile.Read(file, "include:\"local.ignore.txt\"\ninclude:\"local.ignore.txt\"\n").Count);
-        Assert.Single(IgnoreFile.Read(file, "import:\"local.ignore.txt\"\nimport:\"local.ignore.txt\"\n"));
-        Assert.Single(IgnoreFile.Read(file, "import:<common.ignore.txt>\ninclude:<common.ignore.txt>\n"));
+        var (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "why", "app.o");
+        Assert.Equal(0, status);
+        Assert.Contains("ignored by .tazelignore:1: *.o", output, StringComparison.Ordinal);
+
+        (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "why", "keep.o");
+        Assert.Equal(0, status);
+        Assert.Contains("not ignored (kept by .tazelignore:2: !keep.o)", output, StringComparison.Ordinal);
+
+        (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "why", "build/app.o");
+        Assert.Equal(0, status);
+        Assert.Contains("inside ignored directory 'build' (.tazelignore:3: build/)", output, StringComparison.Ordinal);
+
+        (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "why", ".tazel/cache");
+        Assert.Equal(0, status);
+        Assert.Contains("dot-directory '.tazel'", output, StringComparison.Ordinal);
+
+        (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "why", "sub/gen_foo.c");
+        Assert.Equal(0, status);
+        Assert.Contains("ignored by sub/.tazelignore:1: regex:^gen_.*\\.c$", output, StringComparison.Ordinal);
+
+        (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "why", "main.c");
+        Assert.Equal(0, status);
+        Assert.Contains("main.c: not ignored", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -249,18 +253,19 @@ public sealed class IgnoreTests
     }
 
     [Fact]
-    public async Task CreateFromEscapesDirectiveWordsAndNeverOverwrites()
+    public async Task NewFromEscapesDirectiveWordsAndNeverOverwrites()
     {
         using var module = new TemporaryModule().Write("home/keep", "").Write(".gitignore", "# kept\nregex:literal\n!regex:too\n*.log\n");
         using var home = new Home(Path.Combine(module.Root, "home"));
-        var (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "create-from", ".gitignore");
+        var (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "new", "--from=.gitignore");
         Assert.True(status == 0, output);
         Assert.Equal("# kept\n\\regex:literal\n!\\regex:too\n*.log\n", File.ReadAllText(Path.Combine(module.Root, ".tazelignore")));
         Assert.Equal("# kept\nregex:literal\n!regex:too\n*.log\n", File.ReadAllText(Path.Combine(module.Root, ".gitignore")));
         (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "create-from", ".gitignore");
         Assert.Equal(1, status);
+        Assert.Contains("deprecated", output, StringComparison.Ordinal);
         Assert.Contains("already here", output, StringComparison.Ordinal);
-        (status, _) = await module.TazelAsync(".", "--color", "never", "ignore", "create-from", "missing");
+        (status, _) = await module.TazelAsync(".", "--color", "never", "ignore", "new", "--from=missing");
         Assert.Equal(1, status);
     }
 
@@ -297,5 +302,76 @@ public sealed class IgnoreTests
         (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "validate");
         Assert.True(status == 0, output);
         Assert.Contains("valid: hidden/.tazelignore (1 rule)", output, StringComparison.Ordinal);
+        (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "validate", "hidden/.tazelignore");
+        Assert.True(status == 0, output);
+        Assert.Contains("valid: hidden/.tazelignore (1 rule)", output, StringComparison.Ordinal);
+        (status, _) = await module.TazelAsync(".", "--color", "never", "ignore", "validate", "missing.ignore");
+        Assert.Equal(1, status);
+    }
+
+    [Fact]
+    public async Task IgnoreWhyAllowsDoubleDotPrefixRejectsSymlinkEscapeAndCompletionsExposeRenamedCommands()
+    {
+        using var module = new TemporaryModule()
+            .Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write(".tazelignore", "..cache/\n")
+            .Write("..cache/item.o", "x");
+        var (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "why", "..cache/item.o");
+        Assert.True(status == 0, output);
+        Assert.Contains("ignored", output, StringComparison.Ordinal);
+
+        Assert.False(Cli.IgnoreCommands.IsOutsideRoot(module.Root, Path.Combine(module.Root, "..cache", "item.o")));
+        Assert.True(Cli.IgnoreCommands.IsOutsideRoot(module.Root, Path.GetFullPath(Path.Combine(module.Root, "..", "escape.txt"))));
+
+        // Symlink inside the module pointing outside must be rejected.
+        var outside = Directory.CreateTempSubdirectory("tazel-outside-").FullName;
+        try
+        {
+            var escapeTarget = Path.Combine(outside, "secret.txt");
+            await File.WriteAllTextAsync(escapeTarget, "secret", TestContext.Current.CancellationToken);
+            var escapeLink = Path.Combine(module.Root, "escape-link.txt");
+            var created = true;
+            try
+            {
+                File.CreateSymbolicLink(escapeLink, escapeTarget);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                created = false;
+            }
+
+            if (created)
+            {
+                var (linkStatus, linkOutput) = await module.TazelAsync(".", "--color", "never", "ignore", "why", "escape-link.txt");
+                Assert.Equal(1, linkStatus);
+                Assert.Contains("outside the module root", linkOutput, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+
+        // Why inside an ignored directory explains both the parent directory reason and rule,
+        // and exercises ResolveFinalPath on non-existent descendants.
+        module.Write(".tazelignore", "gen/\n");
+        var (nestedCode, nestedOut) = await module.TazelAsync(".", "--color", "never", "ignore", "why", "gen/deep/file.c");
+        Assert.Equal(0, nestedCode);
+        Assert.Contains("inside ignored directory 'gen'", nestedOut, StringComparison.Ordinal);
+
+        // Helper unit tests for FormatRulePlace and IsOutsideRoot.
+        var externalPlace = $"{Path.Combine(Path.GetDirectoryName(module.Root)!, "other-place", ".tazelignore")}:5";
+        Assert.Equal("inline", Cli.IgnoreCommands.FormatRulePlace(module.Root, "inline"));
+        Assert.Equal(externalPlace, Cli.IgnoreCommands.FormatRulePlace(module.Root, externalPlace));
+        Assert.True(Cli.IgnoreCommands.IsOutsideRoot(module.Root, module.Root));
+
+        // All four shell completion generators expose mod, plugin, and the aligned ignore verbs.
+        foreach (var shell in new[] { Cli.ShellKind.Bash, Cli.ShellKind.Zsh, Cli.ShellKind.Fish, Cli.ShellKind.PowerShell })
+        {
+            var script = Cli.ShellCompletion.Generate(shell);
+            Assert.Contains("mod", script, StringComparison.Ordinal);
+            Assert.Contains("plugin", script, StringComparison.Ordinal);
+            Assert.Contains("why", script, StringComparison.Ordinal);
+        }
     }
 }

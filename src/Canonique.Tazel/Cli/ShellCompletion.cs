@@ -109,7 +109,7 @@ internal static class ShellCompletion
         ("doctor", "Check local tools, runtime, KVM/MicroVM, and daemon status"),
         ("dump", "Inspect the running daemon and Cadre Celeste state"),
         ("ide", "Generate IDE integration files such as compile_commands.json"),
-        ("modules", "Resolve dependencies and inspect, diff, merge, export, or verify LOCK.sqlite3"),
+        ("mod", "Resolve dependencies and inspect, diff, merge, export, or verify LOCK.sqlite3"),
         ("update", "Update project and system dependencies"),
         ("fetch", "Download and verify dependencies"),
         ("vendor", "Copy dependencies into vendor/"),
@@ -137,7 +137,7 @@ internal static class ShellCompletion
         ("registries", "Manage tazel_registries.txt and mirror lists"),
         ("toolchain", "List toolchains, show which one a platform takes, and check this machine's"),
         ("ferme", "Serve a remote cache, run its actions, and manage its tokens"),
-        ("plugins", "Trust, untrust, list, push, and yank plugins"),
+        ("plugin", "Trust, untrust, list, push, and yank plugins"),
         ("login", "Sign in to Tazel Portal with a Personal Access Token"),
         ("logout", "Sign out locally from Tazel Portal"),
         ("doc", "Print the documentation as Markdown, offline"),
@@ -321,7 +321,7 @@ internal static class ShellCompletion
                     log)
                         if [[ -z "$subcmd" ]]; then words="$words cache workspace what-ran what-failed what-up snoop daemon registries why"; fi
                         ;;
-                    modules)
+                    mod)
                         words="$words --locked --frozen --offline --all-features --duplicates -d --invert -i --depth --path --format"
                         if [[ -z "$subcmd" ]]; then words="$words graph deps explain tidy resolve diff merge export verify"; fi
                         ;;
@@ -369,7 +369,7 @@ internal static class ShellCompletion
                         if [[ -z "$subcmd" ]]; then words="$words launch create-wrapper"; fi
                         ;;
                     ignore)
-                        if [[ -z "$subcmd" ]]; then words="$words create-from validate add delete del"; fi
+                        if [[ -z "$subcmd" ]]; then words="$words validate why new add delete"; elif [[ "$subcmd" == "new" ]]; then words="$words --from"; fi
                         ;;
                     toolchain)
                         if [[ -z "$subcmd" ]]; then words="$words list which doctor fetch"; elif [[ "$subcmd" == "which" ]]; then words="$words --platform --mode"; fi
@@ -378,8 +378,8 @@ internal static class ShellCompletion
                         words="$words --directory --options-file"
                         if [[ -z "$subcmd" ]]; then words="$words serve worker token"; elif [[ "$subcmd" == "serve" ]]; then words="$words --listen --certificate --certificate-key --anonymous --instance --max-size --max-blob-size --execution"; elif [[ "$subcmd" == "worker" ]]; then words="$words --server --token-file --instance --name --slots --microvm-memory --microvm-cpus --properties --max-size --min-free"; else words="$words create list revoke --scopes"; fi
                         ;;
-                    plugins)
-                        if [[ -z "$subcmd" ]]; then words="$words trust untrust trusted"; elif [[ "$subcmd" == "trust" ]]; then words="$words --allow-programs"; fi
+                    plugin)
+                        if [[ -z "$subcmd" ]]; then words="$words trust untrust trusted push yank unyank"; elif [[ "$subcmd" == "trust" ]]; then words="$words --allow-programs"; fi
                         ;;
                     doc)
                         words="$words --short --long"
@@ -501,13 +501,13 @@ internal static class ShellCompletion
         sb.AppendLine("                    _arguments $global_opts '1:action:(launch create-wrapper)' '(-o --output-dir)'{-o,--output-dir}'[Output directory]:dir:_files -/'");
         sb.AppendLine("                    ;;");
         sb.AppendLine("                ignore)");
-        sb.AppendLine("                    _arguments $global_opts '1:action:(create-from validate add delete del)'");
+        sb.AppendLine("                    _arguments $global_opts '1:action:(validate why new add delete)' '--from[Source gitignore file]:file:_files'");
         sb.AppendLine("                    ;;");
         sb.AppendLine("                doc)");
         sb.AppendLine($"                    _arguments $global_opts '--short[Title and summary]' '--long[The whole document]' '1:subject:({DocSubjects})' '*:command:({string.Join(' ', CommandLine.Commands)})'");
         sb.AppendLine("                    ;;");
-        sb.AppendLine("                plugins)");
-        sb.AppendLine("                    _arguments $global_opts '1:action:(trust untrust trusted)' '--allow-programs[Let its steps run programs]' '2:archive:_files'");
+        sb.AppendLine("                plugin)");
+        sb.AppendLine("                    _arguments $global_opts '1:action:(trust untrust trusted push yank unyank)' '--allow-programs[Let its steps run programs]' '2:archive:_files'");
         sb.AppendLine("                    ;;");
         sb.AppendLine("                ferme)");
         sb.AppendLine("                    _arguments $global_opts '1:action:(serve worker token)' '2:token action:(create list revoke)' '3:name:' '--listen[Address to listen at]:address:' '--certificate[Certificate, PEM]:file:_files' '--certificate-key[Its key, PEM]:file:_files' '--directory[Directory of the store]:directory:_directories' '--anonymous[Scopes without a token]:scopes:(none cache-read cache-read,cache-write)' '--instance[Instance name]:name:' '--max-size[Size of the store]:size:' '--max-blob-size[Largest file]:size:' '--execution[Have actions run]:execution:(true false)' '--server[Address of the Ferme]:address:' '--token-file[File with the token]:file:_files' '--name[Name of the worker]:name:' '--slots[Actions at once]:count:' '--microvm-memory[MiB of an action]:MiB:' '--microvm-cpus[Processors of an action]:count:' '--properties[What the worker offers besides]:name=value:' '--min-free[Space left on the disk]:size:' '--scopes[Scopes of the token]:scopes:(cache-read cache-write cache-read,cache-write execute worker)' '--options-file[Settings file]:file:_files'");
@@ -518,7 +518,7 @@ internal static class ShellCompletion
         sb.AppendLine("                limited-time)");
         sb.AppendLine("                    _arguments $global_opts '1:migration:(C#)'");
         sb.AppendLine("                    ;;");
-        sb.AppendLine("                modules)");
+        sb.AppendLine("                mod)");
         sb.AppendLine("                    _arguments $global_opts '1:action:(graph deps explain tidy resolve diff merge export verify)' '--locked' '--frozen' '--offline' '--all-features' '(-d --duplicates)'{-d,--duplicates} '(-i --invert)'{-i,--invert}':module:' '--depth:depth:' '--path:file:_files' '--format:format:(text markdown)'");
         sb.AppendLine("                    ;;");
         sb.AppendLine("                update|fetch)");

@@ -11,7 +11,10 @@
   - Pre-reads `[DotNET]` from `$TAZEL_HOME/User/tazel_settings.txt` in the native C11 client (`Tazel.Client.c`) before CLR startup so `GCHeapHardLimit` and GC/ThreadPool limits apply cleanly.
   - Introduces unified `ferme_settings.txt` (`[Ferme]`, `[Ferme.TLS]`, `[Ferme.Anonymous]`, `[Ferme.Storage]`, `[Worker]`, `[Worker.MicroVM]`, `[Worker.Storage]`, `[Worker.Properties]`) with repeated `Listen=` and combined serve+internal-worker mode.
   - Adds `tazel settings` and `tazel ferme settings` `validate|what-is|get|edit|delete` commands (keeping legacy `tazel options`/`tazel envs` readable until 1.0.0).
-
+- **`tazel mod`, `tazel plugin`, and simplified `.tazelignore` / `tazel ignore`.**
+  - `tazel modules` is renamed to `tazel mod` and `tazel plugins` is renamed to `tazel plugin`; the old names keep working with a deprecation warning until Tazel 1.0.0.
+  - `.tazelignore` drops `include:`, `import:`, and `pragma:` directives (and `$TAZEL_HOME/Include/Ignore/`), failing with a clear diagnostic when present; gitignore rules plus `regex:` and `!regex:` stay.
+  - `tazel ignore` verbs are aligned to `validate [<file>]`, `why <path>`, `new --from=<path>`, `add <pattern>`, and `delete <pattern>` (`create-from` and `del` warn until Tazel 1.0.0).
 - **Unified registry protocol (`Canonique.Tazel.Portal.RegistryProtocol`).** Replaces the separate `ModulesProtocol` and
   `PluginsProtocol` NuGet packages with a single contract targeting `https://registry.tazel.net` and
   `https://schemas.canonique.co/...`. Every `index.json` and `manifest.json` now carries `"kind": "module" | "plugin"`,

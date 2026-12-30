@@ -81,4 +81,40 @@ public sealed class CliRenamedOptionsTests
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Fact]
+    public void RenamedCommandsAndIgnoreVerbsWarnUntil100AndStillParse()
+    {
+        // Canonical new names produce no warnings.
+        Assert.Empty(CommandLine.Parse(["mod", "verify"]).Warnings);
+        Assert.Empty(CommandLine.Parse(["plugin", "trusted"]).Warnings);
+        Assert.Empty(CommandLine.Parse(["ignore", "new", "--from=.gitignore"]).Warnings);
+        Assert.Empty(CommandLine.Parse(["ignore", "delete", "*.o"]).Warnings);
+        Assert.Empty(CommandLine.Parse(["ignore", "why", "build/app.o"]).Warnings);
+        Assert.Empty(CommandLine.Parse(["ignore", "validate", ".tazelignore"]).Warnings);
+
+        // Deprecated aliases parse identically and warn until 1.0.0.
+        var oldMod = Assert.IsType<ModulesCommand>(CommandLine.Parse(["modules", "verify"]));
+        Assert.Single(oldMod.Warnings, w => w.Contains("tazel modules is deprecated", StringComparison.Ordinal) && w.Contains("tazel mod", StringComparison.Ordinal));
+
+        var oldPlugin = Assert.IsType<PluginsCommand>(CommandLine.Parse(["plugins", "trusted"]));
+        Assert.Single(oldPlugin.Warnings, w => w.Contains("tazel plugins is deprecated", StringComparison.Ordinal) && w.Contains("tazel plugin", StringComparison.Ordinal));
+
+        var oldCreate = Assert.IsType<IgnoreCommand>(CommandLine.Parse(["ignore", "create-from", ".gitignore"]));
+        Assert.Equal(("new", ".gitignore"), (oldCreate.Action, oldCreate.Argument));
+        Assert.Single(oldCreate.Warnings, w => w.Contains("tazel ignore create-from is deprecated", StringComparison.Ordinal));
+
+        var oldDel = Assert.IsType<IgnoreCommand>(CommandLine.Parse(["ignore", "del", "*.o"]));
+        Assert.Equal(("delete", "*.o"), (oldDel.Action, oldDel.Argument));
+        Assert.Single(oldDel.Warnings, w => w.Contains("tazel ignore del is deprecated", StringComparison.Ordinal));
+
+        // Validation errors on new --from / bad ignore invocations.
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ignore", "new"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ignore", "validate", "--from=.gitignore"]));
+        Assert.Contains("did you mean validate?", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ignore", "validat"])).Message, StringComparison.Ordinal);
+
+        // Help resolves old command names to the new topics.
+        Assert.Contains("tazel mod", Help.Text("modules", HelpLength.Short), StringComparison.Ordinal);
+        Assert.Contains("tazel plugin", Help.Text("plugins", HelpLength.Short), StringComparison.Ordinal);
+    }
 }

@@ -27,7 +27,7 @@
 | `tazel clean [--expunge] [--dry-run]` | removes the outputs, the test logs, zig's cache and the compiled project files; `--expunge` moves all of `.tazel` to the Trash (see `tazel trash`); `--dry-run` lists what would be removed or moved, and changes nothing |
 | `tazel doc [<subject> [<subtopic>...]] [--short\|--long]` | the documentation as pure Markdown on standard output, offline: the index, `cli [<command>...]` (the help of the commands) or a subject of these docs; an unknown subject is `error[E0100]` with a suggestion |
 | `tazel machine-readable cli [--format proto\|json] [--output <file>]` | every command, option and value of the command line, from the model the parser and `tazel help` use, as the message `tazel.cli.v1.Cli` of [`cli.proto`](../src/Canonique.Tazel/Cli/Protos/tazel/cli/v1/cli.proto) (schema 1): protobuf by default, or its JSON mapping. Binary protobuf goes to `--output` or to a redirected standard output and is refused on a terminal |
-| `tazel plugins trust [--allow-programs] <archive>\|untrust <group.name\|sha256>\|trusted` | the plugins you trust to run, by the SHA-256 of their archive ([Plugins](plugins.md#trust)) |
+| `tazel plugin trust [--allow-programs] <archive>\|untrust <group.name\|sha256>\|trusted` | the plugins you trust to run, by the SHA-256 of their archive ([Plugins](plugins.md#trust)) |
 | `tazel toolchain list\|which\|doctor\|fetch [--platform <name>]` | `list` shows the toolchains MODULE.csx registers and what each runs on and builds for; `which` shows the toolchain of each language family a build for the platform would take, and why; `doctor` lists this machine's own compilers and tools with their versions; `fetch` downloads the archives of the registered toolchains into `$TAZEL_HOME/Toolchains/` for offline builds |
 | `tazel ferme serve\|token create <name>\|token list\|token revoke <name>` | Tazel's own remote cache server and its tokens ([Ferme de Compilation](ferme.md)) |
 | `tazel trash list\|size\|restore <fingerprint>\|empty [--older-than <days>] [--dry-run]` | the caches `clean --expunge` moved to `$TAZEL_HOME/Projects/<key>/Trash/`: lists them (newest first), sums their size, moves one back to its module's `.tazel/` (refused while one exists; a fingerprint is given by at least 8 digits), or removes them, all or those older than `--older-than` days |
@@ -501,9 +501,6 @@ tazel dotnet what-is CLI
 ## .tazelignore
 
 ```gitignore
-pragma:once
-import:<common.ignore.txt>
-include:"config/build.ignore.txt"
 *.tmp
 **/generated/
 !important.log
@@ -515,12 +512,9 @@ A `.tazelignore` holds gitignore rules: comments, `*`, `**`, `?`, `[...]`, ancho
 directories, `\` escapes, `!` negation, trailing spaces dropped unless escaped, the last matching rule deciding, and
 nothing inside an ignored directory brought back. A file applies to its directory and below, after the files above
 it. `regex:` and `!regex:` take a .NET regular expression over the path relative to the file's directory, with `/`
-between its parts; it must compile and finish within a second on a path. `include:` and `import:` put another file's
-rules in their place, as `#include` and `#import` do: `include:` each time it is named, `import:` once, and a file
-read with `import:` is not read again by `include:` either; `pragma:once` first in a file makes every inclusion of it
-an import. Each takes a path in quotes, beside the file that names it, or in angle brackets, below
-`$TAZEL_HOME/Include/Ignore/`; where the file is does not change which of the two reads it. There are no conditions. A gitignore rule that starts with one of these words takes a backslash: `\regex:name`. A `.gitignore` is
-not read.
+between its parts; it must compile and finish within a second on a path. `include:`, `import:`, and `pragma:` directives
+were removed in Tazel 0.9.0 and fail with a diagnostic when present. A gitignore rule that starts with one of these
+prefixes takes a backslash: `\regex:name` or `\include:name`. A `.gitignore` is not read.
 
 The rules apply to package discovery, `//...` and the other patterns, source globs and module archives. A path or a
 label named explicitly is never ignored: a package that `Depends` or the command line names is loaded from its own
@@ -528,10 +522,11 @@ directory, without searching ignored ones, and patterns still leave it out. Hidd
 are left out before any rule.
 
 ```text
-tazel ignore create-from .gitignore     # ./.tazelignore from a gitignore file, never over one
-tazel ignore validate                   # every .tazelignore of the module, ignored directories too
+tazel ignore validate [<file>]          # every .tazelignore of the module (or an explicit file)
+tazel ignore why build/app.o            # the rule, file, and line that ignores or keeps a path
+tazel ignore new --from=.gitignore      # ./.tazelignore from a gitignore file, never over one
 tazel ignore add '*.log'                # appended to ./.tazelignore unless it is there already
-tazel ignore del '*.log'                # every line that is the pattern as written; delete is the same
+tazel ignore delete '*.log'             # every line that is the pattern as written
 ```
 
 ## External tools
@@ -652,13 +647,13 @@ llvm-profdata and llvm-cov are taken beside clang, else from PATH. Zig tests run
 ## Tazel Portal Registry
 
 A dependency `Module.From(new() { Group, Name, Version, Alias })` comes from Tazel Portal Registry, at
-`https://registry.tazel.net` or the address in `TAZEL_PORTAL_REGISTRY_URL`. Its `Version` is a NuGet version or range
+`https://registry.tazel.net` (or another configured registry in `tazel_registries.txt`). Its `Version` is a NuGet version or range
 ([Project files](project-files.md)). The Z3 resolver is the only one: it reads the manifest of every module the
 requests reach, `<group>/<name>/versions/<version>/manifest.json`, and chooses as few modules as possible, then the highest
 version of each in `group:module` order, among the versions every request and every chosen version's dependencies
 allow; a yanked version takes part only when `LOCK.sqlite3` already holds it. A build uses `LOCK.sqlite3` as it is
 while it matches `MODULE.csx`, reading no manifest; otherwise it resolves and writes it, with the SHA-256 of each
-manifest and archive. `--locked` and `--frozen` refuse a lock that does not match instead, `tazel modules resolve`
+manifest and archive. `--locked` and `--frozen` refuse a lock that does not match instead, `tazel mod resolve`
 writes it the same way, and `tazel update` resolves again to the newest versions the requests allow. Each archive is
 checked against the SHA-256 in its manifest and in the lock, and unpacked once below `.tazel/external`; one that is not
 the locked one is an error, from a registry and from `vendor/` alike. `tazel vendor` copies the versions
