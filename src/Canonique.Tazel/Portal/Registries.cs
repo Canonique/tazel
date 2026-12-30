@@ -51,7 +51,7 @@ internal sealed class Registries : IDisposable
 
     /// <summary>
     /// The registries of the module at <paramref name="moduleRoot"/>: its <c>tazel_registries.txt</c>, the user's, or
-    /// the built-in <c>portal-registry</c>, whose address <c>TAZEL_PORTAL_REGISTRY_URL</c> may replace, and before them
+    /// the built-in <c>portal-registry</c>, and before them
     /// what <paramref name="vendor"/> holds. One behind HTTPS keeps its indexes and manifests in
     /// <c>$TAZEL_HOME/Cache/registries/&lt;key&gt;/</c> and sends the token of <c>TAZEL_REGISTRY_&lt;NAME&gt;_TOKEN</c> when it is set.
     /// </summary>
@@ -217,8 +217,26 @@ internal sealed class Registries : IDisposable
         ? group.StartsWith(pattern[..^2], StringComparison.Ordinal) && (group.Length == pattern.Length - 2 || group[pattern.Length - 2] == '.')
         : group == pattern;
 
+    private static readonly AsyncLocal<Uri?> PortalTestOverride = new();
+
+    /// <summary>
+    /// Test-only hook redirecting the built-in <c>portal-registry</c> to a local loopback server without exposing an
+    /// environment-variable override to production builds.
+    /// </summary>
+    internal static IDisposable OverridePortalForTests(string address)
+    {
+        var previous = PortalTestOverride.Value;
+        PortalTestOverride.Value = new Uri(address.TrimEnd('/'));
+        return new PortalOverrideScope(previous);
+    }
+
+    private sealed class PortalOverrideScope(Uri? previous) : IDisposable
+    {
+        public void Dispose() => PortalTestOverride.Value = previous;
+    }
+
     private static IReadOnlyList<Uri> MirrorsOf(RegistryEntry entry) =>
-        entry.IsBuiltIn && Environment.GetEnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL") is { Length: > 0 } set
-            ? [new Uri(set.TrimEnd('/'))]
+        entry.IsBuiltIn && PortalTestOverride.Value is { } testUri
+            ? [testUri]
             : entry.Mirrors;
 }
