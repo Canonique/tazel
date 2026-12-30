@@ -55,8 +55,10 @@ internal static partial class DaemonPeerCredentials
     {
         var cred = default(LinuxUCred);
         var len = (uint)Marshal.SizeOf<LinuxUCred>();
-        return GetSockOptLinux(fd, LinuxSolSocket, LinuxSoPeerCred, ref cred, ref len) == 0 && cred.Uid == myUid;
+        return IsUidMatch(GetSockOptLinux(fd, LinuxSolSocket, LinuxSoPeerCred, ref cred, ref len), cred.Uid, myUid);
     }
+
+    internal static bool IsUidMatch(int rc, uint peerUid, uint myUid) => rc == 0 && peerUid == myUid;
 
     [ExcludeFromCodeCoverage(Justification = "macOS/FreeBSD getpeereid P/Invoke; verified by nightly macOS CI.")]
     private static bool CheckOtherUnixPeerUid(int fd, uint myUid) =>

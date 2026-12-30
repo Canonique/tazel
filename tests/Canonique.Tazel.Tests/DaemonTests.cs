@@ -326,7 +326,10 @@ public sealed class DaemonTests
         Assert.False(string.IsNullOrWhiteSpace(DaemonPeerCredentials.CurrentUserTag()));
         Assert.Equal("user", DaemonPeerCredentials.SanitizeUserTag(null));
         Assert.Equal("user", DaemonPeerCredentials.SanitizeUserTag("   "));
-        Assert.Equal("alice_01-bob", DaemonPeerCredentials.SanitizeUserTag("alice 01-bob"));
+        Assert.Equal("alice_01-bob_c", DaemonPeerCredentials.SanitizeUserTag("alice_01-bob c"));
+        Assert.True(DaemonPeerCredentials.IsUidMatch(0, 1000, 1000));
+        Assert.False(DaemonPeerCredentials.IsUidMatch(0, 1000, 2000));
+        Assert.False(DaemonPeerCredentials.IsUidMatch(-1, 1000, 1000));
 
         var fallbackDir = DaemonConfig.ResolveDirectory(null, null, "");
         Assert.Contains($"tazel-daemon-{DaemonPeerCredentials.CurrentUserTag()}", fallbackDir, StringComparison.Ordinal);

@@ -130,6 +130,11 @@ internal sealed partial class DaemonServer
     /// </summary>
     internal static void NotifyAccepted() => AcceptedCallback.Value?.Invoke();
 
+    private static readonly HashSet<string> ValueFlagNames = new(StringComparer.Ordinal)
+    {
+        "--color", "--progress", "--message-format", "--message-language", "--dotnet-settings", "-o", "--output",
+    };
+
     /// <summary>
     /// Returns true when the command verb (first non-option argument before <c>--</c>) is <c>query</c>,
     /// rather than a target label such as <c>tazel build //pkg:query</c>.
@@ -152,9 +157,7 @@ internal sealed partial class DaemonServer
 
             if (arg.StartsWith('-'))
             {
-                if (!arg.Contains('=', StringComparison.Ordinal) &&
-                    !arg.Contains(':', StringComparison.Ordinal) &&
-                    arg is "--color" or "--progress" or "--message-format" or "--message-language" or "--dotnet-settings" or "-o" or "--output")
+                if (ValueFlagNames.Contains(arg))
                 {
                     skipNext = true;
                 }
