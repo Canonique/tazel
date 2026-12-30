@@ -41,13 +41,13 @@ public sealed class ModulesCommandsTests
         Assert.True(build.Flags.Locked);
         Assert.True(build.Flags.Offline);
 
-        var graph = (ModulesCommand)CommandLine.Parse(["modules", "graph", "-d", "-i", "com.acme:core", "--depth", "2"]);
+        var graph = (ModulesCommand)CommandLine.Parse(["mod", "graph", "-d", "-i", "com.acme:core", "--depth", "2"]);
         Assert.Equal(ModulesAction.Graph, graph.Action);
         Assert.True(graph.Duplicates);
         Assert.Equal("com.acme:core", graph.Invert);
         Assert.Equal(2, graph.Depth);
 
-        var diff = (ModulesCommand)CommandLine.Parse(["modules", "diff", "a.sqlite3", "b.sqlite3", "--format", "markdown"]);
+        var diff = (ModulesCommand)CommandLine.Parse(["mod", "diff", "a.sqlite3", "b.sqlite3", "--format", "markdown"]);
         Assert.Equal(ModulesAction.Diff, diff.Action);
         Assert.Equal(ModulesFormat.Markdown, diff.Format);
 
@@ -67,29 +67,29 @@ public sealed class ModulesCommandsTests
                 module = Module.Define(new() { Group = "com.example", Name = "app", Version = "1.0.0", License = "MIT" });
                 """);
 
-            var (resolveCode, _) = Run(dir, "modules", "resolve");
+            var (resolveCode, _) = Run(dir, "mod", "resolve");
             Assert.Equal(0, resolveCode);
             Assert.True(File.Exists(Path.Combine(dir, Lockfile.FileName)));
 
-            var (verifyCode, _) = Run(dir, "modules", "verify");
+            var (verifyCode, _) = Run(dir, "mod", "verify");
             Assert.Equal(0, verifyCode);
 
-            var (exportStdCode, exportJson) = Run(dir, "modules", "export", "--path", "-");
+            var (exportStdCode, exportJson) = Run(dir, "mod", "export", "--path", "-");
             Assert.Equal(0, exportStdCode);
             Assert.Contains("\"rootGroup\": \"com.example\"", exportJson, StringComparison.Ordinal);
 
-            var (exportFileCode, _) = Run(dir, "modules", "export");
+            var (exportFileCode, _) = Run(dir, "mod", "export");
             Assert.Equal(0, exportFileCode);
             Assert.True(File.Exists(Path.Combine(dir, "LOCK.dump.json")));
 
-            var (missingDirCode, _) = Run(dir, "modules", "export", "--path", "no-such-dir/out.json");
+            var (missingDirCode, _) = Run(dir, "mod", "export", "--path", "no-such-dir/out.json");
             Assert.Equal(1, missingDirCode);
 
-            var (graphCode, graphOut) = Run(dir, "modules", "graph", "--depth", "1");
+            var (graphCode, graphOut) = Run(dir, "mod", "graph", "--depth", "1");
             Assert.Equal(0, graphCode);
             Assert.Contains("com.example:app@1.0.0", graphOut, StringComparison.Ordinal);
 
-            var (depsCode, depsOut) = Run(dir, "modules", "deps", "com.example:app");
+            var (depsCode, depsOut) = Run(dir, "mod", "deps", "com.example:app");
             Assert.Equal(0, depsCode);
             Assert.Contains("com.example:app: (none)", depsOut, StringComparison.Ordinal);
 
@@ -130,18 +130,18 @@ public sealed class ModulesCommandsTests
             Lockfile.Write(pathB, docB);
             Lockfile.Write(rootLock, docA);
 
-            var (sameCode, _) = Run(dir, "modules", "diff", pathA, rootLock);
+            var (sameCode, _) = Run(dir, "mod", "diff", pathA, rootLock);
             Assert.Equal(0, sameCode);
 
-            var (shaDiffCode, shaDiffOut) = Run(dir, "modules", "diff", pathA, pathB);
+            var (shaDiffCode, shaDiffOut) = Run(dir, "mod", "diff", pathA, pathB);
             Assert.Equal(1, shaDiffCode);
             Assert.Contains("SHA-256", shaDiffOut, StringComparison.Ordinal);
 
-            var (mdCode, mdOut) = Run(dir, "modules", "diff", pathA, pathB, "--format", "markdown");
+            var (mdCode, mdOut) = Run(dir, "mod", "diff", pathA, pathB, "--format", "markdown");
             Assert.Equal(1, mdCode);
             Assert.Contains("| changed | `com.acme:core` |", mdOut, StringComparison.Ordinal);
 
-            var (explainCode, explainOut) = Run(dir, "modules", "explain", "com.acme:core");
+            var (explainCode, explainOut) = Run(dir, "mod", "explain", "com.acme:core");
             Assert.Equal(0, explainCode);
             Assert.Contains("com.example:app -> com.acme:core", explainOut, StringComparison.Ordinal);
         }
@@ -177,7 +177,7 @@ public sealed class ModulesCommandsTests
             Lockfile.Write(oursPath, oursDoc);
             Lockfile.Write(theirsPath, theirsDoc);
 
-            var (mergeCode, _) = Run(dir, "modules", "merge", basePath, oursPath, theirsPath);
+            var (mergeCode, _) = Run(dir, "mod", "merge", basePath, oursPath, theirsPath);
             Assert.Equal(0, mergeCode);
 
             var merged = Lockfile.Read(oursPath);
@@ -191,7 +191,7 @@ public sealed class ModulesCommandsTests
                 [new LockEdge("com.example", "app", "com.acme", "a", "2.0.0")]);
             Lockfile.Write(oursPath, oursDoc);
             Lockfile.Write(theirsPath, raisedTheirs);
-            (mergeCode, _) = Run(dir, "modules", "merge", basePath, oursPath, theirsPath);
+            (mergeCode, _) = Run(dir, "mod", "merge", basePath, oursPath, theirsPath);
             Assert.Equal(0, mergeCode);
             var raised = Lockfile.Read(oursPath);
             Assert.Equal("2.0.0", Assert.Single(raised.Modules).Version);
@@ -208,7 +208,7 @@ public sealed class ModulesCommandsTests
             Lockfile.Write(theirsPath, conflictTheirs);
             var originalBytes = File.ReadAllBytes(oursPath);
 
-            var (conflictCode, _) = Run(dir, "modules", "merge", basePath, oursPath, theirsPath);
+            var (conflictCode, _) = Run(dir, "mod", "merge", basePath, oursPath, theirsPath);
             Assert.Equal(1, conflictCode);
             Assert.Equal(originalBytes, File.ReadAllBytes(oursPath));
 
@@ -217,7 +217,7 @@ public sealed class ModulesCommandsTests
             Lockfile.Write(oursPath, oursDoc);
             Lockfile.Write(theirsPath, aliasTheirs);
             originalBytes = File.ReadAllBytes(oursPath);
-            var (aliasCode, aliasOutput) = Run(dir, "modules", "merge", basePath, oursPath, theirsPath);
+            var (aliasCode, aliasOutput) = Run(dir, "mod", "merge", basePath, oursPath, theirsPath);
             Assert.Equal(1, aliasCode);
             Assert.Contains("differently", aliasOutput, StringComparison.Ordinal);
             Assert.Equal(originalBytes, File.ReadAllBytes(oursPath));
@@ -248,7 +248,7 @@ public sealed class ModulesCommandsTests
                 var refs = new[] { "@zeta//:lib", "@alpha//:lib" };
                 """);
 
-            var (code, output) = Run(dir, "modules", "tidy");
+            var (code, output) = Run(dir, "mod", "tidy");
             Assert.Equal(0, code);
             Assert.Contains("1 unused dependency removed", output, StringComparison.Ordinal);
 
@@ -283,7 +283,7 @@ public sealed class ModulesCommandsTests
         foreach (var shell in Enum.GetValues<ShellKind>())
         {
             var script = ShellCompletion.Generate(shell);
-            Assert.Contains("modules", script, StringComparison.Ordinal);
+            Assert.Contains("mod", script, StringComparison.Ordinal);
             Assert.Contains("update", script, StringComparison.Ordinal);
         }
     }
@@ -300,36 +300,36 @@ public sealed class ModulesCommandsTests
                 """;
             File.WriteAllText(Path.Combine(dir, "MODULE.csx"), Module);
 
-            var (code, output) = Run(dir, "modules", "verify");
+            var (code, output) = Run(dir, "mod", "verify");
             Assert.Equal(1, code);
             Assert.Contains("LOCK.sqlite3 not found", output, StringComparison.Ordinal);
             Assert.Contains("run 'tazel modules resolve' to generate it", output, StringComparison.Ordinal);
 
-            (code, output) = Run(dir, "modules", "graph", "--locked");
+            (code, output) = Run(dir, "mod", "graph", "--locked");
             Assert.Equal(1, code);
             Assert.Contains("run 'tazel modules resolve' first", output, StringComparison.Ordinal);
             Assert.False(File.Exists(Path.Combine(dir, Lockfile.FileName)));
 
             // Without --locked, a command that inspects the lock resolves it first.
-            (code, output) = Run(dir, "modules", "graph");
+            (code, output) = Run(dir, "mod", "graph");
             Assert.True(code == 0, output);
             Assert.True(File.Exists(Path.Combine(dir, Lockfile.FileName)));
 
-            (code, output) = Run(dir, "modules", "diff", "other.sqlite3");
+            (code, output) = Run(dir, "mod", "diff", "other.sqlite3");
             Assert.Equal(1, code);
             Assert.Contains($"lockfile not found: '{Path.Combine(dir, "other.sqlite3")}'", output, StringComparison.Ordinal);
 
-            (code, output) = Run(dir, "modules", "diff", Lockfile.FileName, "other.sqlite3");
+            (code, output) = Run(dir, "mod", "diff", Lockfile.FileName, "other.sqlite3");
             Assert.Equal(1, code);
             Assert.Contains($"lockfile not found: '{Path.Combine(dir, "other.sqlite3")}'", output, StringComparison.Ordinal);
 
             File.WriteAllText(Path.Combine(dir, "MODULE.csx"), Module +
                 "\ndependencies = Dependencies.Define(Module.From(new() { Group = \"com.example\", Name = \"absent-from-every-cache\", Version = \"1.0.0\" }));\n");
-            (code, output) = Run(dir, "modules", "verify");
+            (code, output) = Run(dir, "mod", "verify");
             Assert.Equal(1, code);
             Assert.Contains("com.example:absent-from-every-cache", output, StringComparison.Ordinal);
 
-            (code, output) = Run(dir, "modules", "resolve", "--offline");
+            (code, output) = Run(dir, "mod", "resolve", "--offline");
             Assert.Equal(1, code);
             Assert.Contains("absent-from-every-cache", output, StringComparison.Ordinal);
             Assert.Contains("offline", output, StringComparison.Ordinal);

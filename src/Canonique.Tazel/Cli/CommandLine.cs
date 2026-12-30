@@ -24,12 +24,12 @@ internal static class CommandLine
 {
     /// <summary>The commands, as <c>tazel help</c> lists them.</summary>
     public static IReadOnlyList<string> Commands { get; } =
-        ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "modules", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "custom", "exec",
-            "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "options", "custom-cmds", "envs", "tool", "ignore", "registries", "toolchain", "ferme", "plugins", "login", "logout", "doc", "machine-readable"];
+        ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "mod", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "custom", "exec",
+            "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "options", "custom-cmds", "envs", "tool", "ignore", "registries", "toolchain", "ferme", "plugin", "login", "logout", "doc", "machine-readable"];
 
     private static readonly string[] Building = ["build", "run", "test", "coverage", "dist", "cquery", "aquery", "ide"];
     private static readonly string[] BuildSettingsScoped = [.. Building, "toolchain"];
-    private static readonly string[] LockScoped = ["build", "run", "test", "coverage", "dist", "fetch", "modules", "update"];
+    private static readonly string[] LockScoped = ["build", "run", "test", "coverage", "dist", "fetch", "mod", "update"];
 
     private static readonly OptionSpec[] Options =
     [
@@ -55,11 +55,12 @@ internal static class CommandLine
         new("sign", OptionKind.Value, null, "dist"),
         new("remote", OptionKind.Flag, null, "cache"),
         new("dry-run", OptionKind.Flag, null, "clean", "trash"),
-        new("allow-programs", OptionKind.Flag, null, "plugins"),
-        new("api", OptionKind.Value, null, "login", "logout", "plugins"),
-        new("reason", OptionKind.Value, null, "plugins"),
-        new("manifest", OptionKind.Value, null, "plugins"),
-        new("sbom", OptionKind.Value, null, "plugins"),
+        new("allow-programs", OptionKind.Flag, null, "plugin"),
+        new("api", OptionKind.Value, null, "login", "logout", "plugin"),
+        new("reason", OptionKind.Value, null, "plugin"),
+        new("manifest", OptionKind.Value, null, "plugin"),
+        new("sbom", OptionKind.Value, null, "plugin"),
+        new("from", OptionKind.Value, null, "ignore"),
         new("older-than", OptionKind.Value, null, "trash"),
         new("options-file", OptionKind.Value, null, "ferme"),
         .. FermeOptionsFile.Server.Names.Union(FermeOptionsFile.Worker.Names, StringComparer.Ordinal)
@@ -132,12 +133,12 @@ internal static class CommandLine
         new("locked", OptionKind.Flag, null, LockScoped),
         new("frozen", OptionKind.Flag, null, LockScoped),
         new("offline", OptionKind.Flag, null, LockScoped),
-        new("all-features", OptionKind.Flag, null, "modules"),
-        new("duplicates", OptionKind.Flag, null, "modules"),
-        new("invert", OptionKind.Value, null, "modules"),
-        new("depth", OptionKind.Value, null, "modules"),
-        new("path", OptionKind.Value, null, "modules"),
-        new("format", OptionKind.Value, ["text", "markdown", "proto", "json"], "modules", "machine-readable"),
+        new("all-features", OptionKind.Flag, null, "mod"),
+        new("duplicates", OptionKind.Flag, null, "mod"),
+        new("invert", OptionKind.Value, null, "mod"),
+        new("depth", OptionKind.Value, null, "mod"),
+        new("path", OptionKind.Value, null, "mod"),
+        new("format", OptionKind.Value, ["text", "markdown", "proto", "json"], "mod", "machine-readable"),
         new("feature", OptionKind.List, null, Building),
         new("nofeature", OptionKind.List, null, Building),
         new("compiler-options", OptionKind.List, null, Building),
@@ -170,12 +171,21 @@ internal static class CommandLine
     /// <summary>The former names of options that still work with a warning, each with its new name.</summary>
     internal static IReadOnlyDictionary<string, string> RenamedOptions => Renamed;
 
+    /// <summary>The former names of commands that still work with a warning until 1.0.0, each with its new name.</summary>
+    internal static IReadOnlyDictionary<string, string> RenamedCommandNames => RenamedCommands;
+
     private static readonly Dictionary<string, string> Renamed = new(StringComparer.Ordinal)
     {
         ["no-cache"] = "nocache",
         ["no-remote"] = "noremote",
         ["no-feature"] = "nofeature",
         ["remote-download"] = "remote-download-outputs",
+    };
+
+    private static readonly Dictionary<string, string> RenamedCommands = new(StringComparer.Ordinal)
+    {
+        ["modules"] = "mod",
+        ["plugins"] = "plugin",
     };
 
     /// <summary>Reads <paramref name="arguments"/>.</summary>
@@ -198,17 +208,28 @@ internal static class CommandLine
                 }
             })
             .ToList();
-        var warnings = scanned.Seen.Select(entry => entry.Written)
+        var warnings = new List<string>();
+        if (scanned.WrittenCommand is { } oldCommand)
+        {
+            warnings.Add($"tazel {oldCommand} is deprecated and is removed in Tazel 1.0.0; use tazel {scanned.Command}");
+        }
+
+        warnings.AddRange(scanned.Seen.Select(entry => entry.Written)
             .Where(written => written.StartsWith("--", StringComparison.Ordinal) && Renamed.ContainsKey(written[2..]))
             .Distinct(StringComparer.Ordinal)
-            .Select(written => $"{written} is deprecated and is removed in Tazel 1.0.0; use --{Renamed[written[2..]]}")
-            .ToList();
+            .Select(written => $"{written} is deprecated and is removed in Tazel 1.0.0; use --{Renamed[written[2..]]}"));
         var skipped = (scanned.Has("nouser-options") ? Dsl.Options.SkippedOptions.User : Dsl.Options.SkippedOptions.None) |
                       (scanned.Has("noproject-options") ? Dsl.Options.SkippedOptions.Project : Dsl.Options.SkippedOptions.None) |
                       (scanned.Has("nooptions") ? Dsl.Options.SkippedOptions.All : Dsl.Options.SkippedOptions.None);
+        var built = Make(scanned);
+        if (built.Warnings.Count > 0)
+        {
+            warnings.AddRange(built.Warnings);
+        }
+
         return warnings.Count == 0
-            ? Make(scanned) with { DotnetSettings = settings, SkippedOptions = skipped }
-            : Make(scanned) with { DotnetSettings = settings, SkippedOptions = skipped, Warnings = warnings };
+            ? built with { DotnetSettings = settings, SkippedOptions = skipped }
+            : built with { DotnetSettings = settings, SkippedOptions = skipped, Warnings = warnings };
     }
 
     private static Command Make(ScannedCommand scanned)
@@ -233,10 +254,10 @@ internal static class CommandLine
             return new HelpCommand(output, command);
         }
 
-        var allowsDashFile = command == "plugins" && scanned.Positional is ["push"];
+        var allowsDashFile = command == "plugin" && scanned.Positional is ["push"];
         if (scanned.AfterDashes.Count > 0 && command is not ("run" or "exec") && !allowsDashFile)
         {
-            throw new CommandLineException($"tazel {command} takes nothing after --; only tazel run, tazel exec, and tazel plugins push accept arguments after --");
+            throw new CommandLineException($"tazel {command} takes nothing after --; only tazel run, tazel exec, and tazel plugin push accept arguments after --");
         }
 
         return CommandMakers.Build(scanned, output);
@@ -348,6 +369,7 @@ internal static class CommandLine
     private static ScannedCommand Scan(IReadOnlyList<string> arguments)
     {
         string? command = null;
+        string? writtenCommand = null;
         var positional = new List<string>();
         var afterDashes = new List<string>();
         var seen = new List<(OptionSpec Option, List<string> Values, string Written)>();
@@ -373,7 +395,19 @@ internal static class CommandLine
             }
             else if (command is null)
             {
-                command = Commands.Contains(argument, StringComparer.Ordinal) ? argument : throw UnknownCommand(argument);
+                if (Commands.Contains(argument, StringComparer.Ordinal))
+                {
+                    command = argument;
+                }
+                else if (RenamedCommands.TryGetValue(argument, out var renamed))
+                {
+                    command = renamed;
+                    writtenCommand = argument;
+                }
+                else
+                {
+                    throw UnknownCommand(argument);
+                }
             }
             else
             {
@@ -381,7 +415,7 @@ internal static class CommandLine
             }
         }
 
-        return new ScannedCommand(command ?? "help", positional, afterDashes, seen, buildSettings);
+        return new ScannedCommand(command ?? "help", positional, afterDashes, seen, buildSettings, writtenCommand);
     }
 
     /// <summary>Splits a list at commas; <c>\,</c> is a comma of a value.</summary>

@@ -183,9 +183,18 @@ public sealed class CliCommandMakersBranchCoverageTests
         Assert.Contains("tazel options takes", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["options", "zzzz"])).Message, StringComparison.Ordinal);
 
         Assert.Equal("validate", Assert.IsType<IgnoreCommand>(CommandLine.Parse(["ignore", "validate"])).Action);
-        Assert.Equal("create-from", Assert.IsType<IgnoreCommand>(CommandLine.Parse(["ignore", "create-from", ".gitignore"])).Action);
+        Assert.Equal(".tazelignore", Assert.IsType<IgnoreCommand>(CommandLine.Parse(["ignore", "validate", ".tazelignore"])).Argument);
+        Assert.Equal("why", Assert.IsType<IgnoreCommand>(CommandLine.Parse(["ignore", "why", "build/app.o"])).Action);
+        Assert.Equal("new", Assert.IsType<IgnoreCommand>(CommandLine.Parse(["ignore", "new", "--from=.gitignore"])).Action);
+        Assert.Equal("new", Assert.IsType<IgnoreCommand>(CommandLine.Parse(["ignore", "create-from", ".gitignore"])).Action);
         Assert.Equal("add", Assert.IsType<IgnoreCommand>(CommandLine.Parse(["ignore", "add", "*.o"])).Action);
+        Assert.Equal("delete", Assert.IsType<IgnoreCommand>(CommandLine.Parse(["ignore", "delete", "*.o"])).Action);
         Assert.Equal("delete", Assert.IsType<IgnoreCommand>(CommandLine.Parse(["ignore", "del", "*.o"])).Action);
+        Assert.Contains("requires --from", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ignore", "new"])).Message, StringComparison.Ordinal);
+        Assert.Contains("--from is an option of tazel ignore new", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ignore", "new", "--from=.gitignore", "extra"])).Message, StringComparison.Ordinal);
+        Assert.Contains("--from is an option of tazel ignore new", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ignore", "validate", "--from=.gitignore"])).Message, StringComparison.Ordinal);
+        Assert.Contains("tazel ignore takes", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ignore", "validate", "a", "b"])).Message, StringComparison.Ordinal);
+        Assert.Contains("takes one path", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ignore", "why"])).Message, StringComparison.Ordinal);
         Assert.Contains("takes one path", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ignore", "create-from"])).Message, StringComparison.Ordinal);
         Assert.Contains("takes one pattern", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ignore", "add"])).Message, StringComparison.Ordinal);
         Assert.Contains("did you mean validate?", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ignore", "validat"])).Message, StringComparison.Ordinal);
