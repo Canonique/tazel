@@ -107,7 +107,7 @@ public sealed class NetworkTests
             .Write("BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"app\", new() { Depends = [\"@base//:lib\"] });");
         using var home = new TemporaryModule();
         using var ownCache = new EnvironmentVariable("TAZEL_HOME", home.Root);
-        using var address = new EnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", portal.Address);
+        using var address = Portal.Registries.OverridePortalForTests(portal.Address);
 
         string[][] commands = [["fetch"], ["build"], ["test"], ["coverage"], ["dist", "//:app"], ["run", "//:app"], ["modules", "resolve"], ["update"]];
         foreach (var command in commands)
