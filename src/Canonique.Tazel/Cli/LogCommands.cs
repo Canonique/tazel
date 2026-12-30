@@ -171,10 +171,16 @@ internal sealed class LogCommands(Reporter reporter, string workingDirectory, Ve
         foreach (var entry in resolved.Entries)
         {
             var sanitized = entry.Address.IsFile ? entry.Address.LocalPath : SanitizeUri(entry.Address);
+            var mirrorNote = entry.Mirrors.Count > 1 ? $" (+{entry.Mirrors.Count - 1} mirrors)" : string.Empty;
             var tag = entry.IsBuiltIn ? " (built-in)" : string.Empty;
             var when = !entry.Enabled ? "off" : entry.Priority == 0 ? "only by name" : $"priority {entry.Priority}";
-            reporter.Plain($"{entry.Name}{tag}  {sanitized}  {when}");
-            if (entry.Address.IsFile && !entry.IsRelative && resolved.Source is { } source && File.Exists(Path.Combine(Path.GetDirectoryName(source)!, ModuleFiles.ModuleFile)))
+            reporter.Plain($"{entry.Name}{tag}  {sanitized}{mirrorNote}  {when}");
+            if (!string.IsNullOrWhiteSpace(entry.Doc) && !entry.IsBuiltIn)
+            {
+                reporter.Plain($"  {entry.Doc}");
+            }
+
+            if (entry.HasAbsoluteLocalMirror && resolved.Source is { } source && File.Exists(Path.Combine(Path.GetDirectoryName(source)!, ModuleFiles.ModuleFile)))
             {
                 reporter.Plain("  this path is on this computer only; a path from the module, such as ../registry, is right on others too");
             }

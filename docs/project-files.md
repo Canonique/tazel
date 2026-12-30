@@ -64,7 +64,7 @@ toolchains = Toolchains.Define("//toolchains:clang");
 - `TazelVersion` has `Exactly`, `AtLeast`, `GreaterThan`, `AtMost`, `LessThan` and `Between`, which includes both
   ends. A Tazel outside the range stops with the range and its own version.
 - A dependency is a `LocalModule` or, with `Module.From`, a module of a registry such as Tazel Portal Modules
-  ([Commands](commands.md#tazel-portal-modules)). Tazel checks its archive against the SHA-256 and unpacks it once below
+  ([Commands](commands.md#tazel-portal-registry)). Tazel checks its archive against the SHA-256 and unpacks it once below
   `.tazel/`. Its public targets are `@name//dir:x`.
 - `plugins` loads local plugin archives ([Plugins](plugins.md)).
 - `Cache.Remote` is a remote cache, with its `PublicKey` and `SigningKey` ([Remote cache](remote-cache.md)).

@@ -18,7 +18,7 @@ public sealed class Z3ResolverTests
         string group, string module, string version,
         IReadOnlyList<LockEdge>? deps = null, bool yanked = false) =>
         new(group, module, NuGetVersion.Parse(version), yanked, deps ?? [],
-            "registry", "portal-modules", $"sha-{module}-{version}", $"msha-{module}-{version}", null);
+            "registry", "portal-registry", $"sha-{module}-{version}", $"msha-{module}-{version}", null);
 
     [Fact]
     public void ResolvesDiamondDeterministicallyRegardlessOfRequestOrder()
@@ -45,8 +45,8 @@ public sealed class Z3ResolverTests
             ],
         };
 
-        var reqA = new LockRequest("com.a", "a", "1.0.0", null, "portal-modules");
-        var reqB = new LockRequest("com.b", "b", "1.0.0", null, "portal-modules");
+        var reqA = new LockRequest("com.a", "a", "1.0.0", null, "portal-registry");
+        var reqB = new LockRequest("com.b", "b", "1.0.0", null, "portal-registry");
 
         var doc1 = Z3ModuleResolver.Resolve("0.5.0", "com.root", "app", "0.1.0", [reqA, reqB], catalog);
         var doc2 = Z3ModuleResolver.Resolve("0.5.0", "com.root", "app", "0.1.0", [reqB, reqA], catalog);
@@ -69,7 +69,7 @@ public sealed class Z3ResolverTests
             ],
         };
 
-        var req = new LockRequest("com.a", "lib", "[1.0.0, 2.0.0)", null, "portal-modules");
+        var req = new LockRequest("com.a", "lib", "[1.0.0, 2.0.0)", null, "portal-registry");
         var fresh = Z3ModuleResolver.Resolve("0.5.0", "com.root", "app", "0.1.0", [req], catalog);
         Assert.Single(fresh.Modules);
         Assert.Equal("1.0.0", fresh.Modules[0].Version);
@@ -89,7 +89,7 @@ public sealed class Z3ResolverTests
             ["com.b:b"] = [Cand("com.b", "b", "1.0.0", [new LockEdge("com.b", "b", "com.a", "a", "1.0.0")])],
         };
 
-        var req = new LockRequest("com.a", "a", "1.0.0", null, "portal-modules");
+        var req = new LockRequest("com.a", "a", "1.0.0", null, "portal-registry");
         var ex = Assert.Throws<ResolutionException>(() =>
             Z3ModuleResolver.Resolve("0.5.0", "com.root", "app", "0.1.0", [req], catalog));
         Assert.Contains("cycle", ex.Message, StringComparison.OrdinalIgnoreCase);
@@ -108,9 +108,9 @@ public sealed class Z3ResolverTests
 
         var requests = new[]
         {
-            new LockRequest("com.a", "a", "1.0.0", null, "portal-modules"),
-            new LockRequest("com.b", "b", "1.0.0", null, "portal-modules"),
-            new LockRequest("com.ok", "ok", "1.0.0", null, "portal-modules"),
+            new LockRequest("com.a", "a", "1.0.0", null, "portal-registry"),
+            new LockRequest("com.b", "b", "1.0.0", null, "portal-registry"),
+            new LockRequest("com.ok", "ok", "1.0.0", null, "portal-registry"),
         };
 
         var ex = Assert.Throws<ResolutionException>(() =>
@@ -157,11 +157,11 @@ public sealed class Z3ResolverTests
             ["com.c:c"] = [Cand("com.c", "c", "1.1.0"), Cand("com.c", "c", "1.2.0"), Cand("com.c", "c", "1.4.0"), Cand("com.c", "c", "2.0.0")],
         };
         var doc = Z3ModuleResolver.Resolve("0.6.0", "com.root", "app", "0.1.0",
-            [new LockRequest("com.a", "a", "1.0.0", null, "portal-modules")], catalog);
+            [new LockRequest("com.a", "a", "1.0.0", null, "portal-registry")], catalog);
         Assert.Equal("2.0.0", doc.Modules.Single(m => m.Key == "com.c:c").Version);
 
         var floating = Z3ModuleResolver.Resolve("0.6.0", "com.root", "app", "0.1.0",
-            [new LockRequest("com.a", "a", "1.0.0", null, "portal-modules"), new LockRequest("com.c", "c", "1.*", null, "portal-modules")],
+            [new LockRequest("com.a", "a", "1.0.0", null, "portal-registry"), new LockRequest("com.c", "c", "1.*", null, "portal-registry")],
             catalog);
         Assert.Equal("1.4.0", floating.Modules.Single(m => m.Key == "com.c:c").Version);
     }

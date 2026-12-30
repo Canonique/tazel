@@ -41,7 +41,7 @@ public static class Program
             "depfile" => text => Depfiles.Inputs(text),
             "command-line" => text => Refused<CommandLineException>(() => CommandLine.Parse(text.Split('\n'))),
             "license" => text => Refused<Project.LicenseException>(() => Project.SpdxLicenses.Check(text, "MODULE.csx")),
-            "registries" => text => Refused<CustomCommandsException>(() => Dsl.Registries.TazelRegistriesFile.Parse(text)),
+            "registries" => text => Refused<CustomCommandsException>(() => Dsl.Registries.TazelRegistriesFile.Parse(text, "fuzz.txt", _ => null)),
             "ini" => text => Refused<IniException>(() => IniParser.Parse(text, "fuzz.txt")),
             _ => throw new ArgumentException($"the targets are {string.Join(", ", Targets)}", nameof(arguments)),
         };

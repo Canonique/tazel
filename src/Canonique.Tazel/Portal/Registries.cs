@@ -41,7 +41,7 @@ internal sealed class Registries : IDisposable
 
     /// <summary>Registries made of <paramref name="clients"/>, asked in that order; for tests.</summary>
     internal static Registries Of(params RegistryClient[] clients) => Of(
-        [.. clients.Select((client, at) => new RegistrySource(new RegistryEntry(100 - at, client.Name, client.Address, IsBuiltIn: false, Line: 0), client))]);
+        [.. clients.Select((client, at) => new RegistrySource(new RegistryEntry(100 - at, client.Name, [client.Address], IsBuiltIn: false, Line: 0), client))]);
 
     /// <summary>Registries made of <paramref name="sources"/>, which stand in the order they are asked in; for tests.</summary>
     internal static Registries Of(params RegistrySource[] sources) => new([.. sources], null);
@@ -51,7 +51,7 @@ internal sealed class Registries : IDisposable
 
     /// <summary>
     /// The registries of the module at <paramref name="moduleRoot"/>: its <c>tazel_registries.txt</c>, the user's, or
-    /// the built-in <c>portal-modules</c>, whose address <c>TAZEL_PORTAL_MODULES_URL</c> may replace, and before them
+    /// the built-in <c>portal-registry</c>, whose address <c>TAZEL_PORTAL_REGISTRY_URL</c> may replace, and before them
     /// what <paramref name="vendor"/> holds. One behind HTTPS keeps its indexes and manifests in
     /// <c>$TAZEL_HOME/Cache/registries/&lt;key&gt;/</c> and sends the token of <c>TAZEL_REGISTRY_&lt;NAME&gt;_TOKEN</c> when it is set.
     /// </summary>
@@ -71,12 +71,15 @@ internal sealed class Registries : IDisposable
 
         var sources = TazelRegistriesFile.Load(moduleRoot).Entries.Select(entry =>
         {
-            var address = AddressOf(entry);
-            IRegistryFiles files = address.IsFile
+            var mirrors = MirrorsOf(entry);
+            var token = entry.TokenEnvironmentVariable is { } variable ? Environment.GetEnvironmentVariable(variable) : null;
+            IRegistryFiles BuildMirror(Uri address) => address.IsFile
                 ? new DirectoryRegistryFiles(entry.Name, address.LocalPath)
-                : new HttpRegistryFiles(entry.Name, address,
-                    token: entry.TokenEnvironmentVariable is { } variable ? Environment.GetEnvironmentVariable(variable) : null);
-            return new RegistrySource(entry, new RegistryClient(entry.Name, address, files, offline,
+                : new HttpRegistryFiles(entry.Name, address, token: token);
+            IRegistryFiles files = mirrors.Count == 1
+                ? BuildMirror(mirrors[0])
+                : new MirrorListRegistryFiles([.. mirrors.Select(BuildMirror)]);
+            return new RegistrySource(entry, new RegistryClient(entry.Name, mirrors[0], files, offline,
                 cacheRoot is null ? null : Path.Combine(cacheRoot, entry.CacheKey)));
         }).ToList();
         return new Registries(sources, vendor);
@@ -90,8 +93,22 @@ internal sealed class Registries : IDisposable
     }
 
     /// <summary>The registry named <paramref name="name"/> when it is on, or null.</summary>
-    public RegistryClient? Find(string? name) =>
-        name is null ? null : Clients.FirstOrDefault(client => client.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+    public RegistryClient? Find(string? name)
+    {
+        if (name is null)
+        {
+            return null;
+        }
+
+        var normalized = NormalizeLegacyName(name);
+        return Clients.FirstOrDefault(client => client.Name.Equals(normalized, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string NormalizeLegacyName(string name) =>
+        name.Equals("tazel-portal", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("portal", StringComparison.OrdinalIgnoreCase)
+            ? ModuleResolution.PortalRegistry
+            : name;
 
     /// <summary>
     /// The registry <paramref name="group"/>:<paramref name="module"/> was locked to, or the first one asked for it when the
@@ -104,7 +121,7 @@ internal sealed class Registries : IDisposable
     /// <summary>The names of the registries asked for a module of <paramref name="group"/> that names none.</summary>
     public string AskedFor(string group) => AskedOf(group) is { Count: > 0 } asked
         ? string.Join(", ", asked.Select(source => source.Client.Name))
-        : "none, since each has Priority=0 or Enabled=false";
+        : "none, since each has Priority=0 or Enabled=False";
 
     /// <summary>
     /// The index of <paramref name="group"/>:<paramref name="module"/> from <c>vendor/</c>, else from the first registry that
@@ -119,7 +136,8 @@ internal sealed class Registries : IDisposable
             : [Named(group, $"{group}:{module} asks for the registry {pinned}", pinned, "")];
         if (_vendor is not null && asked.Count > 0 && await _vendor.IndexAsync(group, module, cancel).ConfigureAwait(false) is var (vendored, _))
         {
-            return (vendored, asked.Find(client => client.Name.Equals(locked, StringComparison.OrdinalIgnoreCase)) ?? asked[0]);
+            var normalizedLocked = locked is null ? null : NormalizeLegacyName(locked);
+            return (vendored, asked.Find(client => client.Name.Equals(normalizedLocked, StringComparison.OrdinalIgnoreCase)) ?? asked[0]);
         }
 
         foreach (var client in asked)
@@ -168,9 +186,10 @@ internal sealed class Registries : IDisposable
     // The registry called name, which must be on and not leave out the group.
     private RegistryClient Named(string group, string says, string name, string hint)
     {
-        var client = Find(name) ?? throw new ProjectException(
-            _sources.Exists(source => source.Client.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-                ? $"{says}, which has Enabled=false in {TazelRegistriesFile.FileName}{hint}"
+        var normalized = NormalizeLegacyName(name);
+        var client = Find(normalized) ?? throw new ProjectException(
+            _sources.Exists(source => source.Client.Name.Equals(normalized, StringComparison.OrdinalIgnoreCase))
+                ? $"{says}, which has Enabled=False in {TazelRegistriesFile.FileName}{hint}"
                 : $"{says}, which {TazelRegistriesFile.FileName} does not name; it names {string.Join(", ", Clients.Select(other => other.Name))}{hint}");
         return OwnerOf(group) is { } owner && owner.Client != client
             ? throw new ProjectException($"{says}, but Groups in {TazelRegistriesFile.FileName} says that {group} comes from {owner.Client.Name} alone{hint}")
@@ -190,7 +209,7 @@ internal sealed class Registries : IDisposable
             .FirstOrDefault();
         return owner is not { Entry.Enabled: false }
             ? owner
-            : throw new ProjectException($"{group} comes from the registry {owner.Client.Name} alone, which has Enabled=false in " +
+            : throw new ProjectException($"{group} comes from the registry {owner.Client.Name} alone, which has Enabled=False in " +
                 TazelRegistriesFile.FileName);
     }
 
@@ -198,8 +217,8 @@ internal sealed class Registries : IDisposable
         ? group.StartsWith(pattern[..^2], StringComparison.Ordinal) && (group.Length == pattern.Length - 2 || group[pattern.Length - 2] == '.')
         : group == pattern;
 
-    private static Uri AddressOf(RegistryEntry entry) =>
-        entry.IsBuiltIn && Environment.GetEnvironmentVariable("TAZEL_PORTAL_MODULES_URL") is { Length: > 0 } set
-            ? new Uri(set.TrimEnd('/'))
-            : entry.Address;
+    private static IReadOnlyList<Uri> MirrorsOf(RegistryEntry entry) =>
+        entry.IsBuiltIn && Environment.GetEnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL") is { Length: > 0 } set
+            ? [new Uri(set.TrimEnd('/'))]
+            : entry.Mirrors;
 }
