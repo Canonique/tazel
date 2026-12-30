@@ -38,7 +38,11 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
 
         using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         listener.Bind(new UnixDomainSocketEndPoint(config.SocketPath));
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            DaemonPeerCredentials.RestrictToCurrentUserWindows(config.SocketPath);
+        }
+        else
         {
             File.SetUnixFileMode(config.SocketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
@@ -217,7 +221,11 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
             config.MaxHeapBytes);
         var json = JsonSerializer.Serialize(meta, MetadataJsonOptions);
         File.WriteAllText(config.MetadataPath, json);
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            DaemonPeerCredentials.RestrictToCurrentUserWindows(config.MetadataPath);
+        }
+        else
         {
             File.SetUnixFileMode(config.MetadataPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }

@@ -56,11 +56,15 @@ internal sealed record DaemonConfig(
             ParseHeapSize(Environment.GetEnvironmentVariable("TAZEL_DAEMON_MAX_HEAP")));
     }
 
-    /// <summary>Ensures the daemon directory exists with user-only (0700) permissions on Unix.</summary>
+    /// <summary>Ensures the daemon directory exists with user-only permissions (0700 on Unix, protected user-only DACL on Windows).</summary>
     public void EnsureDirectory()
     {
         Directory.CreateDirectory(DirectoryPath);
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            DaemonPeerCredentials.RestrictToCurrentUserWindows(DirectoryPath);
+        }
+        else
         {
             File.SetUnixFileMode(DirectoryPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }

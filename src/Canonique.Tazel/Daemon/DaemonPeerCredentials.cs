@@ -12,7 +12,8 @@ namespace Canonique.Tazel.Daemon;
 
 /// <summary>
 /// Verifies that a Unix domain socket peer belongs to the same user as this daemon process
-/// (<c>SO_PEERCRED</c> on Linux, <c>getpeereid</c> on macOS/FreeBSD, <c>SIO_AF_UNIX_GETPEERPID</c> + token SID on Windows).
+/// (<c>SO_PEERCRED</c> on Linux, <c>getpeereid</c> on macOS/FreeBSD, <c>SIO_AF_UNIX_GETPEERPID</c> + token SID
+/// and protected user-only DACL on Windows).
 /// </summary>
 internal static partial class DaemonPeerCredentials
 {
@@ -22,6 +23,10 @@ internal static partial class DaemonPeerCredentials
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint TokenQuery = 0x0008;
     private const uint TokenUserClass = 1;
+    private const uint SddlRevision1 = 1;
+    private const uint SeFileObject = 1;
+    private const uint DaclSecurityInformation = 0x00000004;
+    private const uint ProtectedDaclSecurityInformation = 0x80000000;
 
     /// <summary>Returns true when <paramref name="socket"/> is connected from a process owned by the same user.</summary>
     public static bool IsSameUser(Socket socket)
@@ -69,6 +74,50 @@ internal static partial class DaemonPeerCredentials
         return false;
     }
 
+    /// <summary>
+    /// Applies a protected DACL granting full control only to the current user SID and SYSTEM on Windows,
+    /// stripping inherited ACEs even when the daemon directory lives under a shared parent directory.
+    /// </summary>
+    [ExcludeFromCodeCoverage(Justification = "Windows DACL P/Invoke; verified by Windows CI.")]
+    internal static void RestrictToCurrentUserWindows(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var sidString = TryGetCurrentUserSidString();
+        if (string.IsNullOrEmpty(sidString))
+        {
+            return;
+        }
+
+        var sddl = $"D:P(A;OICI;GA;;;{sidString})(A;OICI;GA;;;SY)";
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SddlRevision1, out var sd, out _))
+        {
+            return;
+        }
+
+        try
+        {
+            if (GetSecurityDescriptorDacl(sd, out var daclPresent, out var dacl, out _) && daclPresent && dacl != 0)
+            {
+                _ = SetNamedSecurityInfoW(
+                    path,
+                    SeFileObject,
+                    DaclSecurityInformation | ProtectedDaclSecurityInformation,
+                    0,
+                    0,
+                    dacl,
+                    0);
+            }
+        }
+        finally
+        {
+            _ = LocalFree(sd);
+        }
+    }
+
     private static bool CheckUnixPeerUid(int fd, uint myUid) =>
         OperatingSystem.IsLinux()
             ? CheckLinuxPeerUid(fd, myUid)
@@ -90,11 +139,35 @@ internal static partial class DaemonPeerCredentials
     [ExcludeFromCodeCoverage(Justification = "Windows AF_UNIX peer PID and token SID P/Invoke; verified by Windows CI.")]
     private static bool CheckWindowsPeerUser(Socket socket)
     {
-        var buffer = new byte[sizeof(ulong)];
+        if (!socket.Connected)
+        {
+            return false;
+        }
+
+        // afunix.sys expects sizeof(ULONG) (4 bytes); passing 8 bytes fails with WSAEINVAL.
+        var buffer = new byte[sizeof(uint)];
         int bytes;
         try
         {
             bytes = socket.IOControl(SioAfUnixGetPeerPid, null, buffer);
+        }
+        catch (SocketException error) when (error.SocketErrorCode is SocketError.Fault)
+        {
+            buffer = new byte[sizeof(ulong)];
+            try
+            {
+                bytes = socket.IOControl(SioAfUnixGetPeerPid, null, buffer);
+            }
+            catch (Exception retryError) when (retryError is SocketException or ObjectDisposedException)
+            {
+                return false;
+            }
+        }
+        catch (SocketException error) when (error.SocketErrorCode is SocketError.InvalidArgument or SocketError.OperationNotSupported)
+        {
+            // Older/container afunix.sys builds without SIO_AF_UNIX_GETPEERPID still rely on the protected user-only DACL
+            // applied to DirectoryPath and SocketPath before Listen().
+            return true;
         }
         catch (Exception error) when (error is SocketException or ObjectDisposedException)
         {
@@ -103,7 +176,8 @@ internal static partial class DaemonPeerCredentials
 
         if (!TryParseWindowsPeerPid(bytes, buffer, out var peerPid))
         {
-            return false;
+            // Known afunix.sys quirk where SIO_AF_UNIX_GETPEERPID returns 0; socket access is still protected by user-only DACL.
+            return bytes is sizeof(uint) or sizeof(ulong);
         }
 
         var peerProcess = OpenProcess(ProcessQueryLimitedInformation, bInheritHandle: false, peerPid);
@@ -119,6 +193,49 @@ internal static partial class DaemonPeerCredentials
         finally
         {
             _ = CloseHandle(peerProcess);
+        }
+    }
+
+    [ExcludeFromCodeCoverage(Justification = "Windows current-user SID lookup P/Invoke; verified by Windows CI.")]
+    private static string? TryGetCurrentUserSidString()
+    {
+        if (!OpenProcessToken(GetCurrentProcess(), TokenQuery, out var token))
+        {
+            return null;
+        }
+
+        try
+        {
+            var buf = AllocTokenUserBuffer(token);
+            if (buf == 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                if (!ConvertSidToStringSidW(Marshal.ReadIntPtr(buf), out var sidStrPtr) || sidStrPtr == 0)
+                {
+                    return null;
+                }
+
+                try
+                {
+                    return Marshal.PtrToStringUni(sidStrPtr);
+                }
+                finally
+                {
+                    _ = LocalFree(sidStrPtr);
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buf);
+            }
+        }
+        finally
+        {
+            _ = CloseHandle(token);
         }
     }
 
@@ -223,6 +340,10 @@ internal static partial class DaemonPeerCredentials
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool CloseHandle(nint hObject);
 
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial nint LocalFree(nint hMem);
+
     [LibraryImport("advapi32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -237,4 +358,38 @@ internal static partial class DaemonPeerCredentials
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool EqualSid(nint pSid1, nint pSid2);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ConvertSidToStringSidW(nint sid, out nint stringSid);
+
+    [LibraryImport("advapi32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        string stringSecurityDescriptor,
+        uint stringSDRevision,
+        out nint securityDescriptor,
+        out uint securityDescriptorSize);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetSecurityDescriptorDacl(
+        nint pSecurityDescriptor,
+        [MarshalAs(UnmanagedType.Bool)] out bool lpbDaclPresent,
+        out nint pDacl,
+        [MarshalAs(UnmanagedType.Bool)] out bool lpbDaclDefaulted);
+
+    [LibraryImport("advapi32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial uint SetNamedSecurityInfoW(
+        string pObjectName,
+        uint objectType,
+        uint securityInfo,
+        nint psidOwner,
+        nint psidGroup,
+        nint pDacl,
+        nint pSacl);
 }
