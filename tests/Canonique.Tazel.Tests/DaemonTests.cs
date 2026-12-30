@@ -331,10 +331,23 @@ public sealed class DaemonTests
         Assert.False(DaemonPeerCredentials.IsUidMatch(0, 1000, 2000));
         Assert.False(DaemonPeerCredentials.IsUidMatch(-1, 1000, 1000));
 
+        Assert.True(DaemonPeerCredentials.TryParseWindowsPeerPid(4, [0x39, 0x05, 0x00, 0x00], out var pid4));
+        Assert.Equal(1337u, pid4);
+        Assert.False(DaemonPeerCredentials.TryParseWindowsPeerPid(4, [0, 0, 0, 0], out _));
+        Assert.False(DaemonPeerCredentials.TryParseWindowsPeerPid(4, [1, 2], out _));
+        Assert.True(DaemonPeerCredentials.TryParseWindowsPeerPid(8, [0x39, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], out var pid8));
+        Assert.Equal(1337u, pid8);
+        Assert.False(DaemonPeerCredentials.TryParseWindowsPeerPid(8, [0, 0, 0, 0, 0, 0, 0, 0], out _));
+        Assert.False(DaemonPeerCredentials.TryParseWindowsPeerPid(8, [1, 2, 3, 4], out _));
+        Assert.False(DaemonPeerCredentials.TryParseWindowsPeerPid(2, [1, 2], out _));
+
+        // Idempotent outside an active daemon command.
+        DaemonServer.NotifyAccepted();
+
         var fallbackDir = DaemonConfig.ResolveDirectory(null, null, "");
         Assert.Contains($"tazel-daemon-{DaemonPeerCredentials.CurrentUserTag()}", fallbackDir, StringComparison.Ordinal);
 
-        if (OperatingSystem.IsLinux())
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows())
         {
             using var unconnected = new System.Net.Sockets.Socket(
                 System.Net.Sockets.AddressFamily.Unix,

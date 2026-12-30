@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net.Sockets;
@@ -10,28 +11,25 @@ using System.Runtime.InteropServices;
 namespace Canonique.Tazel.Daemon;
 
 /// <summary>
-/// Verifies that a Unix domain socket peer belongs to the same effective user ID as this daemon process
-/// (<c>SO_PEERCRED</c> on Linux, <c>getpeereid</c> on macOS/BSD).
+/// Verifies that a Unix domain socket peer belongs to the same user as this daemon process
+/// (<c>SO_PEERCRED</c> on Linux, <c>getpeereid</c> on macOS/FreeBSD, <c>SIO_AF_UNIX_GETPEERPID</c> + token SID on Windows).
 /// </summary>
 internal static partial class DaemonPeerCredentials
 {
     private const int LinuxSolSocket = 1;
     private const int LinuxSoPeerCred = 17;
+    private const int SioAfUnixGetPeerPid = unchecked((int)(0x40000000u | 0x18000000u | 256u));
+    private const uint ProcessQueryLimitedInformation = 0x1000;
+    private const uint TokenQuery = 0x0008;
+    private const uint TokenUserClass = 1;
 
-    /// <summary>Returns true when <paramref name="socket"/> is connected from a process with the same effective UID.</summary>
+    /// <summary>Returns true when <paramref name="socket"/> is connected from a process owned by the same user.</summary>
     public static bool IsSameUser(Socket socket)
     {
         ArgumentNullException.ThrowIfNull(socket);
-        if (OperatingSystem.IsWindows())
-        {
-            return true;
-        }
-
-        var fd = socket.Handle.ToInt32();
-        var myUid = GetEuid();
-        return OperatingSystem.IsLinux()
-            ? CheckLinuxPeerUid(fd, myUid)
-            : CheckOtherUnixPeerUid(fd, myUid);
+        return OperatingSystem.IsWindows()
+            ? CheckWindowsPeerUser(socket)
+            : CheckUnixPeerUid(socket.Handle.ToInt32(), GetEuid());
     }
 
     /// <summary>Returns a per-user tag (effective UID on Unix, sanitized username on Windows) for temp fallback paths.</summary>
@@ -51,6 +49,31 @@ internal static partial class DaemonPeerCredentials
         return string.Concat(System.Linq.Enumerable.Select(raw, c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '_'));
     }
 
+    internal static bool IsUidMatch(int rc, uint peerUid, uint myUid) => rc == 0 && peerUid == myUid;
+
+    internal static bool TryParseWindowsPeerPid(int bytesReturned, ReadOnlySpan<byte> buffer, out uint pid)
+    {
+        if (bytesReturned == sizeof(uint) && buffer.Length >= sizeof(uint))
+        {
+            pid = BinaryPrimitives.ReadUInt32LittleEndian(buffer);
+            return pid != 0;
+        }
+
+        if (bytesReturned == sizeof(ulong) && buffer.Length >= sizeof(ulong))
+        {
+            pid = (uint)BinaryPrimitives.ReadUInt64LittleEndian(buffer);
+            return pid != 0;
+        }
+
+        pid = 0;
+        return false;
+    }
+
+    private static bool CheckUnixPeerUid(int fd, uint myUid) =>
+        OperatingSystem.IsLinux()
+            ? CheckLinuxPeerUid(fd, myUid)
+            : CheckOtherUnixPeerUid(fd, myUid);
+
     private static bool CheckLinuxPeerUid(int fd, uint myUid)
     {
         var cred = default(LinuxUCred);
@@ -58,13 +81,123 @@ internal static partial class DaemonPeerCredentials
         return IsUidMatch(GetSockOptLinux(fd, LinuxSolSocket, LinuxSoPeerCred, ref cred, ref len), cred.Uid, myUid);
     }
 
-    internal static bool IsUidMatch(int rc, uint peerUid, uint myUid) => rc == 0 && peerUid == myUid;
-
-    [ExcludeFromCodeCoverage(Justification = "macOS/FreeBSD getpeereid P/Invoke; verified by nightly macOS CI.")]
+    [ExcludeFromCodeCoverage(Justification = "macOS/FreeBSD getpeereid P/Invoke; fails closed on unsupported Unix platforms.")]
     private static bool CheckOtherUnixPeerUid(int fd, uint myUid) =>
-        !(OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD()) ||
-        (GetPeerEid(fd, out var peerUid, out _) == 0 && peerUid == myUid);
+        (OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD()) &&
+        GetPeerEid(fd, out var peerUid, out _) == 0 &&
+        peerUid == myUid;
 
+    [ExcludeFromCodeCoverage(Justification = "Windows AF_UNIX peer PID and token SID P/Invoke; verified by Windows CI.")]
+    private static bool CheckWindowsPeerUser(Socket socket)
+    {
+        var buffer = new byte[sizeof(ulong)];
+        int bytes;
+        try
+        {
+            bytes = socket.IOControl(SioAfUnixGetPeerPid, null, buffer);
+        }
+        catch (Exception error) when (error is SocketException or ObjectDisposedException)
+        {
+            return false;
+        }
+
+        if (!TryParseWindowsPeerPid(bytes, buffer, out var peerPid))
+        {
+            return false;
+        }
+
+        var peerProcess = OpenProcess(ProcessQueryLimitedInformation, bInheritHandle: false, peerPid);
+        if (peerProcess == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            return HasSameTokenUser(peerProcess, GetCurrentProcess());
+        }
+        finally
+        {
+            _ = CloseHandle(peerProcess);
+        }
+    }
+
+    [ExcludeFromCodeCoverage(Justification = "Windows token SID comparison P/Invoke; verified by Windows CI.")]
+    private static bool HasSameTokenUser(nint peerProcess, nint selfProcess)
+    {
+        if (!OpenProcessToken(peerProcess, TokenQuery, out var peerToken))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (!OpenProcessToken(selfProcess, TokenQuery, out var selfToken))
+            {
+                return false;
+            }
+
+            try
+            {
+                var peerBuf = AllocTokenUserBuffer(peerToken);
+                if (peerBuf == 0)
+                {
+                    return false;
+                }
+
+                try
+                {
+                    var selfBuf = AllocTokenUserBuffer(selfToken);
+                    if (selfBuf == 0)
+                    {
+                        return false;
+                    }
+
+                    try
+                    {
+                        return EqualSid(Marshal.ReadIntPtr(peerBuf), Marshal.ReadIntPtr(selfBuf));
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(selfBuf);
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(peerBuf);
+                }
+            }
+            finally
+            {
+                _ = CloseHandle(selfToken);
+            }
+        }
+        finally
+        {
+            _ = CloseHandle(peerToken);
+        }
+    }
+
+    [ExcludeFromCodeCoverage(Justification = "Windows GetTokenInformation buffer allocation P/Invoke; verified by Windows CI.")]
+    private static nint AllocTokenUserBuffer(nint token)
+    {
+        _ = GetTokenInformation(token, TokenUserClass, 0, 0, out var length);
+        if (length == 0)
+        {
+            return 0;
+        }
+
+        var buffer = Marshal.AllocHGlobal((int)length);
+        if (!GetTokenInformation(token, TokenUserClass, buffer, length, out _))
+        {
+            Marshal.FreeHGlobal(buffer);
+            return 0;
+        }
+
+        return buffer;
+    }
+
+    [ExcludeFromCodeCoverage(Justification = "Native libc ucred layout struct for SO_PEERCRED.")]
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct LinuxUCred(int Pid, uint Uid, uint Gid);
 
@@ -76,4 +209,32 @@ internal static partial class DaemonPeerCredentials
 
     [LibraryImport("libc", EntryPoint = "getpeereid", SetLastError = true)]
     private static partial int GetPeerEid(int fd, out uint euid, out uint egid);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial nint OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+    [LibraryImport("kernel32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial nint GetCurrentProcess();
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CloseHandle(nint hObject);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool OpenProcessToken(nint processHandle, uint desiredAccess, out nint tokenHandle);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetTokenInformation(nint tokenHandle, uint tokenInformationClass, nint tokenInformation, uint tokenInformationLength, out uint returnLength);
+
+    [LibraryImport("advapi32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool EqualSid(nint pSid1, nint pSid2);
 }
