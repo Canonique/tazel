@@ -443,11 +443,11 @@ internal enum ToolchainAction
 /// <summary><c>tazel toolchain list|which|doctor|fetch</c>: what toolchains there are and which a build takes.</summary>
 internal sealed record ToolchainCommand(OutputOptions Output, ToolchainAction Action, BuildFlags Flags) : Command(Output);
 
-/// <summary><c>tazel login [--api &lt;url&gt;]</c>: saves a Tazel Portal Personal Access Token.</summary>
-internal sealed record LoginCommand(OutputOptions Output, Uri? ApiAddress) : Command(Output);
+/// <summary><c>tazel login [--registry &lt;name&gt; | --api &lt;url&gt;]</c>: saves a registry token or Tazel Portal PAT.</summary>
+internal sealed record LoginCommand(OutputOptions Output, Uri? ApiAddress, string? RegistryName = null) : Command(Output);
 
-/// <summary><c>tazel logout [--api &lt;url&gt;]</c>: removes the stored Tazel Portal Personal Access Token.</summary>
-internal sealed record LogoutCommand(OutputOptions Output, Uri? ApiAddress) : Command(Output);
+/// <summary><c>tazel logout [--registry &lt;name&gt; | --api &lt;url&gt;]</c>: removes a stored registry token or Tazel Portal PAT.</summary>
+internal sealed record LogoutCommand(OutputOptions Output, Uri? ApiAddress, string? RegistryName = null) : Command(Output);
 
 /// <summary>Subcommand of <c>tazel plugins</c>.</summary>
 internal enum PluginsAction

@@ -530,19 +530,24 @@ internal static class Help
             --short prints the title and a summary, --long the whole document; not both. An unknown subject exits 1
             with a suggestion on standard error and prints nothing.
             """),
-        ["login"] = new("tazel login: sign in to Tazel Portal with a Personal Access Token.", """
-            tazel login [--api <url>]
+        ["login"] = new("tazel login: sign in to a module registry or Tazel Portal.", """
+            tazel login [--registry <name> | --api <url>]
 
-            Reads a Personal Access Token (tazel_pat_...) from a masked prompt (* per character) or from standard
-            input when redirected (`echo "$TOKEN" | tazel login`). Never pass a token as a command-line argument.
-            Stores the token in $TAZEL_HOME/User/credentials with mode 0600 on Unix. In CI, set TAZEL_PAT_KEY instead
-            (takes precedence over stored credentials).
+            Signs in to a configured module registry (storing the token in the system keyring, keyed by registry name
+            and mirror addresses so an address change never reuses an old token). Without --registry or --api, chooses
+            the enabled registry with the highest Priority (> 0) in tazel_registries.txt. Directory registries need no
+            token. When no system keyring is available (headless CI), Tazel refuses to write a plaintext file and names
+            TAZEL_REGISTRY_<NAME>_TOKEN instead; the environment variable always wins over the keyring.
+
+            With --api <url>, reads a Tazel Portal Personal Access Token (tazel_pat_...) from a masked prompt (* per
+            character) or standard input (`echo "$TOKEN" | tazel login --registry ours`). Never pass a token as a
+            command-line argument.
             """),
-        ["logout"] = new("tazel logout: remove the locally stored Tazel Portal Personal Access Token.", """
-            tazel logout [--api <url>]
+        ["logout"] = new("tazel logout: remove a stored registry token or Tazel Portal Personal Access Token.", """
+            tazel logout [--registry <name> | --api <url>]
 
-            Removes the stored Personal Access Token for the given API address (default https://tazel.canoniqueapis.com).
-            To revoke the token itself, revoke it on dash.tazel.net.
+            Removes the token stored in the system keyring for the selected module registry (default: the enabled
+            registry with the highest Priority > 0), or with --api <url> removes the stored Tazel Portal PAT.
             """),
         ["plugins"] = new("tazel plugins trust|untrust|trusted|push|yank|unyank: manage trusted plugins and publish to Tazel Portal.", """
             tazel plugins trust [--allow-programs] <archive>

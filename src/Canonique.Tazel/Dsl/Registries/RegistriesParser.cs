@@ -168,6 +168,18 @@ internal sealed partial class RegistriesParser
                     "write Mirror=https://... for one address, or MirrorList=registries/<name>.list for several");
             }
 
+            if (entry.Key.Equals("Token", StringComparison.OrdinalIgnoreCase) ||
+                entry.Key.Equals("Password", StringComparison.OrdinalIgnoreCase) ||
+                entry.Key.Equals("Secret", StringComparison.OrdinalIgnoreCase) ||
+                entry.Key.Equals("ApiKey", StringComparison.OrdinalIgnoreCase) ||
+                entry.Key.Equals("Auth", StringComparison.OrdinalIgnoreCase))
+            {
+                var envHint = TazelRegistriesFile.TokenEnvironmentVariableFor(section.Name) ?? "TAZEL_REGISTRY_<NAME>_TOKEN";
+                throw Fail(entry.Line, entry.KeyColumn,
+                    $"credentials ('{entry.Key}') cannot be placed in {TazelRegistriesFile.FileName} because it is committed to Git",
+                    $"run 'tazel login --registry {section.Name}' to store a token in the system keyring, or set {envHint} in CI");
+            }
+
             var meant = Array.Find(KnownKeys, known => known.Equals(entry.Key, StringComparison.OrdinalIgnoreCase));
             throw Fail(entry.Line, entry.KeyColumn, $"a registry has no key '{entry.Key}'",
                 meant is null ? "the keys are Mirror, MirrorList, Doc, Priority, Enabled, and Groups" : $"write {meant}");

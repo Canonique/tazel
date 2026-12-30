@@ -137,8 +137,8 @@ internal static class ShellCompletion
         ("toolchain", "List toolchains, show which one a platform takes, and check this machine's"),
         ("ferme", "Serve a remote cache, run its actions, and manage its tokens"),
         ("plugins", "Trust, untrust, list, push, and yank plugins"),
-        ("login", "Sign in to Tazel Portal with a Personal Access Token"),
-        ("logout", "Sign out locally from Tazel Portal"),
+        ("login", "Sign in to a module registry or Tazel Portal"),
+        ("logout", "Remove a stored registry or Tazel Portal token"),
         ("doc", "Print the documentation as Markdown, offline"),
         ("machine-readable", "Describe the command line for tools"),
     ];

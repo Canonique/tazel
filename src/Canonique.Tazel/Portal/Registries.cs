@@ -72,7 +72,7 @@ internal sealed class Registries : IDisposable
         var sources = TazelRegistriesFile.Load(moduleRoot).Entries.Select(entry =>
         {
             var mirrors = MirrorsOf(entry);
-            var token = entry.TokenEnvironmentVariable is { } variable ? Environment.GetEnvironmentVariable(variable) : null;
+            var token = RegistryCredentials.ResolveToken(entry);
             IRegistryFiles BuildMirror(Uri address) => address.IsFile
                 ? new DirectoryRegistryFiles(entry.Name, address.LocalPath)
                 : new HttpRegistryFiles(entry.Name, address, token: token);

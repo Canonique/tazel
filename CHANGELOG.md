@@ -6,6 +6,10 @@
 
 ## Unreleased
 
+- **Registry authentication (`tazel login --registry` / `tazel logout --registry`) and priority-based default registry.**
+  - Tokens are stored in the OS keyring (Linux libsecret / `secret-tool`, macOS Keychain `Security.framework`, Windows Credential Manager) keyed by registry name and canonical mirror set so address changes never reuse old tokens.
+  - `TAZEL_REGISTRY_<NAME>_TOKEN` always takes precedence over the keyring; headless environments without a keyring refuse to write plaintext files and name the environment variable instead; directory registries report that no token is needed; credential keys in `tazel_registries.txt` are rejected.
+  - Default `--registry` selects the enabled registry with the highest `Priority > 0` (never `Priority=0` or `Enabled=False`), and `Groups` ownership takes priority for group-targeted operations.
 - **Unified registry protocol (`Canonique.Tazel.Portal.RegistryProtocol`).** Replaces the separate `ModulesProtocol` and
   `PluginsProtocol` NuGet packages with a single contract targeting `https://registry.tazel.net` and
   `https://schemas.canonique.co/...`. Every `index.json` and `manifest.json` now carries `"kind": "module" | "plugin"`,
