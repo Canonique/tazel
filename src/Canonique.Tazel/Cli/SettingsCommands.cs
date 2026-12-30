@@ -728,20 +728,29 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         var current = Path.GetDirectoryName(canonicalPath);
         while (!string.IsNullOrEmpty(current))
         {
-            if (Directory.Exists(current) && File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
-            {
-                throw new IOException($"refusing to write under symbolic link or reparse point directory '{current}'");
-            }
-
             var parent = Path.GetDirectoryName(current);
-            if (string.Equals(parent, current, StringComparison.Ordinal))
+            if (parent is null)
             {
                 break;
+            }
+
+            if (!IsMacSystemRootLink(current) &&
+                Directory.Exists(current) &&
+                File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+            {
+                throw new IOException($"refusing to write under symbolic link or reparse point directory '{current}'");
             }
 
             current = parent;
         }
     }
+
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "macOS system root firmlinks (/tmp, /var, /etc -> /private/*).")]
+    private static bool IsMacSystemRootLink(string path) =>
+        OperatingSystem.IsMacOS() &&
+        (string.Equals(path, "/tmp", StringComparison.Ordinal) ||
+         string.Equals(path, "/var", StringComparison.Ordinal) ||
+         string.Equals(path, "/etc", StringComparison.Ordinal));
 
     private static FileStream Lock(string file)
     {

@@ -500,7 +500,7 @@ internal static class FermeSettingsFile
             throw new TazelSettingsException($"{fileName}: Ferme.Storage.MaxBlobSize cannot exceed Ferme.Storage.MaxSize");
         }
 
-        if (anonWrite == true && anonRead == false)
+        if (anonWrite == true && anonRead != true)
         {
             throw new TazelSettingsException($"{fileName}: Ferme.Anonymous.CacheWrite=True requires Ferme.Anonymous.CacheRead=True");
         }
