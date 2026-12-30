@@ -136,16 +136,27 @@ internal sealed partial class DaemonServer
     /// </summary>
     internal static bool IsQueryCommand(IReadOnlyList<string> arguments)
     {
-        for (var i = 0; i < arguments.Count && arguments[i] != "--"; i++)
+        var skipNext = false;
+        foreach (var arg in arguments)
         {
-            var arg = arguments[i];
+            if (skipNext)
+            {
+                skipNext = false;
+                continue;
+            }
+
+            if (arg == "--")
+            {
+                break;
+            }
+
             if (arg.StartsWith('-'))
             {
                 if (!arg.Contains('=', StringComparison.Ordinal) &&
                     !arg.Contains(':', StringComparison.Ordinal) &&
                     arg is "--color" or "--progress" or "--message-format" or "--message-language" or "--dotnet-settings" or "-o" or "--output")
                 {
-                    i++;
+                    skipNext = true;
                 }
 
                 continue;

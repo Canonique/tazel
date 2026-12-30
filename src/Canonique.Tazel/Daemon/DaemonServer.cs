@@ -20,6 +20,8 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
 
     internal string? ActiveCommand { get; set; }
 
+    internal Func<Socket, bool> PeerCheck { get; set; } = DaemonPeerCredentials.IsSameUser;
+
     /// <inheritdoc/>
     public void Dispose() => _turn.Dispose();
 
@@ -27,11 +29,12 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks", Justification = "monitor is awaited in finally before stop is disposed.")]
     public async Task<int> RunAsync(CancellationToken cancel)
     {
-        config.EnsureDirectory();
         if (Directory.Exists(config.DirectoryPath) && File.GetAttributes(config.DirectoryPath).HasFlag(FileAttributes.ReparsePoint))
         {
             throw new IOException($"refusing to bind daemon socket inside symbolic link directory '{config.DirectoryPath}'");
         }
+
+        config.EnsureDirectory();
 
         if (File.Exists(config.SocketPath) && File.GetAttributes(config.SocketPath).HasFlag(FileAttributes.ReparsePoint))
         {
@@ -126,7 +129,7 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
         {
             try
             {
-                if (!DaemonPeerCredentials.IsSameUser(client))
+                if (!PeerCheck(client))
                 {
                     return;
                 }

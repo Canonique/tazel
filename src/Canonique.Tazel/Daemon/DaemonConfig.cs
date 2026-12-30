@@ -176,21 +176,24 @@ internal sealed record DaemonConfig(
         return DefaultMaxHeapBytes;
     }
 
-    private static string ResolveDirectory()
+    private static string ResolveDirectory() =>
+        ResolveDirectory(
+            Environment.GetEnvironmentVariable("TAZEL_DAEMON_DIR"),
+            Environment.GetEnvironmentVariable("TAZEL_HOME"),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+    internal static string ResolveDirectory(string? explicitDir, string? tazelHome, string? local)
     {
-        var explicitDir = Environment.GetEnvironmentVariable("TAZEL_DAEMON_DIR");
         if (!string.IsNullOrWhiteSpace(explicitDir))
         {
             return Path.GetFullPath(explicitDir.Trim());
         }
 
-        var tazelHome = Environment.GetEnvironmentVariable("TAZEL_HOME");
         if (!string.IsNullOrWhiteSpace(tazelHome))
         {
             return Path.Combine(Path.GetFullPath(tazelHome.Trim()), "Daemon");
         }
 
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (!string.IsNullOrWhiteSpace(local))
         {
             return Path.Combine(local, "Tazel", "Daemon");

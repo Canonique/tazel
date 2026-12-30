@@ -318,8 +318,26 @@ public sealed class DaemonTests
     {
         Assert.True(DaemonServer.IsQueryCommand(["query", "//..."]));
         Assert.True(DaemonServer.IsQueryCommand(["--color", "never", "query", "//..."]));
+        Assert.True(DaemonServer.IsQueryCommand(["--color=never", "--progress:never", "--quiet", "query", "//..."]));
         Assert.False(DaemonServer.IsQueryCommand(["build", "//pkg:query"]));
-        Assert.False(DaemonServer.IsQueryCommand(["build", "--", "query"]));
+        Assert.False(DaemonServer.IsQueryCommand(["--", "query"]));
+        Assert.False(DaemonServer.IsQueryCommand([]));
+
         Assert.False(string.IsNullOrWhiteSpace(DaemonPeerCredentials.CurrentUserTag()));
+        Assert.Equal("user", DaemonPeerCredentials.SanitizeUserTag(null));
+        Assert.Equal("user", DaemonPeerCredentials.SanitizeUserTag("   "));
+        Assert.Equal("alice_01-bob", DaemonPeerCredentials.SanitizeUserTag("alice 01-bob"));
+
+        var fallbackDir = DaemonConfig.ResolveDirectory(null, null, "");
+        Assert.Contains($"tazel-daemon-{DaemonPeerCredentials.CurrentUserTag()}", fallbackDir, StringComparison.Ordinal);
+
+        if (OperatingSystem.IsLinux())
+        {
+            using var unconnected = new System.Net.Sockets.Socket(
+                System.Net.Sockets.AddressFamily.Unix,
+                System.Net.Sockets.SocketType.Stream,
+                System.Net.Sockets.ProtocolType.Unspecified);
+            Assert.False(DaemonPeerCredentials.IsSameUser(unconnected));
+        }
     }
 }

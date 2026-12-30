@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
@@ -27,40 +29,20 @@ internal static partial class DaemonPeerCredentials
 
         var fd = socket.Handle.ToInt32();
         var myUid = GetEuid();
-        if (OperatingSystem.IsLinux())
-        {
-            var cred = default(LinuxUCred);
-            var len = (uint)Marshal.SizeOf<LinuxUCred>();
-            if (GetSockOptLinux(fd, LinuxSolSocket, LinuxSoPeerCred, ref cred, ref len) != 0)
-            {
-                return false;
-            }
-
-            return cred.Uid == myUid;
-        }
-
-        if (OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD())
-        {
-            if (GetPeerEid(fd, out var peerUid, out _) != 0)
-            {
-                return false;
-            }
-
-            return peerUid == myUid;
-        }
-
-        return true;
+        return OperatingSystem.IsLinux()
+            ? CheckLinuxPeerUid(fd, myUid)
+            : CheckOtherUnixPeerUid(fd, myUid);
     }
 
     /// <summary>Returns a per-user tag (effective UID on Unix, sanitized username on Windows) for temp fallback paths.</summary>
-    public static string CurrentUserTag()
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return GetEuid().ToString(System.Globalization.CultureInfo.InvariantCulture);
-        }
+    public static string CurrentUserTag() =>
+        OperatingSystem.IsWindows()
+            ? SanitizeUserTag(Environment.UserName)
+            : GetEuid().ToString(CultureInfo.InvariantCulture);
 
-        var raw = Environment.UserName;
+    /// <summary>Sanitizes a username into an ASCII filesystem-safe tag for temporary daemon directories.</summary>
+    internal static string SanitizeUserTag(string? raw)
+    {
         if (string.IsNullOrWhiteSpace(raw))
         {
             return "user";
@@ -69,13 +51,20 @@ internal static partial class DaemonPeerCredentials
         return string.Concat(System.Linq.Enumerable.Select(raw, c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '_'));
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LinuxUCred
+    private static bool CheckLinuxPeerUid(int fd, uint myUid)
     {
-        public int Pid;
-        public uint Uid;
-        public uint Gid;
+        var cred = default(LinuxUCred);
+        var len = (uint)Marshal.SizeOf<LinuxUCred>();
+        return GetSockOptLinux(fd, LinuxSolSocket, LinuxSoPeerCred, ref cred, ref len) == 0 && cred.Uid == myUid;
     }
+
+    [ExcludeFromCodeCoverage(Justification = "macOS/FreeBSD getpeereid P/Invoke; verified by nightly macOS CI.")]
+    private static bool CheckOtherUnixPeerUid(int fd, uint myUid) =>
+        !(OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD()) ||
+        (GetPeerEid(fd, out var peerUid, out _) == 0 && peerUid == myUid);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct LinuxUCred(int Pid, uint Uid, uint Gid);
 
     [LibraryImport("libc", EntryPoint = "geteuid")]
     private static partial uint GetEuid();

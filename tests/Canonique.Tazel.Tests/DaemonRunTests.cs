@@ -576,6 +576,71 @@ public sealed class DaemonRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task DeclinedAfterAcceptedEmitsExitStatusInsteadOfDeclined()
+    {
+        await StartAsync((_, _, _, _, _) =>
+        {
+            DaemonServer.NotifyAccepted();
+            throw new DaemonDeclinedException("too late to decline");
+        });
+
+        using var socket = await ConnectAsync();
+        await using var stream = new NetworkStream(socket);
+        await stream.WriteAsync(Request("build").ToBytes(), Cancel);
+        var first = await DaemonFrames.ReadAsync(stream, Cancel);
+        var second = await DaemonFrames.ReadAsync(stream, Cancel);
+        Assert.Equal(DaemonFrameKind.Accepted, first?.Kind);
+        Assert.Equal(DaemonFrameKind.Exit, second?.Kind);
+    }
+
+    [Fact]
+    public async Task UnauthorizedPeerConnectionIsClosedImmediately()
+    {
+        await StartAsync((_, _, _, _, _) => Task.FromResult(0));
+        _server!.PeerCheck = _ => false;
+
+        using var socket = await ConnectAsync();
+        await using var stream = new NetworkStream(socket);
+        try
+        {
+            await stream.WriteAsync(Request("build").ToBytes(), Cancel);
+            var frame = await DaemonFrames.ReadAsync(stream, Cancel);
+            Assert.Null(frame);
+        }
+        catch (IOException)
+        {
+            // Server already closed the rejected connection before the client finished writing.
+        }
+    }
+
+    [Fact]
+    public async Task RunAsyncRejectsSymlinkDirectoryAndSocketPath()
+    {
+        var realDir = Directory.CreateDirectory(Path.Combine(_directory, "real")).FullName;
+        var linkDir = Path.Combine(_directory, "link-dir");
+        try
+        {
+            Directory.CreateSymbolicLink(linkDir, realDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        var dirConfig = Config with { DirectoryPath = linkDir, SocketPath = Path.Combine(linkDir, "d.sock") };
+        using var dirServer = new DaemonServer(dirConfig, new Version(0, 9, 0));
+        await Assert.ThrowsAsync<IOException>(() => dirServer.RunAsync(Cancel));
+
+        var realFile = Path.Combine(_directory, "target.txt");
+        await File.WriteAllTextAsync(realFile, "x", Cancel);
+        var sockLink = Path.Combine(_directory, "sym.sock");
+        File.CreateSymbolicLink(sockLink, realFile);
+        var sockConfig = Config with { SocketPath = sockLink };
+        using var sockServer = new DaemonServer(sockConfig, new Version(0, 9, 0));
+        await Assert.ThrowsAsync<IOException>(() => sockServer.RunAsync(Cancel));
+    }
+
+    [Fact]
     public async Task ProgramLeavesOtherCommandsAndRuntimeSettingsToTheClient()
     {
         using var output = new StringWriter();
