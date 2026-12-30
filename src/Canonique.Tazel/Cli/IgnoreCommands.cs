@@ -139,13 +139,9 @@ internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
             : null;
         if (explanation.Ignored)
         {
-            var detail = (explanation.Reason, explanation.Rule) switch
-            {
-                ({ } reason, { } r) => $"{reason} ({shownPlace}: {r.Text})",
-                ({ } reason, null) => reason,
-                (null, { } r) => $"{shownPlace}: {r.Text}",
-                _ => "ignored",
-            };
+            var detail = explanation.Reason is { } reason
+                ? (explanation.Rule is { } r ? $"{reason} ({shownPlace}: {r.Text})" : reason)
+                : $"{shownPlace}: {explanation.Rule!.Text}";
             reporter.Plain($"{relative}: ignored by {detail}");
         }
         else if (explanation.Rule is { } kept)
@@ -169,16 +165,16 @@ internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
             Path.IsPathRooted(rel);
     }
 
-    private static string ResolveFinalPath(string path)
+    internal static string ResolveFinalPath(string path)
     {
         var current = Path.GetFullPath(path);
         var trailing = new Stack<string>();
-        while (!string.IsNullOrEmpty(current) && !File.Exists(current) && !Directory.Exists(current))
+        while (!File.Exists(current) && !Directory.Exists(current))
         {
             var parent = Path.GetDirectoryName(current);
-            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.Ordinal))
+            if (parent is null)
             {
-                return Path.GetFullPath(path);
+                break;
             }
 
             trailing.Push(Path.GetFileName(current));
@@ -195,7 +191,7 @@ internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
         return Path.GetFullPath(resolved);
     }
 
-    private static string FormatRulePlace(string root, string place)
+    internal static string FormatRulePlace(string root, string place)
     {
         var colon = place.LastIndexOf(':');
         if (colon <= 0)

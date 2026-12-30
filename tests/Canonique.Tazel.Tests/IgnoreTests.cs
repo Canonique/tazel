@@ -352,6 +352,19 @@ public sealed class IgnoreTests
             Directory.Delete(outside, recursive: true);
         }
 
+        // Why inside an ignored directory explains both the parent directory reason and rule,
+        // and exercises ResolveFinalPath on non-existent descendants.
+        module.Write(".tazelignore", "gen/\n");
+        var (nestedCode, nestedOut) = await module.TazelAsync(".", "--color", "never", "ignore", "why", "gen/deep/file.c");
+        Assert.Equal(0, nestedCode);
+        Assert.Contains("inside ignored directory 'gen'", nestedOut, StringComparison.Ordinal);
+
+        // Helper unit tests for FormatRulePlace and IsOutsideRoot.
+        var externalPlace = $"{Path.Combine(Path.GetDirectoryName(module.Root)!, "other-place", ".tazelignore")}:5";
+        Assert.Equal("inline", Cli.IgnoreCommands.FormatRulePlace(module.Root, "inline"));
+        Assert.Equal(externalPlace, Cli.IgnoreCommands.FormatRulePlace(module.Root, externalPlace));
+        Assert.True(Cli.IgnoreCommands.IsOutsideRoot(module.Root, module.Root));
+
         // All four shell completion generators expose mod, plugin, and the aligned ignore verbs.
         foreach (var shell in new[] { Cli.ShellKind.Bash, Cli.ShellKind.Zsh, Cli.ShellKind.Fish, Cli.ShellKind.PowerShell })
         {
