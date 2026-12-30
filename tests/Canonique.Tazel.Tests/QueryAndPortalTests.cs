@@ -296,7 +296,7 @@ public sealed class PortalTests
                     Module.From(new() { Group = "com.example", Name = "base", Version = "1.0.0", Alias = "base" }));
                 """)
             .Write("BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"app\", new() { Depends = [\"@json//:lib\", \"@base//:lib\"] });");
-        using var address = new EnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", portal.Address);
+        using var address = Portal.Registries.OverridePortalForTests(portal.Address);
 
         var workspace = await module.LoadAsync();
         // The highest version anything asks for: json asks for base 1.2.0.
@@ -332,7 +332,7 @@ public sealed class PortalTests
             .Write("BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"app\", new() { Depends = [\":parser\"] });\n" +
                 "CC.StaticLibrary(\"parser\", new() { Depends = [\"@json//:lib\"] });\n")
             .Write("tools/BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"tool\", new() { Depends = [\"@base//:lib\"] });\n");
-        using var address = new EnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", portal.Address);
+        using var address = Portal.Registries.OverridePortalForTests(portal.Address);
 
         // //:app needs json through //:parser, and not base.
         var (status, output) = await module.TazelAsync(".", "fetch", "//:app");
@@ -370,7 +370,7 @@ public sealed class PortalTests
                 dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "json", Version = "2.0.0" }));
                 """)
             .Write("BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"app\", new() { Depends = [\"@json//:lib\"] });");
-        using var address = new EnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", portal.Address);
+        using var address = Portal.Registries.OverridePortalForTests(portal.Address);
 
         var workspace = await module.LoadAsync();
         Assert.Equal(["com.example:base 1.2.0", "com.example:json 2.0.0"], workspace.PortalModules.Select(m => $"{m.Key} {m.Version}"));
@@ -408,7 +408,7 @@ public sealed class PortalTests
                 dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "base", Version = "1.0.0" }));
                 """)
             .Write("BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"app\", new() { Depends = [\"@base//:lib\"] });");
-        using var address = new EnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", portal.Address);
+        using var address = Portal.Registries.OverridePortalForTests(portal.Address);
         await module.LoadAsync();
         var locked = Lock.Lockfile.Read(Path.Combine(module.Root, Lock.Lockfile.FileName)).Modules.Single().ArchiveSha256;
 
@@ -594,7 +594,7 @@ public sealed class PortalTests
                 dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "base", Version = "1.0.0" }));
                 """)
             .Write("BUILD.csx", "using Canonique.Tazel.Dsl.Build.Prelude;\nCC.StaticLibrary(\"app\", new() { Depends = [\"@base//:lib\"] });");
-        using var address = new EnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", portal.Address);
+        using var address = Portal.Registries.OverridePortalForTests(portal.Address);
         await module.LoadAsync();
 
         portal.Dispose();
@@ -614,7 +614,7 @@ public sealed class PortalTests
                 Module.From(new() { Group = "com.example", Name = "base", Version = "1.0.0", Alias = "one" }),
                 Module.From(new() { Group = "com.example", Name = "base", Version = "1.0.0", Alias = "two" }));
             """);
-        using var address = new EnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", portal.Address);
+        using var address = Portal.Registries.OverridePortalForTests(portal.Address);
         var error = await Assert.ThrowsAsync<Project.ProjectException>(() => module.LoadAsync());
         Assert.Contains("is named twice", error.Message, StringComparison.Ordinal);
     }
@@ -630,7 +630,7 @@ public sealed class PortalTests
 
             dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "base", Version = "[2.0.0]" }));
             """);
-        using var address = new EnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", portal.Address);
+        using var address = Portal.Registries.OverridePortalForTests(portal.Address);
         var error = await Assert.ThrowsAsync<Project.ProjectException>(() => module.LoadAsync());
         Assert.Contains("cannot be resolved", error.Message, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(module.Root, Lock.Lockfile.FileName)));
@@ -647,7 +647,7 @@ public sealed class PortalTests
 
             dependencies = Dependencies.Define(Module.From(new() { Group = "{{group}}", Name = "{{name}}", Version = "1.0.0" }));
             """);
-        using var address = new EnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", "http://127.0.0.1:9");
+        using var address = Portal.Registries.OverridePortalForTests("http://127.0.0.1:9");
         var error = await Assert.ThrowsAsync<Project.ProjectException>(() => module.LoadAsync());
         Assert.Contains(message, error.Message, StringComparison.Ordinal);
     }
@@ -663,7 +663,7 @@ public sealed class PortalTests
 
             dependencies = Dependencies.Define(Module.From(new() { Group = "com.example", Name = "json", Version = "1.0.0" }));
             """);
-        using var address = new EnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", portal.Address);
+        using var address = Portal.Registries.OverridePortalForTests(portal.Address);
         var error = await Assert.ThrowsAsync<Project.ProjectException>(() => module.LoadAsync());
         Assert.Contains("com.example/json/index.json: '..' is not a valid package name", error.Message, StringComparison.Ordinal);
     }

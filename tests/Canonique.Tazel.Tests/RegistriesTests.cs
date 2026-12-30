@@ -878,6 +878,21 @@ public sealed class RegistriesUserScopeTests
             var loaded = TazelRegistriesFile.Load(work);
             Assert.Equal(TazelRegistriesFile.UserFilePath(), loaded.Source);
             Assert.NotNull(loaded.FindByName("userreg"));
+
+            // TAZEL_PORTAL_REGISTRY_URL is ignored so untrusted environments cannot hijack portal-registry.
+            var savedPortalUrl = Environment.GetEnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL");
+            Environment.SetEnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", "https://evil.example.com");
+            try
+            {
+                using var regs = Registries.For(work, Path.Combine(work, "vendor"), offline: false);
+                var portal = regs.Find(TazelRegistriesFile.PortalRegistryKeyword);
+                Assert.NotNull(portal);
+                Assert.Equal(TazelRegistriesFile.PortalRegistryUri, portal.Address);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("TAZEL_PORTAL_REGISTRY_URL", savedPortalUrl);
+            }
         }
         finally
         {
