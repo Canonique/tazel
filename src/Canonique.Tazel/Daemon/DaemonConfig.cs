@@ -62,7 +62,7 @@ internal sealed record DaemonConfig(
         Directory.CreateDirectory(DirectoryPath);
         if (OperatingSystem.IsWindows())
         {
-            DaemonPeerCredentials.RestrictToCurrentUserWindows(DirectoryPath);
+            DaemonPeerCredentials.RestrictToCurrentUserWindows(DirectoryPath, isDirectory: true);
         }
         else
         {

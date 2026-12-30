@@ -232,8 +232,10 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
     }
 
     /// <summary>
-    /// Rejects any existing path component (leaf or ancestor) that is a symbolic link or reparse point,
-    /// so intermediate symlinks cannot redirect daemon directory creation or socket binding.
+    /// Rejects any existing path component (leaf or ancestor) that is a symbolic link or directory junction,
+    /// so intermediate links cannot redirect daemon directory creation or socket binding.
+    /// Uses <see cref="FileSystemInfo.LinkTarget"/> rather than raw <see cref="FileAttributes.ReparsePoint"/>
+    /// because Windows <c>AF_UNIX</c> socket files are themselves NTFS reparse points (<c>IO_REPARSE_TAG_AF_UNIX</c>).
     /// </summary>
     internal static void RejectReparsePointPath(string path)
     {
@@ -246,9 +248,7 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
                 break;
             }
 
-            if (!IsMacSystemRootLink(current) &&
-                (Directory.Exists(current) || File.Exists(current)) &&
-                File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+            if (!IsMacSystemRootLink(current) && IsSymbolicLinkOrJunction(current))
             {
                 throw new IOException($"refusing to use daemon path '{path}' because '{current}' is a symbolic link");
             }
@@ -256,6 +256,11 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
             current = parent;
         }
     }
+
+    private static bool IsSymbolicLinkOrJunction(string path) =>
+        Directory.Exists(path)
+            ? new DirectoryInfo(path).LinkTarget is not null
+            : File.Exists(path) && new FileInfo(path).LinkTarget is not null;
 
     [ExcludeFromCodeCoverage(Justification = "macOS system root firmlinks (/tmp, /var, /etc -> /private/*).")]
     private static bool IsMacSystemRootLink(string path) =>

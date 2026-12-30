@@ -79,7 +79,7 @@ internal static partial class DaemonPeerCredentials
     /// stripping inherited ACEs even when the daemon directory lives under a shared parent directory.
     /// </summary>
     [ExcludeFromCodeCoverage(Justification = "Windows DACL P/Invoke; verified by Windows CI.")]
-    internal static void RestrictToCurrentUserWindows(string path)
+    internal static void RestrictToCurrentUserWindows(string path, bool isDirectory = false)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -92,7 +92,8 @@ internal static partial class DaemonPeerCredentials
             return;
         }
 
-        var sddl = $"D:P(A;OICI;GA;;;{sidString})(A;OICI;GA;;;SY)";
+        var aceFlags = isDirectory ? "OICI" : "";
+        var sddl = $"D:P(A;{aceFlags};GA;;;{sidString})(A;{aceFlags};GA;;;SY)";
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SddlRevision1, out var sd, out _))
         {
             return;
