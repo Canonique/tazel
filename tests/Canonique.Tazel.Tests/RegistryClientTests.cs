@@ -11,7 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Archive;
 using Canonique.Tazel.Portal;
-using Canonique.Tazel.Portal.ModulesProtocol;
+using Canonique.Tazel.Portal.RegistryProtocol;
 using Canonique.Tazel.Project;
 using NuGet.Versioning;
 using Xunit;
@@ -56,7 +56,7 @@ public sealed class RegistryClientTests : IDisposable
         return new RegistryClient("ours", address, files, offline, Path.Combine(_root, "cache"));
     }
 
-    private static async Task<ModuleFileEntry> CopyAsync(RegistryClient client, string destination, Action<string>? check = null)
+    private static async Task<RegistryFileEntry> CopyAsync(RegistryClient client, string destination, Action<string>? check = null)
     {
         var (manifest, path, _) = (await client.ManifestAsync(Group, Module, Version, Cancel))!.Value;
         var file = RegistryClient.ArchiveOf(manifest);
@@ -137,9 +137,10 @@ public sealed class RegistryClientTests : IDisposable
     [Theory]
     [InlineData("<html>", "is not what a registry of modules has there")]
     [InlineData("null", "is empty")]
-    [InlineData("""{"schemaVersion":2,"group":"com.example","name":"util","versions":[]}""", "schemaVersion 2")]
-    [InlineData("""{"schemaVersion":1,"group":"com.example","name":"other","versions":[]}""", "does not match")]
-    [InlineData("""{"schemaVersion":1,"group":"com.example","name":"util","versions":[{"version":"1.2.0","manifest":{"path":"../../../secret","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}]}""", "escapes")]
+    [InlineData("""{"schemaVersion":2,"kind":"module","group":"com.example","name":"util","versions":[]}""", "schemaVersion 2")]
+    [InlineData("""{"schemaVersion":1,"kind":"plugin","group":"com.example","name":"util","versions":[]}""", "expected 'module'")]
+    [InlineData("""{"schemaVersion":1,"kind":"module","group":"com.example","name":"other","versions":[]}""", "does not match")]
+    [InlineData("""{"schemaVersion":1,"kind":"module","group":"com.example","name":"util","versions":[{"version":"1.2.0","manifest":{"path":"../../../secret","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}]}""", "escapes")]
     public async Task AnIndexThatIsNoneIsNamed(string text, string message)
     {
         await File.WriteAllTextAsync(At(IndexFile), text, Cancel);
@@ -154,8 +155,8 @@ public sealed class RegistryClientTests : IDisposable
 
     [Theory]
     [InlineData("Com.Example", "util", "group")]
-    [InlineData("com.example", "..", "module name")]
-    [InlineData("com.example", "a/b", "module name")]
+    [InlineData("com.example", "..", "package name")]
+    [InlineData("com.example", "a/b", "package name")]
     public async Task ANameThatCannotBeAPathIsNeverAskedFor(string group, string module, string message)
     {
         using var client = Client(local: false);

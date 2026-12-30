@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -15,42 +15,43 @@ using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Packaging;
 
-namespace Canonique.Tazel.Portal.PluginsProtocol;
+namespace Canonique.Tazel.Portal.RegistryProtocol;
 
 /// <summary>
-/// HTTP client for Tazel Portal Plugins (and compatible static or authenticated plugin repositories).
-/// Every downloaded manifest, archive, and SBOM is verified against its expected SHA-256 before being returned.
+/// HTTP client for Tazel Portal Registry (and compatible static or authenticated module/plugin registries).
+/// Every downloaded manifest, archive, and SBOM is verified against its expected SHA-256 before being returned,
+/// and automatic HTTP redirects are disabled so bearer tokens are never forwarded to another origin.
 /// </summary>
-public sealed class PluginsPortalClient : IDisposable
+public sealed class RegistryPortalClient : IDisposable
 {
     private readonly HttpClient _http;
     private readonly string? _token;
 
-    /// <summary>Creates a client targeting the default Tazel Portal Plugins addresses.</summary>
-    public PluginsPortalClient()
+    /// <summary>Creates a client targeting the default Tazel Portal Registry addresses.</summary>
+    public RegistryPortalClient()
         : this(null, null, null, null, null)
     {
     }
 
-    /// <summary>Creates a client for a plugin repository and optional authenticated push/yank API.</summary>
-    /// <param name="repositoryAddress">Repository base address (defaults to <see cref="PluginProtocolConstants.DefaultRepositoryAddress"/> when null).</param>
-    /// <param name="apiAddress">Authenticated API base address (defaults to <see cref="PluginProtocolConstants.DefaultApiAddress"/> when null).</param>
+    /// <summary>Creates a client for a registry and optional authenticated push/yank API.</summary>
+    /// <param name="repositoryAddress">Repository base address (defaults to <see cref="RegistryProtocolConstants.DefaultRepositoryAddress"/> when null).</param>
+    /// <param name="apiAddress">Authenticated API base address (defaults to <see cref="RegistryProtocolConstants.DefaultApiAddress"/> when null).</param>
     /// <param name="handler">Optional custom <see cref="HttpMessageHandler"/> for testing or proxy configuration.</param>
     /// <param name="token">Optional Personal Access Token for authenticated API calls.</param>
     /// <param name="userAgent">Optional User-Agent header value.</param>
-    public PluginsPortalClient(
+    public RegistryPortalClient(
         Uri? repositoryAddress,
         Uri? apiAddress,
         HttpMessageHandler? handler,
         string? token,
         string? userAgent)
     {
-        RepositoryAddress = NormalizeBaseAddress(repositoryAddress ?? PluginProtocolConstants.DefaultRepositoryAddress, "repository");
-        ApiAddress = NormalizeBaseAddress(apiAddress ?? PluginProtocolConstants.DefaultApiAddress, "API");
+        RepositoryAddress = NormalizeBaseAddress(repositoryAddress ?? RegistryProtocolConstants.DefaultRepositoryAddress, "repository");
+        ApiAddress = NormalizeBaseAddress(apiAddress ?? RegistryProtocolConstants.DefaultApiAddress, "API");
         _token = string.IsNullOrWhiteSpace(token) ? null : token;
 
         SocketsHttpHandler? ownedHandler = handler is null
-            ? new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10) }
+            ? new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10), AllowAutoRedirect = false }
             : null;
         try
         {
@@ -63,7 +64,7 @@ public sealed class PluginsPortalClient : IDisposable
         }
 
         _http.Timeout = TimeSpan.FromMinutes(5);
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd(string.IsNullOrWhiteSpace(userAgent) ? "Canonique.Tazel.Portal.PluginsProtocol/1.0" : userAgent);
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd(string.IsNullOrWhiteSpace(userAgent) ? "Canonique.Tazel.Portal.RegistryProtocol/1.0" : userAgent);
     }
 
     /// <summary>The normalized repository base address (no trailing slash).</summary>
@@ -72,47 +73,39 @@ public sealed class PluginsPortalClient : IDisposable
     /// <summary>The normalized authenticated API base address (no trailing slash).</summary>
     public Uri ApiAddress { get; }
 
-    /// <summary>Returns the repository-relative path of a plugin's <c>index.json</c>.</summary>
-    /// <param name="group">The plugin's reverse-DNS group.</param>
-    /// <param name="name">The plugin's name.</param>
+    /// <summary>Returns the repository-relative path of a package's <c>index.json</c>.</summary>
+    /// <param name="group">The package's reverse-DNS group.</param>
+    /// <param name="name">The package's name.</param>
     public static string IndexPath(string group, string name)
     {
-        PluginProtocolValidation.ValidateGroup(group);
-        PluginProtocolValidation.ValidateName(name);
+        RegistryProtocolValidation.ValidateGroup(group);
+        RegistryProtocolValidation.ValidateName(name);
         return $"{group}/{name}/index.json";
     }
 
-    /// <summary>Returns the signature path (<c>&lt;path&gt;.sig</c>) for any repository-relative file path.</summary>
-    /// <param name="path">The repository-relative file path.</param>
-    public static string SignaturePath(string path)
-    {
-        var normalized = PluginProtocolValidation.ValidateRelativePath(path, "signature target");
-        return $"{normalized}.sig";
-    }
-
-    /// <summary>
-    /// Fetches and validates <c>&lt;group&gt;/&lt;name&gt;/index.json</c>, returning <see langword="null"/> on 404.
-    /// </summary>
-    /// <param name="group">The plugin's group.</param>
-    /// <param name="name">The plugin's name.</param>
+    /// <summary>Fetches and validates <c>&lt;group&gt;/&lt;name&gt;/index.json</c>, returning <see langword="null"/> on 404.</summary>
+    /// <param name="group">The package's group.</param>
+    /// <param name="name">The package's name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    public Task<PluginIndexFetchResult?> GetIndexAsync(
+    public Task<RegistryIndexFetchResult?> GetIndexAsync(
         string group,
         string name,
         CancellationToken cancellationToken) =>
-        GetIndexAsync(group, name, null, cancellationToken);
+        GetIndexAsync(group, name, expectedKind: null, etag: null, cancellationToken);
 
     /// <summary>
     /// Fetches and validates <c>&lt;group&gt;/&lt;name&gt;/index.json</c>, returning <see langword="null"/> on 404
     /// or a <c>NotModified</c> result on 304 when <paramref name="etag"/> matches.
     /// </summary>
-    /// <param name="group">The plugin's group.</param>
-    /// <param name="name">The plugin's name.</param>
+    /// <param name="group">The package's group.</param>
+    /// <param name="name">The package's name.</param>
+    /// <param name="expectedKind">Optional expected kind (<c>module</c> or <c>plugin</c>).</param>
     /// <param name="etag">Optional cached ETag sent in <c>If-None-Match</c>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    public async Task<PluginIndexFetchResult?> GetIndexAsync(
+    public async Task<RegistryIndexFetchResult?> GetIndexAsync(
         string group,
         string name,
+        string? expectedKind,
         string? etag,
         CancellationToken cancellationToken)
     {
@@ -132,39 +125,58 @@ public sealed class PluginsPortalClient : IDisposable
 
         if (response.StatusCode == HttpStatusCode.NotModified && !string.IsNullOrWhiteSpace(etag))
         {
-            return new PluginIndexFetchResult(null, null, null, etag, NotModified: true);
+            return new RegistryIndexFetchResult(null, null, null, etag, NotModified: true);
         }
 
         await EnsureSuccessAsync(response, uri, cancellationToken).ConfigureAwait(false);
         var raw = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         var sha256 = ComputeUtf8Sha256(raw);
         var index = DeserializeIndex(raw, uri);
-        PluginProtocolValidation.ValidateIndex(index, group, name);
-        return new PluginIndexFetchResult(index, raw, sha256, response.Headers.ETag?.ToString(), NotModified: false);
+        RegistryProtocolValidation.ValidateIndex(index, group, name, expectedKind);
+        return new RegistryIndexFetchResult(index, raw, sha256, response.Headers.ETag?.ToString(), NotModified: false);
     }
 
     /// <summary>
     /// Fetches a version's <c>manifest.json</c>, verifies its SHA-256 against <paramref name="reference"/> before
     /// deserializing, and validates its contents.
     /// </summary>
-    /// <param name="group">The plugin's group.</param>
-    /// <param name="name">The plugin's name.</param>
+    /// <param name="group">The package's group.</param>
+    /// <param name="name">The package's name.</param>
     /// <param name="version">The expected normalized version.</param>
     /// <param name="reference">The manifest path and SHA-256 from <c>index.json</c>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    public async Task<PluginManifestFetchResult> GetManifestAsync(
+    public Task<RegistryManifestFetchResult> GetManifestAsync(
         string group,
         string name,
         string version,
-        PluginManifestReference reference,
+        RegistryManifestReference reference,
+        CancellationToken cancellationToken) =>
+        GetManifestAsync(group, name, version, reference, expectedKind: null, cancellationToken);
+
+    /// <summary>
+    /// Fetches a version's <c>manifest.json</c>, verifies its SHA-256 against <paramref name="reference"/> before
+    /// deserializing, and validates its contents including optional <paramref name="expectedKind"/>.
+    /// </summary>
+    /// <param name="group">The package's group.</param>
+    /// <param name="name">The package's name.</param>
+    /// <param name="version">The expected normalized version.</param>
+    /// <param name="reference">The manifest path and SHA-256 from <c>index.json</c>.</param>
+    /// <param name="expectedKind">Optional expected kind (<c>module</c> or <c>plugin</c>).</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public async Task<RegistryManifestFetchResult> GetManifestAsync(
+        string group,
+        string name,
+        string version,
+        RegistryManifestReference reference,
+        string? expectedKind,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reference);
-        PluginProtocolValidation.ValidateGroup(group);
-        PluginProtocolValidation.ValidateName(name);
-        PluginProtocolValidation.ValidateVersion(version);
-        var relativeManifestPath = PluginProtocolValidation.ValidateRelativePath(reference.Path, "manifest.path");
-        PluginProtocolValidation.ValidateSha256(reference.Sha256, "manifest.sha256");
+        RegistryProtocolValidation.ValidateGroup(group);
+        RegistryProtocolValidation.ValidateName(name);
+        RegistryProtocolValidation.ValidateVersion(version);
+        var relativeManifestPath = RegistryProtocolValidation.ValidateRelativePath(reference.Path, "manifest.path");
+        RegistryProtocolValidation.ValidateSha256(reference.Sha256, "manifest.sha256");
 
         var uri = BuildRepositoryUri($"{group}/{name}/{relativeManifestPath}");
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
@@ -175,44 +187,18 @@ public sealed class PluginsPortalClient : IDisposable
         var actualSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
         if (!string.Equals(actualSha256, reference.Sha256, StringComparison.Ordinal))
         {
-            throw new PluginProtocolException(
+            throw new RegistryProtocolException(
                 $"Manifest {uri} SHA-256 mismatch: expected {reference.Sha256}, got {actualSha256}.");
         }
 
         var raw = Encoding.UTF8.GetString(bytes);
         var manifest = DeserializeManifest(raw, uri);
-        PluginProtocolValidation.ValidateManifest(manifest, group, name, version);
-        return new PluginManifestFetchResult(manifest, raw, actualSha256);
-    }
-
-    /// <summary>Fetches a detached <c>.sig</c> signature for a file under <c>&lt;group&gt;/&lt;name&gt;/</c>, or <see langword="null"/> on 404.</summary>
-    /// <param name="group">The plugin's group.</param>
-    /// <param name="name">The plugin's name.</param>
-    /// <param name="relativeFilePath">Path relative to <c>&lt;group&gt;/&lt;name&gt;/</c>, such as <c>index.json</c>.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    public async Task<string?> GetSignatureAsync(
-        string group,
-        string name,
-        string relativeFilePath,
-        CancellationToken cancellationToken)
-    {
-        PluginProtocolValidation.ValidateGroup(group);
-        PluginProtocolValidation.ValidateName(name);
-        var sigRelative = SignaturePath(relativeFilePath);
-        var uri = BuildRepositoryUri($"{group}/{name}/{sigRelative}");
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (response.StatusCode == HttpStatusCode.NotFound)
-        {
-            return null;
-        }
-
-        await EnsureSuccessAsync(response, uri, cancellationToken).ConfigureAwait(false);
-        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        RegistryProtocolValidation.ValidateManifest(manifest, group, name, version, expectedKind);
+        return new RegistryManifestFetchResult(manifest, raw, actualSha256);
     }
 
     /// <summary>
-    /// Downloads the plugin archive declared in <paramref name="manifest"/>, verifies both exact byte size and SHA-256
+    /// Downloads the package archive declared in <paramref name="manifest"/>, verifies both exact byte size and SHA-256
     /// before moving it into <paramref name="destinationDirectory"/>, and writes its canonical file name
     /// (<c>&lt;group&gt;.&lt;name&gt;-&lt;version&gt;.tazel.tar.xz</c>).
     /// </summary>
@@ -220,19 +206,19 @@ public sealed class PluginsPortalClient : IDisposable
     /// <param name="manifest">The validated version manifest.</param>
     /// <param name="destinationDirectory">Local directory where the verified archive will be placed.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    public async Task<PluginDownloadResult> DownloadArchiveAsync(
+    public async Task<RegistryDownloadResult> DownloadArchiveAsync(
         string manifestPath,
-        PluginManifest manifest,
+        RegistryManifest manifest,
         string destinationDirectory,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
-        PluginProtocolValidation.ValidateManifest(manifest, manifest.Group, manifest.Name, manifest.Version);
+        RegistryProtocolValidation.ValidateManifest(manifest, manifest.Group, manifest.Name, manifest.Version);
 
-        var archiveEntry = manifest.Files.Single(f => f.Role == PluginProtocolConstants.ArchiveFileRole);
-        var manifestDir = GetParentDirectory(PluginProtocolValidation.ValidateRelativePath(manifestPath, "manifestPath"));
-        var relativeArchivePath = PluginProtocolValidation.ResolveContainedPath(manifestDir, archiveEntry.Path, "manifest.files[archive]");
+        var archiveEntry = manifest.Files.Single(f => f.Role == RegistryProtocolConstants.ArchiveFileRole);
+        var manifestDir = GetParentDirectory(RegistryProtocolValidation.ValidateRelativePath(manifestPath, "manifestPath"));
+        var relativeArchivePath = RegistryProtocolValidation.ResolveContainedPath(manifestDir, archiveEntry.Path, "manifest.files[archive]");
         var uri = BuildRepositoryUri($"{manifest.Group}/{manifest.Name}/{relativeArchivePath}");
 
         Directory.CreateDirectory(destinationDirectory);
@@ -263,9 +249,9 @@ public sealed class PluginsPortalClient : IDisposable
                             }
 
                             writtenBytes += read;
-                            if (writtenBytes > PluginProtocolConstants.MaxArchiveSizeBytes || writtenBytes > archiveEntry.Size)
+                            if (writtenBytes > RegistryProtocolConstants.MaxArchiveSizeBytes || writtenBytes > archiveEntry.Size)
                             {
-                                throw new PluginProtocolException(
+                                throw new RegistryProtocolException(
                                     $"Archive {uri} exceeded declared size ({archiveEntry.Size} bytes).");
                             }
 
@@ -277,19 +263,19 @@ public sealed class PluginsPortalClient : IDisposable
 
             if (writtenBytes != archiveEntry.Size)
             {
-                throw new PluginProtocolException(
+                throw new RegistryProtocolException(
                     $"Archive {uri} size mismatch: expected {archiveEntry.Size} bytes, got {writtenBytes}.");
             }
 
             var actualSha256 = Sha256Sums.Sha256(partialPath);
             if (!string.Equals(actualSha256, archiveEntry.Sha256, StringComparison.Ordinal))
             {
-                throw new PluginProtocolException(
+                throw new RegistryProtocolException(
                     $"Archive {uri} SHA-256 mismatch: expected {archiveEntry.Sha256}, got {actualSha256}.");
             }
 
             File.Move(partialPath, destinationPath, overwrite: true);
-            return new PluginDownloadResult(destinationPath, actualSha256, writtenBytes);
+            return new RegistryDownloadResult(destinationPath, actualSha256, writtenBytes);
         }
         catch
         {
@@ -307,52 +293,87 @@ public sealed class PluginsPortalClient : IDisposable
     /// <param name="cancellationToken">Cancellation token.</param>
     public async Task<string?> DownloadSbomAsync(
         string manifestPath,
-        PluginManifest manifest,
+        RegistryManifest manifest,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(manifest);
-        PluginProtocolValidation.ValidateManifest(manifest, manifest.Group, manifest.Name, manifest.Version);
+        RegistryProtocolValidation.ValidateManifest(manifest, manifest.Group, manifest.Name, manifest.Version);
 
-        var sbomEntry = manifest.Files.SingleOrDefault(f => f.Role == PluginProtocolConstants.SbomFileRole);
+        var sbomEntry = manifest.Files.SingleOrDefault(f => f.Role == RegistryProtocolConstants.SbomFileRole);
         if (sbomEntry is null)
         {
             return null;
         }
 
-        var manifestDir = GetParentDirectory(PluginProtocolValidation.ValidateRelativePath(manifestPath, "manifestPath"));
-        var relativeSbomPath = PluginProtocolValidation.ResolveContainedPath(manifestDir, sbomEntry.Path, "manifest.files[sbom]");
+        var manifestDir = GetParentDirectory(RegistryProtocolValidation.ValidateRelativePath(manifestPath, "manifestPath"));
+        var relativeSbomPath = RegistryProtocolValidation.ResolveContainedPath(manifestDir, sbomEntry.Path, "manifest.files[sbom]");
         var uri = BuildRepositoryUri($"{manifest.Group}/{manifest.Name}/{relativeSbomPath}");
 
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, uri, cancellationToken).ConfigureAwait(false);
 
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        var maxAllowed = Math.Min(sbomEntry.Size, RegistryProtocolConstants.MaxSbomSizeBytes);
+        var bytes = await ReadBoundedBytesAsync(response, uri, maxAllowed, "SBOM", cancellationToken).ConfigureAwait(false);
         if (bytes.LongLength != sbomEntry.Size)
         {
-            throw new PluginProtocolException(
+            throw new RegistryProtocolException(
                 $"SBOM {uri} size mismatch: expected {sbomEntry.Size} bytes, got {bytes.LongLength}.");
         }
 
         var actualSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
         if (!string.Equals(actualSha256, sbomEntry.Sha256, StringComparison.Ordinal))
         {
-            throw new PluginProtocolException(
+            throw new RegistryProtocolException(
                 $"SBOM {uri} SHA-256 mismatch: expected {sbomEntry.Sha256}, got {actualSha256}.");
         }
 
         return Encoding.UTF8.GetString(bytes);
     }
 
+    private static async Task<byte[]> ReadBoundedBytesAsync(
+        HttpResponseMessage response,
+        Uri uri,
+        long maxBytes,
+        string label,
+        CancellationToken cancellationToken)
+    {
+        var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using (stream.ConfigureAwait(false))
+        {
+            using var memory = new MemoryStream();
+            var buffer = new byte[16384];
+            long total = 0;
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+                if (total > maxBytes)
+                {
+                    throw new RegistryProtocolException($"{label} {uri} exceeded declared size ({maxBytes} bytes).");
+                }
+
+                await memory.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            }
+
+            return memory.ToArray();
+        }
+    }
+
     /// <summary>Checks whether the authenticated PAT is authorized to push to <paramref name="group"/>.</summary>
     /// <param name="group">The reverse-DNS group to check.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    public async Task<PluginNamespaceStatus> CheckNamespaceAsync(
+    public async Task<RegistryNamespaceStatus> CheckNamespaceAsync(
         string group,
         CancellationToken cancellationToken)
     {
         RequireToken();
-        PluginProtocolValidation.ValidateGroup(group);
+        RegistryProtocolValidation.ValidateGroup(group);
         var uri = BuildApiUri($"v1/portal/namespaces/{Uri.EscapeDataString(group)}");
         using var request = CreateAuthenticatedRequest(HttpMethod.Get, uri);
         using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -361,36 +382,34 @@ public sealed class PluginsPortalClient : IDisposable
         var raw = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return JsonSerializer.Deserialize<PluginNamespaceStatus>(raw, PluginProtocolJson.Options)
-                ?? throw new PluginProtocolException($"{uri} returned an empty namespace status.");
+            return JsonSerializer.Deserialize<RegistryNamespaceStatus>(raw, RegistryProtocolJson.Options)
+                ?? throw new RegistryProtocolException($"{uri} returned an empty namespace status.");
         }
         catch (JsonException ex)
         {
-            throw new PluginProtocolException($"{uri} returned invalid namespace JSON: {ex.Message}", ex);
+            throw new RegistryProtocolException($"{uri} returned invalid namespace JSON: {ex.Message}", ex);
         }
     }
 
-    /// <summary>
-    /// Validates and publishes a plugin version (manifest and archive) using the configured PAT.
-    /// </summary>
-    /// <param name="manifest">The plugin version manifest.</param>
+    /// <summary>Validates and publishes a module or plugin version (manifest and archive) using the configured PAT.</summary>
+    /// <param name="manifest">The package version manifest.</param>
     /// <param name="archivePath">Local path to the <c>.tazel.tar.xz</c> archive.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     public Task PushAsync(
-        PluginManifest manifest,
+        RegistryManifest manifest,
         string archivePath,
         CancellationToken cancellationToken) =>
         PushAsync(manifest, archivePath, null, cancellationToken);
 
     /// <summary>
-    /// Validates and publishes a plugin version (manifest, archive, and optional CycloneDX SBOM) using the configured PAT.
+    /// Validates and publishes a module or plugin version (manifest, archive, and optional CycloneDX SBOM) using the configured PAT.
     /// </summary>
-    /// <param name="manifest">The plugin version manifest.</param>
+    /// <param name="manifest">The package version manifest.</param>
     /// <param name="archivePath">Local path to the <c>.tazel.tar.xz</c> archive.</param>
     /// <param name="sbomJson">Optional CycloneDX JSON text when the manifest lists an <c>sbom</c> entry.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     public async Task PushAsync(
-        PluginManifest manifest,
+        RegistryManifest manifest,
         string archivePath,
         string? sbomJson,
         CancellationToken cancellationToken)
@@ -398,12 +417,12 @@ public sealed class PluginsPortalClient : IDisposable
         RequireToken();
         ArgumentNullException.ThrowIfNull(manifest);
         ArgumentException.ThrowIfNullOrWhiteSpace(archivePath);
-        PluginProtocolValidation.ValidateManifest(manifest, manifest.Group, manifest.Name, manifest.Version);
+        RegistryProtocolValidation.ValidateManifest(manifest, manifest.Group, manifest.Name, manifest.Version);
 
         var (archiveEntry, sbomEntry) = ValidateLocalPushInputs(manifest, archivePath, sbomJson);
 
-        var uri = BuildApiUri("v1/portal/plugins/push");
-        var manifestJson = JsonSerializer.Serialize(manifest, PluginProtocolJson.Options);
+        var uri = BuildApiUri("v1/portal/registry/push");
+        var manifestJson = JsonSerializer.Serialize(manifest, RegistryProtocolJson.Options);
 
         using var multipart = new MultipartFormDataContent();
         using var manifestContent = new StringContent(manifestJson, Encoding.UTF8, "application/json");
@@ -437,13 +456,15 @@ public sealed class PluginsPortalClient : IDisposable
         }
     }
 
-    /// <summary>Yanks a published plugin version with a required public reason.</summary>
-    /// <param name="group">The plugin's group.</param>
-    /// <param name="name">The plugin's name.</param>
+    /// <summary>Yanks a published module or plugin version with a required public reason.</summary>
+    /// <param name="kind">Package kind (<c>module</c> or <c>plugin</c>).</param>
+    /// <param name="group">The package's group.</param>
+    /// <param name="name">The package's name.</param>
     /// <param name="version">The version to yank.</param>
     /// <param name="reason">Required public reason for yanking.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     public async Task YankAsync(
+        string kind,
         string group,
         string name,
         string version,
@@ -451,16 +472,17 @@ public sealed class PluginsPortalClient : IDisposable
         CancellationToken cancellationToken)
     {
         RequireToken();
-        PluginProtocolValidation.ValidateGroup(group);
-        PluginProtocolValidation.ValidateName(name);
-        PluginProtocolValidation.ValidateVersion(version);
+        RegistryProtocolValidation.ValidateKind(kind);
+        RegistryProtocolValidation.ValidateGroup(group);
+        RegistryProtocolValidation.ValidateName(name);
+        RegistryProtocolValidation.ValidateVersion(version);
         if (string.IsNullOrWhiteSpace(reason))
         {
-            throw new PluginProtocolException("A non-empty public reason is required to yank a plugin version.");
+            throw new RegistryProtocolException("A non-empty public reason is required to yank a version.");
         }
 
-        var uri = BuildApiUri("v1/portal/plugins/yank");
-        var payload = JsonSerializer.Serialize(new PluginYankRequest(group, name, version, reason.Trim()), PluginProtocolJson.Options);
+        var uri = BuildApiUri("v1/portal/registry/yank");
+        var payload = JsonSerializer.Serialize(new RegistryYankRequest(kind, group, name, version, reason.Trim()), RegistryProtocolJson.Options);
         using var request = CreateAuthenticatedRequest(HttpMethod.Post, uri);
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         request.Content = content;
@@ -468,24 +490,27 @@ public sealed class PluginsPortalClient : IDisposable
         await EnsureSuccessAsync(response, uri, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Reverses a mistaken yank on a published plugin version.</summary>
-    /// <param name="group">The plugin's group.</param>
-    /// <param name="name">The plugin's name.</param>
+    /// <summary>Reverses a mistaken yank on a published module or plugin version.</summary>
+    /// <param name="kind">Package kind (<c>module</c> or <c>plugin</c>).</param>
+    /// <param name="group">The package's group.</param>
+    /// <param name="name">The package's name.</param>
     /// <param name="version">The version to unyank.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     public async Task UnyankAsync(
+        string kind,
         string group,
         string name,
         string version,
         CancellationToken cancellationToken)
     {
         RequireToken();
-        PluginProtocolValidation.ValidateGroup(group);
-        PluginProtocolValidation.ValidateName(name);
-        PluginProtocolValidation.ValidateVersion(version);
+        RegistryProtocolValidation.ValidateKind(kind);
+        RegistryProtocolValidation.ValidateGroup(group);
+        RegistryProtocolValidation.ValidateName(name);
+        RegistryProtocolValidation.ValidateVersion(version);
 
-        var uri = BuildApiUri("v1/portal/plugins/unyank");
-        var payload = JsonSerializer.Serialize(new PluginUnyankRequest(group, name, version), PluginProtocolJson.Options);
+        var uri = BuildApiUri("v1/portal/registry/unyank");
+        var payload = JsonSerializer.Serialize(new RegistryUnyankRequest(kind, group, name, version), RegistryProtocolJson.Options);
         using var request = CreateAuthenticatedRequest(HttpMethod.Post, uri);
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         request.Content = content;
@@ -500,48 +525,48 @@ public sealed class PluginsPortalClient : IDisposable
     {
         if (!address.IsAbsoluteUri)
         {
-            throw new PluginProtocolException($"The {kind} address '{address}' must be an absolute URI.");
+            throw new RegistryProtocolException($"The {kind} address '{address}' must be an absolute URI.");
         }
 
         if (!string.Equals(address.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) && !address.IsLoopback)
         {
-            throw new PluginProtocolException($"The {kind} address '{address}' must use https:// (except loopback for testing).");
+            throw new RegistryProtocolException($"The {kind} address '{address}' must use https:// (except loopback for testing).");
         }
 
         if (!string.IsNullOrEmpty(address.UserInfo) || !string.IsNullOrEmpty(address.Query) || !string.IsNullOrEmpty(address.Fragment))
         {
-            throw new PluginProtocolException($"The {kind} address '{address}' must not contain credentials, query, or fragment.");
+            throw new RegistryProtocolException($"The {kind} address '{address}' must not contain credentials, query, or fragment.");
         }
 
         return new Uri(address.ToString().TrimEnd('/'));
     }
 
-    private static (PluginFileEntry Archive, PluginFileEntry? Sbom) ValidateLocalPushInputs(
-        PluginManifest manifest,
+    private static (RegistryFileEntry Archive, RegistryFileEntry? Sbom) ValidateLocalPushInputs(
+        RegistryManifest manifest,
         string archivePath,
         string? sbomJson)
     {
         if (!File.Exists(archivePath))
         {
-            throw new PluginProtocolException($"Archive file not found: '{archivePath}'.");
+            throw new RegistryProtocolException($"Archive file not found: '{archivePath}'.");
         }
 
-        var archiveEntry = manifest.Files.Single(f => f.Role == PluginProtocolConstants.ArchiveFileRole);
+        var archiveEntry = manifest.Files.Single(f => f.Role == RegistryProtocolConstants.ArchiveFileRole);
         var fileInfo = new FileInfo(archivePath);
         if (fileInfo.Length != archiveEntry.Size)
         {
-            throw new PluginProtocolException(
+            throw new RegistryProtocolException(
                 $"Local archive size ({fileInfo.Length}) does not match manifest size ({archiveEntry.Size}).");
         }
 
         var actualArchiveSha = Sha256Sums.Sha256(archivePath);
         if (!string.Equals(actualArchiveSha, archiveEntry.Sha256, StringComparison.Ordinal))
         {
-            throw new PluginProtocolException(
+            throw new RegistryProtocolException(
                 $"Local archive SHA-256 ({actualArchiveSha}) does not match manifest SHA-256 ({archiveEntry.Sha256}).");
         }
 
-        var sbomEntry = manifest.Files.SingleOrDefault(f => f.Role == PluginProtocolConstants.SbomFileRole);
+        var sbomEntry = manifest.Files.SingleOrDefault(f => f.Role == RegistryProtocolConstants.SbomFileRole);
         if (sbomEntry is not null)
         {
             ValidateLocalSbom(sbomEntry, sbomJson);
@@ -550,18 +575,18 @@ public sealed class PluginsPortalClient : IDisposable
         return (archiveEntry, sbomEntry);
     }
 
-    private static void ValidateLocalSbom(PluginFileEntry sbomEntry, string? sbomJson)
+    private static void ValidateLocalSbom(RegistryFileEntry sbomEntry, string? sbomJson)
     {
         if (string.IsNullOrWhiteSpace(sbomJson))
         {
-            throw new PluginProtocolException("Manifest declares an 'sbom' file, so sbomJson must be provided.");
+            throw new RegistryProtocolException("Manifest declares an 'sbom' file, so sbomJson must be provided.");
         }
 
         var sbomBytes = Encoding.UTF8.GetBytes(sbomJson);
         var sbomSha = Convert.ToHexStringLower(SHA256.HashData(sbomBytes));
         if (sbomBytes.LongLength != sbomEntry.Size || !string.Equals(sbomSha, sbomEntry.Sha256, StringComparison.Ordinal))
         {
-            throw new PluginProtocolException("Provided sbomJson does not match the manifest's 'sbom' size or SHA-256.");
+            throw new RegistryProtocolException("Provided sbomJson does not match the manifest's 'sbom' size or SHA-256.");
         }
     }
 
@@ -574,29 +599,29 @@ public sealed class PluginsPortalClient : IDisposable
     private static string ComputeUtf8Sha256(string text) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
-    private static PluginIndex DeserializeIndex(string raw, Uri uri)
+    private static RegistryIndex DeserializeIndex(string raw, Uri uri)
     {
         try
         {
-            return JsonSerializer.Deserialize<PluginIndex>(raw, PluginProtocolJson.Options)
-                ?? throw new PluginProtocolException($"{uri} returned an empty plugin index.");
+            return JsonSerializer.Deserialize<RegistryIndex>(raw, RegistryProtocolJson.Options)
+                ?? throw new RegistryProtocolException($"{uri} returned an empty registry index.");
         }
         catch (JsonException ex)
         {
-            throw new PluginProtocolException($"{uri} is not a valid plugin index: {ex.Message}", ex);
+            throw new RegistryProtocolException($"{uri} is not a valid registry index: {ex.Message}", ex);
         }
     }
 
-    private static PluginManifest DeserializeManifest(string raw, Uri uri)
+    private static RegistryManifest DeserializeManifest(string raw, Uri uri)
     {
         try
         {
-            return JsonSerializer.Deserialize<PluginManifest>(raw, PluginProtocolJson.Options)
-                ?? throw new PluginProtocolException($"{uri} is not a valid plugin manifest.");
+            return JsonSerializer.Deserialize<RegistryManifest>(raw, RegistryProtocolJson.Options)
+                ?? throw new RegistryProtocolException($"{uri} returned an empty registry manifest.");
         }
         catch (JsonException ex)
         {
-            throw new PluginProtocolException($"{uri} is not a valid plugin manifest: {ex.Message}", ex);
+            throw new RegistryProtocolException($"{uri} is not a valid registry manifest: {ex.Message}", ex);
         }
     }
 
@@ -619,7 +644,7 @@ public sealed class PluginsPortalClient : IDisposable
     {
         if (_token is null)
         {
-            throw new PluginProtocolException("An authenticated Personal Access Token is required for this operation.");
+            throw new RegistryProtocolException("An authenticated Personal Access Token is required for this operation.");
         }
     }
 
@@ -642,7 +667,7 @@ public sealed class PluginsPortalClient : IDisposable
         }
         catch (HttpRequestException ex)
         {
-            throw new PluginProtocolException($"Request to {request.RequestUri} failed: {ex.Message}", ex);
+            throw new RegistryProtocolException($"Request to {request.RequestUri} failed: {ex.Message}", ex);
         }
     }
 
@@ -655,7 +680,7 @@ public sealed class PluginsPortalClient : IDisposable
 
         var detail = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         var suffix = string.IsNullOrWhiteSpace(detail) ? "" : $": {detail.Trim()}";
-        throw new PluginProtocolException(
+        throw new RegistryProtocolException(
             string.Create(CultureInfo.InvariantCulture, $"{uri} returned HTTP {(int)response.StatusCode}{suffix}"),
             response.StatusCode);
     }

@@ -1,0 +1,18 @@
+<!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Client library and JSON protocol contracts for Tazel Portal Registry (modules and plugins); the NuGet package Canonique.Tazel.Portal.RegistryProtocol. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Canonique.Tazel.Portal.RegistryProtocol</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <PackageId>Canonique.Tazel.Portal.RegistryProtocol</PackageId>
+    <Description>Client library and JSON protocol contracts for Tazel Portal Registry: unified module and plugin indexes, version manifests, verified archive and SBOM downloads, and authenticated push/yank operations.</Description>
+    <PackageTags>tazel;portal;registry;modules;plugins;protocol</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Canonique.Tazel.Packaging/Canonique.Tazel.Packaging.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="NuGet.Versioning" />
+  </ItemGroup>
+</Project>

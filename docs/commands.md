@@ -585,10 +585,10 @@ profiles with llvm-profdata and writes `coverage/coverage.lcov` in the configura
 summary; `.tazel/out/<platform>-<mode>-coverage/current/coverage/coverage.lcov` reaches the last one. It needs clang;
 llvm-profdata and llvm-cov are taken beside clang, else from PATH. Zig tests run without coverage.
 
-## Tazel Portal Modules
+## Tazel Portal Registry
 
-A dependency `Module.From(new() { Group, Name, Version, Alias })` comes from Tazel Portal Modules, at
-`https://modules.tazel.net` or the address in `TAZEL_PORTAL_MODULES_URL`. Its `Version` is a NuGet version or range
+A dependency `Module.From(new() { Group, Name, Version, Alias })` comes from Tazel Portal Registry, at
+`https://registry.tazel.net` or the address in `TAZEL_PORTAL_REGISTRY_URL`. Its `Version` is a NuGet version or range
 ([Project files](project-files.md)). The Z3 resolver is the only one: it reads the manifest of every module the
 requests reach, `<group>/<name>/versions/<version>/manifest.json`, and chooses as few modules as possible, then the highest
 version of each in `group:module` order, among the versions every request and every chosen version's dependencies
@@ -601,50 +601,71 @@ the locked one is an error, from a registry and from `vendor/` alike. `tazel ven
 that are used into `vendor/`, which has the layout of a registry, and resolution and fetching read `vendor/` first, so a module with it builds offline.
 
 The registries are those of [`tazel_registries.txt`](#tazel_registriestxt) by their priority (the module's, else the user's,
-else the built-in `portal-modules`). A module comes from the highest-priority registry that has its index; only an index
-that is not there sends Tazel to the next one. Any other answer is an error naming the registry, never a fallback: 401 and
-403 ask for credentials, other 4xx answers stop, and a timeout or a 5xx is retried twice with backoff before it stops
+else the built-in `portal-registry`). A module comes from the highest-priority registry that has its index; only an index
+that is not there (across all mirrors of that registry) sends Tazel to the next one. Any other answer is an error naming the registry, never a fallback to a lower registry: 401 and
+403 ask for credentials, other 4xx answers stop, and a timeout or a 5xx is retried twice with backoff before moving to the next mirror or stopping
 (connecting may take 10 s, a request 30 s). `Registry =` in `Module.From` asks that registry alone, and two different
-pins of one module are refused. The lock records each module's registry. A registry's token is read from
+pins of one module are refused. The lock records each module's registry name. A registry's token is read from
 `TAZEL_REGISTRY_<NAME>_TOKEN` and sent as a bearer token. Indexes and manifests from HTTPS are kept in
-`$TAZEL_HOME/Cache/registries/<key>/`, an index with its ETag, which is revalidated with `If-None-Match` on each resolution, and
+`$TAZEL_HOME/Cache/registries/<key>/` (keyed by the registry name and canonical sorted mirror set), an index with its ETag, which is revalidated with `If-None-Match` on each resolution, and
 read without asking under `--offline`.
 
 ## tazel_registries.txt
 
-Where modules come from. The file stands beside `MODULE.csx`, or in `$TAZEL_HOME/User/` for all projects of a user; the first
+Where modules and plugins come from. The file stands beside `MODULE.csx`, or in `$TAZEL_HOME/User/` for all projects of a user; the first
 one found counts alone.
 
 ```ini
 [ours]
-URI=https://modules.example.com
+Mirror=https://registry.example.com
+Doc="Internal company registry"
 Priority=100
 Groups=com.example.*
 Groups=org.example.*
 
+[replicated]
+MirrorList=registries/replicated.list
+Priority=50
+
 [trial]
-URI="https://trial.example.com"
+Mirror="https://trial.example.com"
 Priority=0        # asked only when a module names it
 
-[portal-modules]  # built in; without the section it is as here
-Enabled=true
+[portal-registry] # built in; without the section it is as here
+Enabled=True
 Priority=1
 ```
 
-- **`URI`** is required, except for `portal-modules`, which has none. It is one of these:
-  - `https://`, without a query, a fragment or a password.
-  - `file:///home/user/registry`, or `file:///C:/registry`, a directory of this machine. An address with a host, such as
-    `file://server/share`, is refused, since opening one can send a user's credentials to that server.
-  - `../registry` or `./registry`, from the directory of the file. In a module's own file that is the better one, because an
-    absolute path is right on one computer only.
-- **`Priority`** is a number from 0 to 100, and required. The registry with the highest one is asked first, and no two have the
+- **`Mirror`** or **`MirrorList`** is required (mutually exclusive), except for `portal-registry`, which has neither.
+  - **`Mirror`** takes one address (cannot be repeated):
+    - `https://`, without a query, a fragment or a password.
+    - `file:///home/user/registry`, or `file:///C:/registry`, a directory of this machine. An address with a host, such as
+      `file://server/share`, is refused, since opening one can send a user's credentials to that server.
+    - `../registry`, `./registry`, or `registries/local`, relative to the directory of the file. In a module's own file that is the better one, because an
+      absolute path is right on one computer only.
+  - **`MirrorList`** names a local file (recommended: `registries/<name>.list`, resolved from the directory of `tazel_registries.txt`) containing one mirror address per line in FIFO priority order. `#` and `;` start comments at the beginning of a line only; trailing text after an address is an error.
+- **`Doc`** is an optional single-line description printed by `tazel registries what-is <table>`.
+- **`Priority`** is a number from 0 to 100, and required. The registry with the highest one is asked first, and no two enabled registries have the
   same. One with 0 is never chosen by itself, only when `Module.From` names it with `Registry =`; more than one may have 0.
-- **`Enabled`** is `true` or `false`, and `true` when it is left out.
+- **`Enabled`** is case-sensitive `True` or `False`, and `True` when it is left out.
 - **`Groups`** names groups that come from this registry and from no other, even when a module is missing there. So nobody can
   put a module of the same name into a registry that is asked later. `com.example.*` is `com.example` and all below it,
   `com.example` that group alone, and the closest entry counts. It may be repeated. A registry that is off keeps its groups.
-- A value may stand in single or double quotes, and spaces around `=` do not matter. `#` starts a comment at the start of a
+- A value may stand in single or double quotes (`"..."` supports `\"` and `\\`, `'...'` is raw), and spaces around `=` do not matter. `#` starts a comment at the start of a
   line or after a space.
+
+Manage `tazel_registries.txt` and mirror lists directly from the CLI without losing comments or ordering:
+
+```sh
+tazel registries validate [<file>] [--user]
+tazel registries what-is <property|table> [--user]
+tazel registries new ours --properties=Priority=50,Mirror=https://registry.example.com [--user]
+tazel registries edit ours --properties=Priority=100,-Mirror,+MirrorList=registries/ours.list [--user]
+tazel registries rename ours team [--user]
+tazel registries delete team [--user]
+tazel registries mirrorlist validate registries/ours.list
+tazel registries mirrorlist new registries/ours.list --mirrors=https://eu.example.com,https://us.example.com
+```
 
 A registry has the same files behind HTTPS and in a directory, so a directory can be copied to a web server as it is. The names
 of the archives come from the manifest:

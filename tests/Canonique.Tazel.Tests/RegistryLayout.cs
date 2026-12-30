@@ -7,7 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Canonique.Tazel.Archive;
-using Canonique.Tazel.Portal.ModulesProtocol;
+using Canonique.Tazel.Portal.RegistryProtocol;
 
 namespace Canonique.Tazel.Tests;
 
@@ -46,20 +46,20 @@ internal static class RegistryLayout
     public static void Describe(
         string registry, string group, string module, string version, string archive, params (string Group, string Module, string Version)[] dependencies)
     {
-        ModuleDependency[] needs = [.. dependencies.Select(entry => new ModuleDependency(entry.Group, entry.Module, entry.Version))];
+        RegistryDependency[] needs = [.. dependencies.Select(entry => new RegistryDependency(entry.Group, entry.Module, entry.Version))];
         var directory = Path.GetDirectoryName(archive)!;
         var manifest = Path.Combine(directory, "manifest.json");
         File.WriteAllText(manifest, JsonSerializer.Serialize(
-            new ModuleManifest(null, 1, group, module, version, "A module.", "MIT", ["Jane Doe"], null, null, null, needs,
-                [new ModuleFileEntry("archive", Path.GetFileName(archive), new FileInfo(archive).Length, Sha256Sums.Sha256(archive))]),
-            ModuleProtocolJson.Options));
+            new RegistryManifest(null, 1, RegistryProtocolConstants.ModuleKind, group, module, version, "A module.", "MIT", ["Jane Doe"], null, null, null, needs,
+                [new RegistryFileEntry("archive", Path.GetFileName(archive), new FileInfo(archive).Length, Sha256Sums.Sha256(archive))]),
+            RegistryProtocolJson.Options));
 
         var index = IndexPath(registry, group, module);
-        List<ModuleIndexVersion> versions = File.Exists(index)
-            ? [.. JsonSerializer.Deserialize<ModuleIndex>(File.ReadAllText(index), ModuleProtocolJson.Options)!.Versions.Where(entry => entry.Version != version)]
+        List<RegistryIndexVersion> versions = File.Exists(index)
+            ? [.. JsonSerializer.Deserialize<RegistryIndex>(File.ReadAllText(index), RegistryProtocolJson.Options)!.Versions.Where(entry => entry.Version != version)]
             : [];
-        versions.Add(new ModuleIndexVersion(version, DateTimeOffset.UnixEpoch, false, null, null, needs,
-            new ModuleManifestReference($"versions/{version}/manifest.json", Sha256Sums.Sha256(manifest))));
-        File.WriteAllText(index, JsonSerializer.Serialize(new ModuleIndex(null, 1, group, module, versions), ModuleProtocolJson.Options));
+        versions.Add(new RegistryIndexVersion(version, DateTimeOffset.UnixEpoch, false, null, null, needs,
+            new RegistryManifestReference($"versions/{version}/manifest.json", Sha256Sums.Sha256(manifest))));
+        File.WriteAllText(index, JsonSerializer.Serialize(new RegistryIndex(null, 1, RegistryProtocolConstants.ModuleKind, group, module, versions), RegistryProtocolJson.Options));
     }
 }

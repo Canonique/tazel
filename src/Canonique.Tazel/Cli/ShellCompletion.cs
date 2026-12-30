@@ -133,6 +133,7 @@ internal static class ShellCompletion
         ("envs", "Validate tazel_envs.txt"),
         ("tool", "Launch or wrap external tazel tools"),
         ("ignore", "Manage .tazelignore"),
+        ("registries", "Manage tazel_registries.txt and mirror lists"),
         ("toolchain", "List toolchains, show which one a platform takes, and check this machine's"),
         ("ferme", "Serve a remote cache, run its actions, and manage its tokens"),
         ("plugin", "Trust, untrust, list, push, and yank plugins"),

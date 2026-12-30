@@ -10,15 +10,20 @@
   - `tazel modules` is renamed to `tazel mod` and `tazel plugins` is renamed to `tazel plugin`; the old names keep working with a deprecation warning until Tazel 1.0.0.
   - `.tazelignore` drops `include:`, `import:`, and `pragma:` directives (and `$TAZEL_HOME/Include/Ignore/`), failing with a clear diagnostic when present; gitignore rules plus `regex:` and `!regex:` stay.
   - `tazel ignore` verbs are aligned to `validate [<file>]`, `why <path>`, `new --from=<path>`, `add <pattern>`, and `delete <pattern>` (`create-from` and `del` warn until Tazel 1.0.0).
-
-- **`tazel_registries.txt` has a new syntax.** Each registry is a section with `URI=` and `Priority=`, and the highest priority is
-  asked first. Tazel refuses a file of the old syntax, a numbered list, and shows it in the new one. New with it:
-  - `Priority=0` keeps a registry from being asked unless a module names it, and `Enabled=false` turns one off.
-  - `Groups=com.example.*` says that these groups come from this registry alone, so nobody can put a module of the same name into
-    another one.
-  - `portal-modules` is there without being named, with the lowest priority. `[portal-modules]` with `Enabled=false` turns it off.
-  - `tazel+https://`, which was plain HTTPS by another name, is refused, and so are `tazel+ssh://` and `tazel://`, which never worked.
-- **A module registry can be a directory:** `URI=file:///home/user/registry`, or `URI=../registry` from the directory of the file. It
+- **Unified registry protocol (`Canonique.Tazel.Portal.RegistryProtocol`).** Replaces the separate `ModulesProtocol` and
+  `PluginsProtocol` NuGet packages with a single contract targeting `https://registry.tazel.net` and
+  `https://schemas.canonique.co/...`. Every `index.json` and `manifest.json` now carries `"kind": "module" | "plugin"`,
+  manifests support both `license` and `licenseFile` under the SPDX recommendation policy, and HTTP redirects are disabled
+  on registry clients so bearer tokens are never forwarded across origins.
+- **`tazel_registries.txt` now uses `Canonique.Tazel.INI`, `portal-registry`, `Mirror`/`MirrorList`, `Doc`, case-sensitive `True`/`False`, and `tazel registries`.**
+  - `[portal-registry]` (`https://registry.tazel.net`) replaces `[portal-modules]`.
+  - `Mirror=` (single address) or `MirrorList=` (local FIFO mirror list file with `#`/`;` start-of-line comments) replaces `URI=`.
+  - Optional `Doc=` describes a registry; `Enabled=` takes case-sensitive `True` or `False`; `Priority=0` keeps a registry from being asked unless a module names it; `Groups=com.example.*` claims exclusive group ownership.
+  - Cache and keyring keys hash the normalized registry name with the canonical sorted mirror set SHA-256.
+  - `LOCK.sqlite3` schema v3 omits `tazel_version` from `meta` (avoiding noisy diffs across Tazel patch versions) and adds a `plugins` table.
+  - New CLI commands: `tazel registries validate|what-is|new|edit|rename|delete` and `tazel registries mirrorlist validate|new` (`--user` supported).
+  - `tazel+https://`, `tazel+ssh://`, and `tazel://` remain refused.
+- **A module registry can be a directory:** `Mirror=file:///home/user/registry`, or `Mirror=../registry` from the directory of the file. It
   is read where it is, so it works without a network and with `--offline`.
 - **A registry has another layout,** the same behind HTTPS and in a directory: `<group>/<name>/index.json` lists the versions, and
   `versions/<version>/manifest.json` names the files of one with their SHA-256. Tazel no longer reads

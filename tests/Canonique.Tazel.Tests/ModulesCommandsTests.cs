@@ -115,8 +115,8 @@ public sealed class ModulesCommandsTests
             var shaB = new string('b', 64);
             var docA = new LockDocument(
                 "0.5.0", "com.example", "app", "1.0.0",
-                [new LockRequest("com.acme", "core", "1.0.0", null, "portal-modules")],
-                [new LockModule("com.acme", "core", "1.0.0", null, "registry", "portal-modules", shaA, shaA, null)],
+                [new LockRequest("com.acme", "core", "1.0.0", null, "portal-registry")],
+                [new LockModule("com.acme", "core", "1.0.0", null, "registry", "portal-registry", shaA, shaA, null)],
                 [new LockEdge("com.example", "app", "com.acme", "core", "1.0.0")]);
             var docB = docA with
             {
@@ -161,13 +161,13 @@ public sealed class ModulesCommandsTests
             var baseDoc = new LockDocument("0.5.0", "com.example", "app", "1.0.0", [], [], []);
             var oursDoc = new LockDocument(
                 "0.5.0", "com.example", "app", "1.0.0",
-                [new LockRequest("com.acme", "a", "1.0.0", null, "portal-modules")],
-                [new LockModule("com.acme", "a", "1.0.0", null, "registry", "portal-modules", sha, sha, null)],
+                [new LockRequest("com.acme", "a", "1.0.0", null, "portal-registry")],
+                [new LockModule("com.acme", "a", "1.0.0", null, "registry", "portal-registry", sha, sha, null)],
                 [new LockEdge("com.example", "app", "com.acme", "a", "1.0.0")]);
             var theirsDoc = new LockDocument(
                 "0.5.0", "com.example", "app", "1.0.0",
-                [new LockRequest("com.acme", "b", "2.0.0", null, "portal-modules")],
-                [new LockModule("com.acme", "b", "2.0.0", null, "registry", "portal-modules", sha, sha, null)],
+                [new LockRequest("com.acme", "b", "2.0.0", null, "portal-registry")],
+                [new LockModule("com.acme", "b", "2.0.0", null, "registry", "portal-registry", sha, sha, null)],
                 [new LockEdge("com.example", "app", "com.acme", "b", "2.0.0")]);
 
             var basePath = Path.Combine(dir, "base.sqlite3");
@@ -186,8 +186,8 @@ public sealed class ModulesCommandsTests
             // NuGet ranges: a bare 2.0.0 is >= 2.0.0, which ours' >= 1.0.0 allows, so both sides hold with a at 2.0.0.
             var raisedTheirs = new LockDocument(
                 "0.5.0", "com.example", "app", "1.0.0",
-                [new LockRequest("com.acme", "a", "2.0.0", null, "portal-modules")],
-                [new LockModule("com.acme", "a", "2.0.0", null, "registry", "portal-modules", sha, sha, null)],
+                [new LockRequest("com.acme", "a", "2.0.0", null, "portal-registry")],
+                [new LockModule("com.acme", "a", "2.0.0", null, "registry", "portal-registry", sha, sha, null)],
                 [new LockEdge("com.example", "app", "com.acme", "a", "2.0.0")]);
             Lockfile.Write(oursPath, oursDoc);
             Lockfile.Write(theirsPath, raisedTheirs);
@@ -198,11 +198,11 @@ public sealed class ModulesCommandsTests
             Assert.Equal("[2.0.0, )", Assert.Single(raised.Requests).VersionRange);
 
             // Exact versions that differ cannot both hold: a conflict, and ours stays as it was.
-            var exactOurs = oursDoc with { Requests = [new LockRequest("com.acme", "a", "[1.0.0]", null, "portal-modules")] };
+            var exactOurs = oursDoc with { Requests = [new LockRequest("com.acme", "a", "[1.0.0]", null, "portal-registry")] };
             var conflictTheirs = new LockDocument(
                 "0.5.0", "com.example", "app", "1.0.0",
-                [new LockRequest("com.acme", "a", "[2.0.0]", null, "portal-modules")],
-                [new LockModule("com.acme", "a", "2.0.0", null, "registry", "portal-modules", sha, sha, null)],
+                [new LockRequest("com.acme", "a", "[2.0.0]", null, "portal-registry")],
+                [new LockModule("com.acme", "a", "2.0.0", null, "registry", "portal-registry", sha, sha, null)],
                 [new LockEdge("com.example", "app", "com.acme", "a", "2.0.0")]);
             Lockfile.Write(oursPath, exactOurs);
             Lockfile.Write(theirsPath, conflictTheirs);
@@ -213,7 +213,7 @@ public sealed class ModulesCommandsTests
             Assert.Equal(originalBytes, File.ReadAllBytes(oursPath));
 
             // The same module under two aliases is a conflict as well.
-            var aliasTheirs = oursDoc with { Requests = [new LockRequest("com.acme", "a", "1.0.0", "other", "portal-modules")] };
+            var aliasTheirs = oursDoc with { Requests = [new LockRequest("com.acme", "a", "1.0.0", "other", "portal-registry")] };
             Lockfile.Write(oursPath, oursDoc);
             Lockfile.Write(theirsPath, aliasTheirs);
             originalBytes = File.ReadAllBytes(oursPath);
