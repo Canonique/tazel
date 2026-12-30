@@ -19,7 +19,7 @@ using Canonique.Tazel.Runtime;
 namespace Canonique.Tazel.Dsl.Settings;
 
 /// <summary>Operating-system filter of a <c>[SetShellOutputs*]</c> section in <c>tazel_settings.txt</c>.</summary>
-public enum ShellOutputScope
+internal enum ShellOutputScope
 {
     /// <summary><c>[SetShellOutputs]</c>: applies on every operating system.</summary>
     All,
@@ -42,17 +42,17 @@ public enum ShellOutputScope
 /// <param name="Command">The shell command line to execute.</param>
 /// <param name="Scope">The OS filter of the section it came from.</param>
 /// <param name="Source">File and line where it was written.</param>
-public sealed record ShellOutputDefinition(string Name, string Command, ShellOutputScope Scope, string Source);
+internal sealed record ShellOutputDefinition(string Name, string Command, ShellOutputScope Scope, string Source);
 
 /// <summary>One entry in <c>[SetEnvironment]</c>: either a literal string or a reference to a user shell output.</summary>
 /// <param name="Name">The variable name read by <c>GetEnvironment.From</c>.</param>
 /// <param name="Literal">The literal string value, or null when <paramref name="ShellOutputKey"/> is set.</param>
 /// <param name="ShellOutputKey">The <c>[SetShellOutputs*]</c> key name, or null when <paramref name="Literal"/> is set.</param>
 /// <param name="Source">File and line where it was written.</param>
-public sealed record EnvironmentSetting(string Name, string? Literal, string? ShellOutputKey, string Source);
+internal sealed record EnvironmentSetting(string Name, string? Literal, string? ShellOutputKey, string Source);
 
 /// <summary>The <c>[Daemon]</c> settings of the user's <c>tazel_settings.txt</c>.</summary>
-public sealed record DaemonSettings
+internal sealed record DaemonSettings
 {
     /// <summary>Whether <c>build</c>, <c>test</c>, and <c>query</c> start the daemon automatically; default <c>True</c>.</summary>
     public bool AutoStart { get; init; } = true;
@@ -68,7 +68,7 @@ public sealed record DaemonSettings
 }
 
 /// <summary>The <c>[Customize]</c> settings of <c>tazel_settings.txt</c>.</summary>
-public sealed record CustomizeSettings
+internal sealed record CustomizeSettings
 {
     /// <summary>Preferred message language, or null for <c>Auto</c>.</summary>
     public MessageLanguage? MessageLanguage { get; init; }
@@ -89,7 +89,7 @@ public sealed record CustomizeSettings
 /// <summary>
 /// Parsed settings from one or more <c>tazel_settings.txt</c> files (Tazel's INI settings syntax).
 /// </summary>
-public sealed record TazelSettings
+internal sealed record TazelSettings
 {
     /// <summary>The settings filename.</summary>
     public const string FileName = "tazel_settings.txt";
@@ -168,14 +168,14 @@ public sealed record TazelSettings
 /// <param name="SandboxFile">The layer file that enabled <c>Sandbox.Enabled=True</c>, or null.</param>
 /// <param name="Origins">For each <c>Section.Key</c> set in any layer, the deciding layer.</param>
 /// <param name="Layers">All layers read, lowest first.</param>
-public sealed record LayeredSettings(
+internal sealed record LayeredSettings(
     TazelSettings Settings,
     string? SandboxFile,
     IReadOnlyDictionary<string, Layer> Origins,
     IReadOnlyList<Layer> Layers);
 
 /// <summary>What is wrong with a <c>tazel_settings.txt</c> file or its layers.</summary>
-public sealed class TazelSettingsException : Exception
+internal sealed class TazelSettingsException : Exception
 {
     /// <summary>Creates an exception with a message.</summary>
     public TazelSettingsException(string message)

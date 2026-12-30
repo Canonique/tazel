@@ -111,7 +111,7 @@ public sealed class TazelSettingsTests : IDisposable
         Assert.True(s.WorkingSetStrict);
         Assert.Equal(3, s.LocalResources.Count);
         Assert.Equal("2", s.LocalResources["GPU"].Value);
-        Assert.Equal(MessageLanguage.FrenchFrance, s.Customize.MessageLanguage);
+        Assert.Equal(MessageLanguage.FrFr, s.Customize.MessageLanguage);
         Assert.Equal(When.Always, s.Customize.Color);
         Assert.Equal(When.Never, s.Customize.Progress);
         Assert.True(s.Customize.Verbose);

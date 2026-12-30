@@ -300,7 +300,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
             ["Compilation.SourceDigests"] = s.SourceDigests ? "True" : "False",
             ["Compilation.WorkingSet"] = s.WorkingSet.Count == 0 ? "none" : string.Join(", ", s.WorkingSet),
             ["Compilation.WorkingSetStrict"] = s.WorkingSetStrict ? "True" : "False",
-            ["Customize.MessageLanguage"] = s.Customize.MessageLanguage?.CliName() ?? "Auto",
+            ["Customize.MessageLanguage"] = s.Customize.MessageLanguage is { } lang ? MessageLanguages.Tag(lang) : "Auto",
             ["Customize.Color"] = FormatWhen(s.Customize.Color),
             ["Customize.Progress"] = FormatWhen(s.Customize.Progress),
             ["Customize.Verbose"] = s.Customize.Verbose ? "True" : "False",

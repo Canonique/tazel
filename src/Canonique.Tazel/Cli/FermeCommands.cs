@@ -91,8 +91,11 @@ internal sealed class FermeCommands(Reporter reporter, string workingDirectory, 
                     Mode = FileMode.Create,
                     Access = FileAccess.Write,
                     Share = FileShare.None,
-                    UnixCreateMode = OperatingSystem.IsWindows() ? null : UnixFileMode.UserRead | UnixFileMode.UserWrite,
                 };
+                if (!OperatingSystem.IsWindows())
+                {
+                    tokenOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                }
                 var tokenStream = new FileStream(internalTokenFile, tokenOptions);
                 await using (tokenStream.ConfigureAwait(false))
                 {
