@@ -28,8 +28,36 @@ ASP.NET Core runtime 10; the rest of Tazel does not. It stops with Ctrl+C, or wh
 
 ## Settings
 
-Settings stand in `$TAZEL_HOME/User/ferme_options.txt`, or in the file `--options-file` names. The file is written like
-`tazel_options.txt`, and each setting is also an option of the command line, which wins:
+Unified settings stand in `$TAZEL_HOME/User/ferme_settings.txt` (INI syntax, replacing legacy `ferme_options.txt` and `ferme_worker_options.txt`), or in the file `--settings-file` (or `--options-file`) names. Manage them with `tazel ferme settings validate|what-is|get|edit|delete`:
+
+```ini
+[Ferme]
+Listen=grpcs://0.0.0.0:8980
+Instance=team-a
+Execution=True
+
+[Ferme.TLS]
+Certificate=ferme.pem
+CertificateKey=ferme.key
+
+[Ferme.Anonymous]
+CacheRead=True
+CacheWrite=False
+
+[Ferme.Storage]
+Directory=/srv/ferme
+MaxSize=200G
+
+[Worker]
+# Omit Ferme and TokenFile when combined with [Ferme] to start an internal worker automatically.
+Slots=Auto
+
+[Worker.MicroVM]
+Memory=2048M
+CPUs=1
+```
+
+Legacy `ferme_options.txt` and `ferme_worker_options.txt` remain readable until Tazel 1.0.0. Each setting is also an option of the command line, which wins:
 
 ```text
 # The Ferme de Compilation of this machine.

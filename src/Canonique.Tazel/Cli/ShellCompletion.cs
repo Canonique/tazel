@@ -128,6 +128,7 @@ internal static class ShellCompletion
         ("shell-completion", "Print a shell completion script"),
         ("dotnet", "Inspect .NET runtime settings and terms"),
         ("limited-time", "Temporary migration helper"),
+        ("settings", "Inspect, validate, or edit tazel_settings.txt"),
         ("options", "Inspect or update tazel_options.txt"),
         ("custom-cmds", "Validate tazel_custom.txt"),
         ("envs", "Validate tazel_envs.txt"),
@@ -351,6 +352,10 @@ internal static class ShellCompletion
                             words="$words start restart terminate kill"
                         fi
                         ;;
+                    settings)
+                        words="$words --user --project --local --properties"
+                        if [[ -z "$subcmd" ]]; then words="$words validate what-is get edit delete"; fi
+                        ;;
                     options)
                         words="$words --user --project --local --create"
                         if [[ -z "$subcmd" ]]; then words="$words validate get what-is update"; fi
@@ -482,6 +487,9 @@ internal static class ShellCompletion
         sb.AppendLine("                    ;;");
         sb.AppendLine("                dotnet)");
         sb.AppendLine("                    _arguments $global_opts '1:action:(get what-is daemon)' '2:subaction:(start restart terminate kill)'");
+        sb.AppendLine("                    ;;");
+        sb.AppendLine("                settings)");
+        sb.AppendLine("                    _arguments $global_opts '1:action:(validate what-is get edit delete)' '--user' '--project' '--local' '--properties[Properties to edit]:properties:'");
         sb.AppendLine("                    ;;");
         sb.AppendLine("                options)");
         sb.AppendLine("                    _arguments $global_opts '1:action:(validate get what-is update)' '--user' '--project' '--local' '--create'");

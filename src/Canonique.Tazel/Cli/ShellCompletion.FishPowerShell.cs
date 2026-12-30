@@ -121,10 +121,12 @@ internal static class FishPowerShellCompletions
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from cache' -l remote -d 'Include remote cache'");
         sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd dotnet' -a 'get what-is daemon'");
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from dotnet; and __fish_seen_subcommand_from daemon; and not __fish_seen_subcommand_from start restart terminate kill' -a 'start restart terminate kill'");
+        sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd settings' -a 'validate what-is get edit delete'");
+        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from settings options custom-cmds envs' -l user -d 'User layer'");
+        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from settings options custom-cmds envs' -l project -d 'Project layer'");
+        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from settings options custom-cmds envs' -l local -d 'Local layer'");
+        AppendFishValueOption(sb, "__fish_seen_subcommand_from settings", "properties", null, "Properties to edit");
         sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd options' -a 'validate get what-is update'");
-        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from options custom-cmds envs' -l user -d 'User layer'");
-        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from options custom-cmds envs' -l project -d 'Project layer'");
-        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from options custom-cmds envs' -l local -d 'Local layer'");
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from options' -l create -d 'Create file if missing'");
         sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd custom-cmds' -a 'validate'");
         sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd envs' -a 'validate'");
@@ -278,6 +280,7 @@ internal static class FishPowerShellCompletions
                         'shell-completion' { if ($null -eq $subcmd) { $candidates += @('bash', 'zsh', 'fish', 'powershell') } }
                         'cache'            { $candidates += @('--algorithm', '--remote'); if ($null -eq $subcmd) { $candidates += @('keygen', 'validate', 'repair') } }
                         'dotnet'           { if ($null -eq $subcmd) { $candidates += @('get', 'what-is', 'daemon') } elseif ($subcmd -eq 'daemon') { $candidates += @('start', 'restart', 'terminate', 'kill') } }
+                        'settings'         { $candidates += @('--user', '--project', '--local', '--properties'); if ($null -eq $subcmd) { $candidates += @('validate', 'what-is', 'get', 'edit', 'delete') } }
                         'options'          { $candidates += @('--user', '--project', '--local', '--create'); if ($null -eq $subcmd) { $candidates += @('validate', 'get', 'what-is', 'update') } }
                         'custom-cmds'      { $candidates += @('--user', '--project', '--local'); if ($null -eq $subcmd) { $candidates += @('validate') } }
                         'envs'             { $candidates += @('--user', '--project', '--local'); if ($null -eq $subcmd) { $candidates += @('validate') } }

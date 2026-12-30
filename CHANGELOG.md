@@ -6,6 +6,12 @@
 
 ## Unreleased
 
+- **`tazel_settings.txt`, `ferme_settings.txt`, `tazel settings`, and `tazel ferme settings`.**
+  - Introduces INI-based `tazel_settings.txt` replacing `tazel_options.txt` and `tazel_envs.txt`, with `[Sandbox]`, `[Compilation]`, `[Compilation.LocalResources]`, `[Customize]`, and user-only `[DotNET]`, `[Daemon]`, `[Trash]`, and `[SetShellOutputs*]` sections plus `[SetEnvironment]` (Tazel script values for `GetEnvironment.From(...)`, not OS/shell environment variables).
+  - Pre-reads `[DotNET]` from `$TAZEL_HOME/User/tazel_settings.txt` in the native C11 client (`Tazel.Client.c`) before CLR startup so `GCHeapHardLimit` and GC/ThreadPool limits apply cleanly.
+  - Introduces unified `ferme_settings.txt` (`[Ferme]`, `[Ferme.TLS]`, `[Ferme.Anonymous]`, `[Ferme.Storage]`, `[Worker]`, `[Worker.MicroVM]`, `[Worker.Storage]`, `[Worker.Properties]`) with repeated `Listen=` and combined serve+internal-worker mode.
+  - Adds `tazel settings` and `tazel ferme settings` `validate|what-is|get|edit|delete` commands (keeping legacy `tazel options`/`tazel envs` readable until 1.0.0).
+
 - **Unified registry protocol (`Canonique.Tazel.Portal.RegistryProtocol`).** Replaces the separate `ModulesProtocol` and
   `PluginsProtocol` NuGet packages with a single contract targeting `https://registry.tazel.net` and
   `https://schemas.canonique.co/...`. Every `index.json` and `manifest.json` now carries `"kind": "module" | "plugin"`,

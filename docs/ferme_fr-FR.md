@@ -1,4 +1,4 @@
-<!-- translation-of: ferme.md sha256:5442c214f7f255034418be2b96786584bc3f333691b6fe3948dc7222f679f317 -->
+<!-- translation-of: ferme.md sha256:23e76b0ab8f748b853c6aa4c6cca9e639fc4800431f76a50e780125eec9dc390 -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
@@ -31,8 +31,36 @@ ASP.NET Core 10 ; le reste de Tazel n'en a pas besoin. Il s'arrête avec Ctrl+C,
 
 ## Réglages
 
-Les réglages se trouvent dans `$TAZEL_HOME/User/ferme_options.txt`, ou dans le fichier que nomme `--options-file`. Le fichier
-s'écrit comme `tazel_options.txt`, et chaque réglage est aussi une option de la ligne de commande, qui l'emporte :
+Les réglages unifiés se trouvent dans `$TAZEL_HOME/User/ferme_settings.txt` (syntaxe INI, remplaçant les anciens `ferme_options.txt` et `ferme_worker_options.txt`), ou dans le fichier nommé par `--settings-file` (ou `--options-file`). Ils se gèrent avec `tazel ferme settings validate|what-is|get|edit|delete` :
+
+```ini
+[Ferme]
+Listen=grpcs://0.0.0.0:8980
+Instance=team-a
+Execution=True
+
+[Ferme.TLS]
+Certificate=ferme.pem
+CertificateKey=ferme.key
+
+[Ferme.Anonymous]
+CacheRead=True
+CacheWrite=False
+
+[Ferme.Storage]
+Directory=/srv/ferme
+MaxSize=200G
+
+[Worker]
+# Omit Ferme and TokenFile when combined with [Ferme] to start an internal worker automatically.
+Slots=Auto
+
+[Worker.MicroVM]
+Memory=2048M
+CPUs=1
+```
+
+Les anciens fichiers `ferme_options.txt` et `ferme_worker_options.txt` restent lisibles jusqu'à Tazel 1.0.0. Chaque réglage est aussi une option de la ligne de commande, qui l'emporte :
 
 ```text
 # The Ferme de Compilation of this machine.

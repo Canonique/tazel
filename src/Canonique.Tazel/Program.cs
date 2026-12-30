@@ -109,7 +109,7 @@ internal static class Program
                 : Daemon.DaemonWish.Aloud;
         }
         catch (Exception error) when (error is CommandLineException or Daemon.DaemonDeclinedException or TazelOptionsException
-            or Dsl.Configuration.ConfigurationHomeException or IOException or UnauthorizedAccessException)
+            or Dsl.Settings.TazelSettingsException or Dsl.Configuration.ConfigurationHomeException or IOException or UnauthorizedAccessException)
         {
             // The command itself says what is wrong.
             return Daemon.DaemonWish.No;
@@ -268,6 +268,10 @@ internal static class Program
             // The command itself reports it, as it does without the daemon.
             return false;
         }
+        catch (Dsl.Settings.TazelSettingsException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -321,6 +325,10 @@ internal static class Program
             return TazelOptionsFile.Effective(directory).Options.MessageLanguage;
         }
         catch (TazelOptionsException)
+        {
+            return null;
+        }
+        catch (Dsl.Settings.TazelSettingsException)
         {
             return null;
         }

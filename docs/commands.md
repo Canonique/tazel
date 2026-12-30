@@ -323,7 +323,66 @@ not remembered, and `tazel coverage` runs every test.
 `tazel run` runs the program in its runfiles directory with Tazel's environment and the program's
 `EnvironmentVariables`, its `Arguments` and what follows `--`, and returns its exit status.
 
-## tazel_options.txt
+## tazel_settings.txt
+
+`tazel_settings.txt` replaces both `tazel_options.txt` and `tazel_envs.txt` using Tazel's INI settings syntax (`Canonique.Tazel.INI`): case-sensitive `True`/`False` booleans, `#` / `;` comments, and explicit sections:
+
+```ini
+[Sandbox]
+Enabled=False
+Network=False
+
+[Compilation]
+Platform=linux-amd64
+SourceDigests=False
+WorkingSet=src/app
+
+[Compilation.LocalResources]
+CPU=host-cpus-1
+Memory=host-ram*0.67
+
+[Customize]
+MessageLanguage=Auto
+Color=Auto
+Progress=Auto
+Verbose=False
+Quiet=False
+
+[DotNET]                # user layer ($TAZEL_HOME/User/tazel_settings.txt) only
+GCHeapHardLimit=512M
+GCSettings.LatencyMode=Interactive
+
+[Daemon]                # user layer only
+AutoStart=True
+IdleMinutes=180
+MaxHeap=2G
+
+[Trash]                 # user layer only
+MaxAge=30
+MaxSize=10240M
+
+[SetShellOutputs]       # user layer only; also .OnlyUnix, .OnlyLinux, .OnlyMacOS, .OnlyWindows
+GitRev="git rev-parse --short HEAD"
+
+[SetEnvironment]
+ExampleVersion="0.1.0"
+ExampleRev.GetShellOutput=GitRev
+```
+
+- **Important — `[SetEnvironment]` is NOT OS/shell environment variables:** entries in `[SetEnvironment]` define Tazel script values read exclusively by `GetEnvironment.From("<Name>")` inside `MODULE.csx` and `BUILD.csx`. They are **never** exported as operating-system or shell environment variables (`Environment.GetEnvironmentVariable`, `getenv`, `$VAR` in shells, compilers, tests, or child processes). To pass real OS environment variables to a test or run target, use `EnvironmentVariables` in `BUILD.csx` or `--test-env`.
+- **User-only sections:** `[DotNET]`, `[Daemon]`, `[Trash]`, and `[SetShellOutputs*]` are permitted only in `$TAZEL_HOME/User/tazel_settings.txt` and are refused in project or directory layers so untrusted repositories cannot alter runtime/daemon limits or execute host shell commands.
+- **Layering:** lowest to highest: `$TAZEL_HOME/User/tazel_settings.txt`, parent directories, `$TAZEL_HOME/Projects/<key>/tazel_settings.txt`, and the current directory. `[Sandbox] Enabled=True` in any layer cannot be disabled by a higher layer. `[DotNET]` settings are pre-read by the native client before CLR startup so `GCHeapHardLimit` takes effect cleanly.
+- **CLI management:**
+
+```text
+tazel settings validate [<file>] [--user | --project | --local]
+tazel settings what-is <section | Section.Key>
+tazel settings get [<section | Section.Key>] [--user | --project | --local]
+tazel settings edit <section> --properties=Key=Value[,+Key=Value,-Key,-Key=Value] [--user | --project]
+tazel settings delete <section | Section.Key> [--user | --project]
+```
+
+## tazel_options.txt (legacy)
 
 ```text
 # comment

@@ -403,4 +403,56 @@ public sealed class TazelSettingsTests : IDisposable
         Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "delete", "Ferme.Instance", [], null)));
         Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "delete", "Ferme", [], null)));
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task SettingsAndFermeSettingsCliParsingAndEndToEndWork()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var home = Path.Combine(_root, "cli-home");
+        var proj = Path.Combine(_root, "cli-proj");
+        Directory.CreateDirectory(home);
+        Directory.CreateDirectory(proj);
+        File.WriteAllText(Path.Combine(proj, "MODULE.csx"), "module = Module.Define(new() { Group = \"com.example\", Name = \"demo\", Version = \"0.1.0\" });\n");
+
+        // CommandLine parsing for tazel settings and tazel ferme settings
+        Assert.IsType<SettingsCommand>(CommandLine.Parse(["settings", "validate"]));
+        Assert.IsType<SettingsCommand>(CommandLine.Parse(["settings", "validate", "tazel_settings.txt"]));
+        Assert.IsType<SettingsCommand>(CommandLine.Parse(["settings", "what-is", "Sandbox.Enabled"]));
+        Assert.IsType<SettingsCommand>(CommandLine.Parse(["settings", "get"]));
+        Assert.IsType<SettingsCommand>(CommandLine.Parse(["settings", "get", "Sandbox"]));
+        Assert.IsType<SettingsCommand>(CommandLine.Parse(["settings", "edit", "Sandbox", "--properties=Enabled=True"]));
+        Assert.IsType<SettingsCommand>(CommandLine.Parse(["settings", "delete", "Sandbox.Enabled"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["settings", "validate", "f.txt", "--user"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["settings", "what-is", "Sandbox", "--user"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["settings", "get", "--properties=A=B"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["settings", "edit", "Sandbox"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["settings", "edit", "Sandbox", "--properties=Enabled=True", "--local"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["settings", "delete", "Sandbox", "--local"]));
+        Assert.Contains("did you mean validate?", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["settings", "validat"])).Message, StringComparison.Ordinal);
+
+        Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "validate"]));
+        Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "validate", "f.txt"]));
+        Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "what-is", "Ferme.Listen"]));
+        Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "get"]));
+        Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "get", "Ferme"]));
+        Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "edit", "Ferme", "--properties=Instance=team-a", "--settings-file", "f.txt"]));
+        Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "delete", "Ferme.Instance"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ferme", "settings", "edit", "Ferme"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ferme", "settings", "get", "--properties=A=B"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ferme", "settings", "get", "--listen", "grpc://127.0.0.1:1"]));
+        Assert.Contains("did you mean validate?", Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ferme", "settings", "validat"])).Message, StringComparison.Ordinal);
+
+        // End-to-end Program.RunAsync dispatch + help + shell completions
+        using var envHome = new EnvironmentVariable("TAZEL_HOME", home);
+        using var sw = new StringWriter();
+        Assert.Equal(0, await Program.RunAsync(["--color", "never", "settings", "edit", "Compilation", "--properties=SourceDigests=True"], proj, sw, ct));
+        Assert.Equal(0, await Program.RunAsync(["--color", "never", "settings", "get", "Compilation.SourceDigests"], proj, sw, ct));
+        Assert.Contains("Compilation.SourceDigests: True", sw.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await Program.RunAsync(["--color", "never", "ferme", "settings", "what-is", "Ferme.Listen"], proj, sw, ct));
+        Assert.Contains("Ferme.Listen", sw.ToString(), StringComparison.Ordinal);
+        Assert.Contains("settings", ShellCompletion.Generate(ShellKind.Bash), StringComparison.Ordinal);
+        Assert.Contains("settings", ShellCompletion.Generate(ShellKind.Zsh), StringComparison.Ordinal);
+        Assert.Contains("settings", ShellCompletion.Generate(ShellKind.Fish), StringComparison.Ordinal);
+        Assert.Contains("settings", ShellCompletion.Generate(ShellKind.PowerShell), StringComparison.Ordinal);
+    }
 }

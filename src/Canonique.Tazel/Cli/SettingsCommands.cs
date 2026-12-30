@@ -68,7 +68,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         new("Trash", "MaxAge", "integer days 0..36500", "30", "Automatic Trash GC age limit in days. User-only."),
         new("Trash", "MaxSize", "size (unsuffixed = MiB; B, K, M, G, T)", "10240M", "Automatic Trash GC total size limit. User-only."),
         new("SetShellOutputs", "<Name>", "shell command string", "none", "Named shell command available to [SetEnvironment] via <Var>.GetShellOutput=<Name>. User-only; OS-specific sections: .OnlyUnix, .OnlyLinux, .OnlyMacOS, .OnlyWindows."),
-        new("SetEnvironment", "<Name>", "string or <Name>.GetShellOutput=<ShellKey>", "none", "Values read by GetEnvironment.From(...) in MODULE.csx / BUILD.csx (not child-process environment variables)."),
+        new("SetEnvironment", "<Name>", "string or <Name>.GetShellOutput=<ShellKey>", "none", "Named values read exclusively by GetEnvironment.From(...) in MODULE.csx / BUILD.csx. NOT OS/shell environment variables: never passed to shells, compilers, tests, child processes, or Environment.GetEnvironmentVariable."),
     ];
 
     internal static IReadOnlyList<SettingKeySchema> FermeSchema { get; } =
