@@ -501,7 +501,8 @@ internal sealed record ScannedCommand(
     List<string> Positional,
     List<string> AfterDashes,
     List<(OptionSpec Option, List<string> Values, string Written)> Seen,
-    List<BuildSettingOverride>? BuildSettings = null)
+    List<BuildSettingOverride>? BuildSettings = null,
+    string? WrittenCommand = null)
 {
     public IReadOnlyList<BuildSettingOverride> Settings => BuildSettings ?? [];
 

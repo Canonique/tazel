@@ -10,6 +10,10 @@
   - Tokens are stored in the OS keyring (Linux libsecret / `secret-tool`, macOS Keychain `Security.framework`, Windows Credential Manager) keyed by registry name and canonical mirror set so address changes never reuse old tokens.
   - `TAZEL_REGISTRY_<NAME>_TOKEN` always takes precedence over the keyring; headless environments without a keyring refuse to write plaintext files and name the environment variable instead; directory registries report that no token is needed; credential keys in `tazel_registries.txt` are rejected.
   - Default `--registry` selects the enabled registry with the highest `Priority > 0` (never `Priority=0` or `Enabled=False`), and `Groups` ownership takes priority for group-targeted operations.
+- **`tazel mod`, `tazel plugin`, and simplified `.tazelignore` / `tazel ignore`.**
+  - `tazel modules` is renamed to `tazel mod` and `tazel plugins` is renamed to `tazel plugin`; the old names keep working with a deprecation warning until Tazel 1.0.0.
+  - `.tazelignore` drops `include:`, `import:`, and `pragma:` directives (and `$TAZEL_HOME/Include/Ignore/`), failing with a clear diagnostic when present; gitignore rules plus `regex:` and `!regex:` stay.
+  - `tazel ignore` verbs are aligned to `validate [<file>]`, `why <path>`, `new --from=<path>`, `add <pattern>`, and `delete <pattern>` (`create-from` and `del` warn until Tazel 1.0.0).
 - **Unified registry protocol (`Canonique.Tazel.Portal.RegistryProtocol`).** Replaces the separate `ModulesProtocol` and
   `PluginsProtocol` NuGet packages with a single contract targeting `https://registry.tazel.net` and
   `https://schemas.canonique.co/...`. Every `index.json` and `manifest.json` now carries `"kind": "module" | "plugin"`,

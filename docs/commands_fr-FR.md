@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:44d5a7eab7af564fcd7e59a2e17ecd1d47baffdab1a760d941f408b3d79425d3 -->
+<!-- translation-of: commands.md sha256:089ce742504e73ca3287d3ac5f183449d7ec37332ce69a1fd0eddc8c7d0bbb81 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -30,7 +30,7 @@
 | `tazel clean [--expunge] [--dry-run]` | supprime les sorties, les journaux des tests, le cache de zig et les fichiers de projet compilés ; `--expunge` déplace tout `.tazel` dans la corbeille (voir `tazel trash`) ; `--dry-run` liste ce qui serait supprimé ou déplacé, et ne change rien |
 | `tazel doc [<subject> [<subtopic>...]] [--short\|--long]` | la documentation en pur Markdown sur la sortie standard, hors ligne : l'index, `cli [<command>...]` (l'aide des commandes) ou un sujet de cette documentation ; un sujet inconnu est `error[E0100]` avec une suggestion |
 | `tazel machine-readable cli [--format proto\|json] [--output <file>]` | toutes les commandes, options et valeurs de la ligne de commande, tirées du modèle qu'utilisent l'analyseur et `tazel help`, sous la forme du message `tazel.cli.v1.Cli` de [`cli.proto`](../src/Canonique.Tazel/Cli/Protos/tazel/cli/v1/cli.proto) (schéma 1) : protobuf par défaut, ou sa forme JSON. Le protobuf binaire va dans `--output` ou vers une sortie standard redirigée, et il est refusé sur un terminal |
-| `tazel plugins trust [--allow-programs] <archive>\|untrust <group.name\|sha256>\|trusted` | les plugins que vous autorisez à s'exécuter, par le SHA-256 de leur archive ([Plugins](plugins_fr-FR.md#confiance)) |
+| `tazel plugin trust [--allow-programs] <archive>\|untrust <group.name\|sha256>\|trusted` | les plugins que vous autorisez à s'exécuter, par le SHA-256 de leur archive ([Plugins](plugins_fr-FR.md#confiance)) |
 | `tazel toolchain list\|which\|doctor\|fetch [--platform <name>]` | `list` montre les chaînes d'outils que MODULE.csx enregistre, où chacune s'exécute et pour quoi elle construit ; `which` montre la chaîne d'outils que prendrait un build pour la plateforme, pour chaque famille de langages, et pourquoi ; `doctor` liste les compilateurs et les outils de cette machine avec leurs versions ; `fetch` télécharge les archives des chaînes d'outils enregistrées dans `$TAZEL_HOME/Toolchains/` pour des builds hors ligne |
 | `tazel ferme serve\|token create <name>\|token list\|token revoke <name>` | le serveur de cache distant de Tazel et ses jetons ([Ferme de Compilation](ferme_fr-FR.md)) |
 | `tazel trash list\|size\|restore <fingerprint>\|empty [--older-than <days>] [--dry-run]` | les caches que `clean --expunge` a déplacés dans `$TAZEL_HOME/Projects/<key>/Trash/` : les liste (du plus récent au plus ancien), additionne leur taille, en remet un dans le `.tazel/` de son module (refusé tant qu'il en existe un ; une empreinte se donne par au moins 8 chiffres), ou les supprime, tous ou ceux de plus de `--older-than` jours |
@@ -448,9 +448,6 @@ tazel dotnet what-is CLI
 ## .tazelignore
 
 ```gitignore
-pragma:once
-import:<common.ignore.txt>
-include:"config/build.ignore.txt"
 *.tmp
 **/generated/
 !important.log
@@ -462,12 +459,9 @@ Un `.tazelignore` contient des règles gitignore : commentaires, `*`, `**`, `?`,
 répertoires, échappements avec `\`, négation avec `!`, espaces finales supprimées sauf si elles sont échappées, la dernière règle qui
 correspond décidant, et rien de ce qui est dans un répertoire ignoré n'étant repris. Un fichier vaut pour son répertoire et en dessous,
 après les fichiers au-dessus de lui. `regex:` et `!regex:` prennent une expression régulière .NET sur le chemin relatif au répertoire du
-fichier, avec `/` entre ses parties ; elle doit se compiler et finir en une seconde pour un chemin. `include:` et `import:` mettent à leur
-place les règles d'un autre fichier, comme le font `#include` et `#import` : `include:` chaque fois qu'il est nommé, `import:` une fois, et
-un fichier lu avec `import:` n'est pas relu par `include:` non plus ; `pragma:once` au début d'un fichier fait de toute inclusion de ce
-fichier un import. Chacun prend un chemin entre guillemets, à côté du fichier qui le nomme, ou entre chevrons, sous
-`$TAZEL_HOME/Include/Ignore/` ; l'emplacement du fichier ne change pas lequel des deux le lit. Il n'y a pas de conditions. Une règle
-gitignore qui commence par l'un de ces mots prend une barre oblique inverse : `\regex:name`. Un `.gitignore` n'est pas lu.
+fichier, avec `/` entre ses parties ; elle doit se compiler et finir en une seconde pour un chemin. Les directives `include:`, `import:`
+et `pragma:` ont été supprimées dans Tazel 0.9.0 et provoquent une erreur si elles apparaissent. Une règle gitignore qui commence par
+l'un de ces préfixes prend une barre oblique inverse : `\regex:name` ou `\include:name`. Un `.gitignore` n'est pas lu.
 
 Les règles valent pour la découverte des paquets, `//...` et les autres motifs, les globs des sources et les archives des modules. Un
 chemin ou une étiquette nommés explicitement ne sont jamais ignorés : un paquet que nomme `Depends` ou la ligne de commande est chargé
@@ -475,10 +469,11 @@ depuis son propre répertoire, sans chercher dans les répertoires ignorés, et 
 cachés, `.tazel` parmi eux, sont écartés avant toute règle.
 
 ```text
-tazel ignore create-from .gitignore     # ./.tazelignore from a gitignore file, never over one
-tazel ignore validate                   # every .tazelignore of the module, ignored directories too
+tazel ignore validate [<file>]          # every .tazelignore of the module (or an explicit file)
+tazel ignore why build/app.o            # the rule, file, and line that ignores or keeps a path
+tazel ignore new --from=.gitignore      # ./.tazelignore from a gitignore file, never over one
 tazel ignore add '*.log'                # appended to ./.tazelignore unless it is there already
-tazel ignore del '*.log'                # every line that is the pattern as written; delete is the same
+tazel ignore delete '*.log'             # every line that is the pattern as written
 ```
 
 ## Outils externes
@@ -603,7 +598,7 @@ atteignent, `<group>/<name>/versions/<version>/manifest.json`, et choisit le moi
 dans l'ordre `group:module`, parmi les versions que permettent toutes les demandes et les dépendances de toutes les versions choisies ; une
 version retirée ne participe que si `LOCK.sqlite3` la contient déjà. Un build utilise `LOCK.sqlite3` tel quel tant qu'il correspond à
 `MODULE.csx`, sans lire de manifeste ; sinon il résout et l'écrit, avec le SHA-256 de chaque manifeste et de chaque archive. `--locked` et
-`--frozen` refusent au contraire un verrou qui ne correspond pas, `tazel modules resolve` l'écrit de la même façon, et `tazel update` résout
+`--frozen` refusent au contraire un verrou qui ne correspond pas, `tazel mod resolve` l'écrit de la même façon, et `tazel update` résout
 de nouveau vers les versions les plus récentes que les demandes permettent. Chaque archive est vérifiée par le SHA-256 de son manifeste et du
 verrou, et extraite une fois sous `.tazel/external` ; une archive qui n'est pas celle du verrou est une erreur, qu'elle vienne d'un registre
 ou de `vendor/`. `tazel vendor` copie les versions utilisées dans `vendor/`, qui a la disposition d'un registre, et la résolution comme le

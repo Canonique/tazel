@@ -8,6 +8,12 @@ using System.Text.RegularExpressions;
 
 namespace Canonique.Tazel.Project.Ignore;
 
+/// <summary>Explains why a path is or is not ignored by <c>.tazelignore</c> rules.</summary>
+/// <param name="Ignored">Whether the path is ignored.</param>
+/// <param name="Reason">Optional built-in or parent-directory reason.</param>
+/// <param name="Rule">The deciding rule, if a rule matched.</param>
+internal sealed record IgnoreExplanation(bool Ignored, string? Reason, IgnoreRule? Rule);
+
 /// <summary>
 /// What the <c>.tazelignore</c> files of a module ignore. A file applies to its directory and below; for a path, the
 /// rules of every file from the module root down to the path's directory are read in that order, and the last rule
@@ -43,7 +49,47 @@ internal sealed class IgnoreRules
             return true;
         }
 
-        return directory ? IgnoredDirectory(path) : Decide(path, parent, directory: false);
+        return directory ? IgnoredDirectory(path) : Decide(path, parent, directory: false).Ignored;
+    }
+
+    /// <summary>Explains why <paramref name="relative"/> is or is not ignored, naming the deciding rule and file/line.</summary>
+    public IgnoreExplanation Explain(string relative, bool directory)
+    {
+        ArgumentNullException.ThrowIfNull(relative);
+        var path = relative.Replace('\\', '/').Trim('/');
+        if (path.Length == 0)
+        {
+            return new IgnoreExplanation(false, null, null);
+        }
+
+        var parts = path.Split('/');
+        var prefix = "";
+        for (var i = 0; i < parts.Length - 1; i++)
+        {
+            var parent = prefix;
+            prefix = prefix.Length == 0 ? parts[i] : $"{prefix}/{parts[i]}";
+            if (parts[i].StartsWith('.'))
+            {
+                return new IgnoreExplanation(true, $"dot-directory '{prefix}' is always ignored by Tazel", null);
+            }
+
+            var decision = Decide(prefix, parent, directory: true);
+            if (decision.Ignored)
+            {
+                return new IgnoreExplanation(true, $"inside ignored directory '{prefix}'", decision.Rule);
+            }
+        }
+
+        var lastParent = prefix;
+        var lastPart = parts[^1];
+        var full = lastParent.Length == 0 ? lastPart : $"{lastParent}/{lastPart}";
+        if (directory && lastPart.StartsWith('.'))
+        {
+            return new IgnoreExplanation(true, $"dot-directory '{full}' is always ignored by Tazel", null);
+        }
+
+        var finalDecision = Decide(full, lastParent, directory);
+        return new IgnoreExplanation(finalDecision.Ignored, null, finalDecision.Rule);
     }
 
     private bool IgnoredDirectory(string path)
@@ -55,15 +101,16 @@ internal sealed class IgnoreRules
 
         var slash = path.LastIndexOf('/');
         var parent = slash < 0 ? "" : path[..slash];
-        var ignored = (parent.Length > 0 && IgnoredDirectory(parent)) || Decide(path, parent, directory: true);
+        var ignored = (parent.Length > 0 && IgnoredDirectory(parent)) || Decide(path, parent, directory: true).Ignored;
         _directories[path] = ignored;
         return ignored;
     }
 
     // The last matching rule of the files from the root down to parent decides.
-    private bool Decide(string path, string parent, bool directory)
+    private (bool Ignored, IgnoreRule? Rule) Decide(string path, string parent, bool directory)
     {
         var ignored = false;
+        IgnoreRule? deciding = null;
         foreach (var (scope, rule) in RulesDownTo(parent))
         {
             if (rule.DirectoryOnly && !directory)
@@ -85,10 +132,11 @@ internal sealed class IgnoreRules
             if (matches)
             {
                 ignored = !rule.Negated;
+                deciding = rule;
             }
         }
 
-        return ignored;
+        return (ignored, deciding);
     }
 
     // The rules of the files of the root and of each directory down to directory, shallowest first.
