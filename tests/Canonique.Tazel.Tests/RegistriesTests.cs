@@ -579,10 +579,13 @@ public sealed class RegistriesTests
             await File.WriteAllTextAsync(Path.Combine(dir, "MODULE.csx"), """
                 module = Module.Define(new() { Group = "com.example", Name = "demo", Version = "0.1.0" });
                 """, TestContext.Current.CancellationToken);
+            var listDir = Directory.CreateDirectory(Path.Combine(dir, "registries")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(listDir, "corp.list"), "https://tazel.example.com/reg\nhttps://backup.example.com/reg\n", TestContext.Current.CancellationToken);
             var drive = OperatingSystem.IsWindows() ? "C:/" : "";
             await File.WriteAllTextAsync(Path.Combine(dir, "tazel_registries.txt"), $"""
                 [corp]
-                Mirror=https://tazel.example.com/reg
+                MirrorList=registries/corp.list
+                Doc=Team registry
                 Priority=100
                 Groups=com.example.*
                 [trial]
@@ -606,7 +609,8 @@ public sealed class RegistriesTests
             var beside = Path.Combine(Path.GetDirectoryName(dir)!, "registry");
             var here = Path.GetFullPath($"/{drive}srv/registry".Replace("/C:", "C:", StringComparison.Ordinal));
             Assert.Contains($"""
-                corp  https://tazel.example.com/reg  priority 100
+                corp  https://tazel.example.com/reg (+1 mirrors)  priority 100
+                  Team registry
                   com.example.* from here alone
                 beside  {beside}  priority 3
                 here  {here}  priority 2
@@ -715,6 +719,14 @@ public sealed class RegistriesTests
             var (status, errOut) = await RunCliAsync(dir, ["registries", "edit", "corp", "--properties=Priority=20"], ct);
             Assert.NotEqual(0, status);
             Assert.Contains("symbolic link", errOut, StringComparison.OrdinalIgnoreCase);
+
+            // Parent directory symlink is also rejected by WriteAtomic.
+            var realDir = Directory.CreateDirectory(Path.Combine(dir, "real-dir")).FullName;
+            var linkDir = Path.Combine(dir, "link-dir");
+            Directory.CreateSymbolicLink(linkDir, realDir);
+            var (dirStatus, dirErrOut) = await RunCliAsync(dir, ["registries", "mirrorlist", "new", "link-dir/m.list", "--mirrors=https://a.example.com"], ct);
+            Assert.NotEqual(0, dirStatus);
+            Assert.Contains("symbolic link", dirErrOut, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -722,7 +734,108 @@ public sealed class RegistriesTests
         }
     }
 
-    private static async Task<(int Status, string Output)> RunCliAsync(string dir, string[] args, CancellationToken ct)
+    [Fact]
+    public async Task CoverageEdgeBranchesForParsersAndMirrorListFilesWork()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("tazel-regcov-").FullName;
+        try
+        {
+            // Single-mirror RegistryEntry ctor & single-URI CacheKeyFor overload.
+            var singleUri = new Uri("https://single.example.com");
+            var singleEntry = new RegistryEntry(5, "single", singleUri, isBuiltIn: false, line: 1);
+            Assert.Equal(singleUri, singleEntry.Address);
+            Assert.Equal(singleEntry.CacheKey, TazelRegistriesFile.CacheKeyFor("single", singleUri));
+
+            // MirrorListParser: leading indentation, null tokenVariableHint on userinfo error, fragment on file:/// URI.
+            var indented = MirrorListParser.Parse("  \thttps://eu.example.com\n", Path.Combine(dir, "m.list"));
+            Assert.Single(indented);
+            var userInfoErr = Assert.Throws<CustomCommandsException>(() =>
+                MirrorListParser.Parse("https://u:p@a.example.com\n", Path.Combine(dir, "m.list")));
+            Assert.Contains("into a variable", userInfoErr.Diagnostic!.Help!, StringComparison.Ordinal);
+            Assert.Throws<CustomCommandsException>(() =>
+                MirrorListParser.Parse("file:///srv/registry#frag\n", Path.Combine(dir, "m.list")));
+
+            // RegistriesParser: absolute MirrorList path & invalid non-relative non-fully-qualified MirrorList path.
+            var absList = Path.Combine(dir, "abs.list");
+            await File.WriteAllTextAsync(absList, "https://abs.example.com\n", ct);
+            var absParsed = TazelRegistriesFile.Parse($"[abs]\nPriority=10\nMirrorList={absList}\n", Path.Combine(dir, "tazel_registries.txt"));
+            Assert.Equal("https://abs.example.com/", absParsed[0].Address.AbsoluteUri);
+            Assert.False(absParsed[0].IsRelative);
+            var badListErr = Assert.Throws<CustomCommandsException>(() =>
+                TazelRegistriesFile.Parse("[bad]\nPriority=10\nMirrorList=bad:path\n", Path.Combine(dir, "tazel_registries.txt")));
+            Assert.Contains("not a valid local mirror list path", badListErr.Message, StringComparison.Ordinal);
+
+            // RegistriesCommands: singular validate, singular mirrorlist validate, what-is built-in without file,
+            // what-is disabled/local/non-ASCII, rename non-ASCII -> non-ASCII, empty property, and unknown action.
+            Assert.Equal(0, (await RunCliAsync(dir, ["registries", "what-is", "portal-registry"], ct)).Status);
+            await File.WriteAllTextAsync(Path.Combine(dir, "single.list"), "https://one.example.com\n", ct);
+            var (rcOneMl, outOneMl) = await RunCliAsync(dir, ["registries", "mirrorlist", "validate", "single.list"], ct);
+            Assert.Equal(0, rcOneMl);
+            Assert.Contains("1 mirror)", outOneMl, StringComparison.Ordinal);
+
+            await File.WriteAllTextAsync(Path.Combine(dir, "tazel_registries.txt"), "[portal-registry]\nEnabled=True\n", ct);
+            var (rcOneReg, outOneReg) = await RunCliAsync(dir, ["registries", "validate"], ct);
+            Assert.Equal(0, rcOneReg);
+            Assert.Contains("1 registry, 1 mirror)", outOneReg, StringComparison.Ordinal);
+
+            Assert.Equal(0, (await RunCliAsync(dir, ["registries", "new", "日本語", "--properties=Priority=25,Mirror=../local,Enabled=False"], ct)).Status);
+            var (rcJp, outJp) = await RunCliAsync(dir, ["registries", "what-is", "日本語"], ct);
+            Assert.Equal(0, rcJp);
+            Assert.Contains("Enabled: False", outJp, StringComparison.Ordinal);
+            Assert.DoesNotContain("Token variable:", outJp, StringComparison.Ordinal);
+            var (rcRenJp, outRenJp) = await RunCliAsync(dir, ["registries", "rename", "日本語", "中文"], ct);
+            Assert.Equal(0, rcRenJp);
+            Assert.Contains("(none) -> (none)", outRenJp, StringComparison.Ordinal);
+
+            using var sw = new StringWriter();
+            using var reporter = new Reporter(MessageFormat.RichStdio, sw, When.Never, quiet: false, When.Never);
+            var outputOpts = new OutputOptions(When.Never, When.Never, Quiet: false);
+            var cmds = new RegistriesCommands(reporter, dir);
+            Assert.Equal(1, cmds.Run(new RegistriesCommand(outputOpts, "edit", "中文", null, [" "], [], false)));
+            Assert.Throws<InvalidOperationException>(() =>
+                cmds.Run(new RegistriesCommand(outputOpts, "bogus", null, null, [], [], false)));
+
+            // HttpRegistryFiles.CopyAsync timeout -> marked fallback; MirrorListRegistryFiles edge branches.
+            using var timeoutHandler = new StubHandler(_ => throw new TaskCanceledException("simulated timeout"));
+            using var timeoutHttp = new HttpRegistryFiles("t", new Uri("https://timeout.example.com"), timeoutHandler);
+            var timeoutEx = await Assert.ThrowsAsync<ProjectException>(() => timeoutHttp.CopyAsync("a.tar.xz", Path.Combine(dir, "t.bin"), 1024, ct));
+            Assert.True(MirrorListRegistryFiles.IsFallbackEligible(timeoutEx));
+
+            var nonFallback = new ProjectException("nope");
+            nonFallback.Data["Tazel.MirrorFallback"] = false;
+            Assert.False(MirrorListRegistryFiles.IsFallbackEligible(nonFallback));
+
+            using var emptyList = new MirrorListRegistryFiles([]);
+            await Assert.ThrowsAsync<ProjectException>(() => emptyList.CopyAsync("a.tar.xz", Path.Combine(dir, "e.bin"), 1024, ct));
+
+            // 304 NotModified without ETag header + malformed ETag prefixes.
+            using var notModNoTag = new StubHandler(req =>
+                req.Headers.IfNoneMatch.Count > 0
+                    ? new HttpResponseMessage(HttpStatusCode.NotModified)
+                    : new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent("ok"u8.ToArray()),
+                        Headers = { ETag = new EntityTagHeaderValue("\"t0\"") },
+                    });
+            using var mlist = new MirrorListRegistryFiles([new HttpRegistryFiles("c", new Uri("https://c.example.com"), notModNoTag)]);
+            var r0 = await mlist.ReadAsync("idx.json", "m123", ct);
+            Assert.Equal("m0|\"t0\"", r0.ETag);
+            var r1 = await mlist.ReadAsync("idx.json", "m|bad", ct);
+            Assert.Equal("m0|\"t0\"", r1.ETag);
+            var r2 = await mlist.ReadAsync("idx.json", "mabc|bad", ct);
+            Assert.Equal("m0|\"t0\"", r2.ETag);
+            var r3 = await mlist.ReadAsync("idx.json", r0.ETag, ct);
+            Assert.True(r3.Unchanged);
+            Assert.Equal("m0|\"t0\"", r3.ETag);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    internal static async Task<(int Status, string Output)> RunCliAsync(string dir, string[] args, CancellationToken ct)
     {
         using var output = new StringWriter();
         var status = await Program.RunAsync(["--color", "never", .. args], dir, output, ct);
@@ -733,5 +846,44 @@ public sealed class RegistriesTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(respond(request));
+    }
+}
+
+[Collection(nameof(TazelHomeCollection))]
+public sealed class RegistriesUserScopeTests
+{
+    [Fact]
+    public async Task UserScopeCliAndLoadReadAndWriteUnderTazelHome()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var home = Directory.CreateTempSubdirectory("tazel-reghome-").FullName;
+        var work = Directory.CreateTempSubdirectory("tazel-regwork-").FullName;
+        var saved = Environment.GetEnvironmentVariable("TAZEL_HOME");
+        Environment.SetEnvironmentVariable("TAZEL_HOME", home);
+        try
+        {
+            // No user file yet: --user what-is falls back to built-in portal-registry.
+            var (rcDefault, outDefault) = await RegistriesTests.RunCliAsync(work, ["registries", "what-is", "portal-registry", "--user"], ct);
+            Assert.Equal(0, rcDefault);
+            Assert.Contains("Source: built-in", outDefault, StringComparison.Ordinal);
+
+            // Create a user-level registry and inspect it via --user and TazelRegistriesFile.Load.
+            var (rcNew, _) = await RegistriesTests.RunCliAsync(work, ["registries", "new", "userreg", "--user", "--properties=Priority=15,Mirror=https://user.example.com"], ct);
+            Assert.Equal(0, rcNew);
+
+            var (rcWhat, outWhat) = await RegistriesTests.RunCliAsync(work, ["registries", "what-is", "userreg", "--user"], ct);
+            Assert.Equal(0, rcWhat);
+            Assert.Contains("https://user.example.com", outWhat, StringComparison.Ordinal);
+
+            var loaded = TazelRegistriesFile.Load(work);
+            Assert.Equal(TazelRegistriesFile.UserFilePath(), loaded.Source);
+            Assert.NotNull(loaded.FindByName("userreg"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TAZEL_HOME", saved);
+            Directory.Delete(home, recursive: true);
+            Directory.Delete(work, recursive: true);
+        }
     }
 }
