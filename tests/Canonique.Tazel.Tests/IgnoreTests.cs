@@ -308,4 +308,57 @@ public sealed class IgnoreTests
         (status, _) = await module.TazelAsync(".", "--color", "never", "ignore", "validate", "missing.ignore");
         Assert.Equal(1, status);
     }
+
+    [Fact]
+    public async Task IgnoreWhyAllowsDoubleDotPrefixRejectsSymlinkEscapeAndCompletionsExposeRenamedCommands()
+    {
+        using var module = new TemporaryModule()
+            .Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write(".tazelignore", "..cache/\n")
+            .Write("..cache/item.o", "x");
+        var (status, output) = await module.TazelAsync(".", "--color", "never", "ignore", "why", "..cache/item.o");
+        Assert.True(status == 0, output);
+        Assert.Contains("ignored", output, StringComparison.Ordinal);
+
+        Assert.False(Cli.IgnoreCommands.IsOutsideRoot(module.Root, Path.Combine(module.Root, "..cache", "item.o")));
+        Assert.True(Cli.IgnoreCommands.IsOutsideRoot(module.Root, Path.GetFullPath(Path.Combine(module.Root, "..", "escape.txt"))));
+
+        // Symlink inside the module pointing outside must be rejected.
+        var outside = Directory.CreateTempSubdirectory("tazel-outside-").FullName;
+        try
+        {
+            var escapeTarget = Path.Combine(outside, "secret.txt");
+            await File.WriteAllTextAsync(escapeTarget, "secret", TestContext.Current.CancellationToken);
+            var escapeLink = Path.Combine(module.Root, "escape-link.txt");
+            var created = true;
+            try
+            {
+                File.CreateSymbolicLink(escapeLink, escapeTarget);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                created = false;
+            }
+
+            if (created)
+            {
+                var (linkStatus, linkOutput) = await module.TazelAsync(".", "--color", "never", "ignore", "why", "escape-link.txt");
+                Assert.Equal(1, linkStatus);
+                Assert.Contains("outside the module root", linkOutput, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+
+        // All four shell completion generators expose mod, plugin, and the aligned ignore verbs.
+        foreach (var shell in new[] { Cli.ShellKind.Bash, Cli.ShellKind.Zsh, Cli.ShellKind.Fish, Cli.ShellKind.PowerShell })
+        {
+            var script = Cli.ShellCompletion.Generate(shell);
+            Assert.Contains("mod", script, StringComparison.Ordinal);
+            Assert.Contains("plugin", script, StringComparison.Ordinal);
+            Assert.Contains("why", script, StringComparison.Ordinal);
+        }
+    }
 }

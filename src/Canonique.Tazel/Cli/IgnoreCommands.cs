@@ -119,13 +119,20 @@ internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
     {
         var root = Path.GetFullPath(ModuleFiles.RootOf(workingDirectory) ?? workingDirectory);
         var fullTarget = Path.GetFullPath(targetPath, workingDirectory);
-        var relative = Path.GetRelativePath(root, fullTarget).Replace('\\', '/');
-        if (relative.StartsWith("..", StringComparison.Ordinal) || relative == ".")
+        if (IsOutsideRoot(root, fullTarget))
         {
             throw new IgnoreException($"'{targetPath}' is outside the module root ({root})");
         }
 
-        var isDir = targetPath.EndsWith('/') || targetPath.EndsWith('\\') || Directory.Exists(fullTarget);
+        var realRoot = ResolveFinalPath(root);
+        var realTarget = ResolveFinalPath(fullTarget);
+        if (IsOutsideRoot(realRoot, realTarget))
+        {
+            throw new IgnoreException($"'{targetPath}' resolves outside the module root ({root})");
+        }
+
+        var relative = Path.GetRelativePath(realRoot, realTarget).Replace('\\', '/');
+        var isDir = targetPath.EndsWith('/') || targetPath.EndsWith('\\') || Directory.Exists(realTarget);
         var explanation = IgnoreRules.For(root).Explain(relative, isDir);
         var shownPlace = explanation.Rule is { } rule
             ? FormatRulePlace(root, rule.Place)
@@ -153,6 +160,41 @@ internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
         return 0;
     }
 
+    internal static bool IsOutsideRoot(string root, string candidate)
+    {
+        var rel = Path.GetRelativePath(root, candidate);
+        return rel == "." || rel == ".." ||
+            rel.StartsWith("../", StringComparison.Ordinal) ||
+            rel.StartsWith("..\\", StringComparison.Ordinal) ||
+            Path.IsPathRooted(rel);
+    }
+
+    private static string ResolveFinalPath(string path)
+    {
+        var current = Path.GetFullPath(path);
+        var trailing = new Stack<string>();
+        while (!string.IsNullOrEmpty(current) && !File.Exists(current) && !Directory.Exists(current))
+        {
+            var parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.Ordinal))
+            {
+                return Path.GetFullPath(path);
+            }
+
+            trailing.Push(Path.GetFileName(current));
+            current = parent;
+        }
+
+        var info = Directory.Exists(current) ? (FileSystemInfo)new DirectoryInfo(current) : new FileInfo(current);
+        var resolved = info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? current;
+        while (trailing.Count > 0)
+        {
+            resolved = Path.Combine(resolved, trailing.Pop());
+        }
+
+        return Path.GetFullPath(resolved);
+    }
+
     private static string FormatRulePlace(string root, string place)
     {
         var colon = place.LastIndexOf(':');
@@ -164,7 +206,7 @@ internal sealed class IgnoreCommands(Reporter reporter, string workingDirectory)
         var file = place[..colon];
         var line = place[(colon + 1)..];
         var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
-        return rel.StartsWith("..", StringComparison.Ordinal) ? place : $"{rel}:{line}";
+        return IsOutsideRoot(root, file) ? place : $"{rel}:{line}";
     }
 
     // Every ignore file of the module below directory: hidden directories, links and other modules are not entered.
