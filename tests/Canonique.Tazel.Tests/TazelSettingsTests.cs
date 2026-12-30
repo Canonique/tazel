@@ -18,6 +18,7 @@ using Xunit;
 
 namespace Canonique.Tazel.Tests;
 
+[Collection("environment")]
 public sealed class TazelSettingsTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"tazel-settings-{Guid.NewGuid():N}");
