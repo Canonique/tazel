@@ -102,13 +102,13 @@ internal static class FishPowerShellCompletions
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from new init' -l force -d 'Overwrite existing MODULE.csx'");
         sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd git' -a 'add'");
         sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd log' -a 'cache workspace what-ran what-failed what-up snoop daemon registries why'");
-        sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd modules' -a 'graph deps explain tidy resolve diff merge export verify'");
-        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from modules update fetch' -l locked -d 'Require LOCK.sqlite3 to match MODULE.csx'");
-        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from modules update fetch' -l frozen -d 'Require --locked and --offline'");
-        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from modules update fetch' -l offline -d 'Forbid network access'");
-        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from modules' -l all-features -d 'Include all features'");
-        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from modules' -s d -l duplicates -d 'Show duplicate branches'");
-        AppendFishValueOption(sb, "__fish_seen_subcommand_from modules", "format", "text markdown", "Diff output format");
+        sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd mod' -a 'graph deps explain tidy resolve diff merge export verify'");
+        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from mod update fetch' -l locked -d 'Require LOCK.sqlite3 to match MODULE.csx'");
+        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from mod update fetch' -l frozen -d 'Require --locked and --offline'");
+        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from mod update fetch' -l offline -d 'Forbid network access'");
+        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from mod' -l all-features -d 'Include all features'");
+        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from mod' -s d -l duplicates -d 'Show duplicate branches'");
+        AppendFishValueOption(sb, "__fish_seen_subcommand_from mod", "format", "text markdown", "Diff output format");
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from help' -l short -d 'Short help'");
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from help' -l long -d 'Detailed help'");
         sb.AppendLine($"complete -c tazel -n '__tazel_needs_subcmd help' -a '{string.Join(' ', CommandLine.Commands)}'");
@@ -130,13 +130,14 @@ internal static class FishPowerShellCompletions
         sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd envs' -a 'validate'");
         sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd tool' -a 'launch create-wrapper'");
         AppendFishValueOption(sb, "__fish_seen_subcommand_from tool", "output-dir", null, "Output directory", shortOpt: "o", requireFiles: true);
-        sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd ignore' -a 'create-from validate add delete del'");
+        sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd ignore' -a 'validate why new add delete'");
+        AppendFishValueOption(sb, "__fish_seen_subcommand_from ignore; and __fish_seen_subcommand_from new", "from", null, "Source gitignore file", requireFiles: true);
         sb.AppendLine($"complete -c tazel -n '__tazel_needs_subcmd doc' -a '{ShellCompletion.DocSubjects}'");
         sb.AppendLine($"complete -c tazel -n '__fish_seen_subcommand_from doc; and __fish_seen_subcommand_from cli' -a '{string.Join(' ', CommandLine.Commands)}'");
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from doc' -l short -d 'Title and summary'");
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from doc' -l long -d 'The whole document'");
-        sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd plugins' -a 'trust untrust trusted'");
-        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from plugins; and __fish_seen_subcommand_from trust' -l allow-programs -d 'Let its steps run programs'");
+        sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd plugin' -a 'trust untrust trusted push yank unyank'");
+        sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from plugin; and __fish_seen_subcommand_from trust' -l allow-programs -d 'Let its steps run programs'");
         sb.AppendLine("complete -c tazel -n '__tazel_needs_subcmd ferme' -a 'serve worker token'");
         sb.AppendLine("complete -c tazel -n '__fish_seen_subcommand_from ferme; and __fish_seen_subcommand_from token' -a 'create list revoke'");
         const string serve = "__fish_seen_subcommand_from ferme; and __fish_seen_subcommand_from serve";
@@ -282,12 +283,12 @@ internal static class FishPowerShellCompletions
                         'custom-cmds'      { $candidates += @('--user', '--project', '--local'); if ($null -eq $subcmd) { $candidates += @('validate') } }
                         'envs'             { $candidates += @('--user', '--project', '--local'); if ($null -eq $subcmd) { $candidates += @('validate') } }
                         'tool'             { $candidates += @('--output-dir', '-o'); if ($null -eq $subcmd) { $candidates += @('launch', 'create-wrapper') } }
-                        'ignore'           { if ($null -eq $subcmd) { $candidates += @('create-from', 'validate', 'add', 'delete', 'del') } }
+                        'ignore'           { if ($null -eq $subcmd) { $candidates += @('validate', 'why', 'new', 'add', 'delete') } elseif ($subcmd -eq 'new') { $candidates += @('--from') } }
                         'toolchain'        { if ($null -eq $subcmd) { $candidates += @('list', 'which', 'doctor', 'fetch') } elseif ($subcmd -eq 'which') { $candidates += @('--platform', '--mode') } }
                         'ferme'            { $candidates += @('--directory', '--options-file'); if ($null -eq $subcmd) { $candidates += @('serve', 'worker', 'token') } elseif ($subcmd -eq 'serve') { $candidates += @('--listen', '--certificate', '--certificate-key', '--anonymous', '--instance', '--max-size', '--max-blob-size', '--execution') } elseif ($subcmd -eq 'worker') { $candidates += @('--server', '--token-file', '--instance', '--name', '--slots', '--microvm-memory', '--microvm-cpus', '--properties', '--max-size', '--min-free') } else { $candidates += @('create', 'list', 'revoke', '--scopes') } }
-                        'plugins'          { if ($null -eq $subcmd) { $candidates += @('trust', 'untrust', 'trusted') } elseif ($subcmd -eq 'trust') { $candidates += @('--allow-programs') } }
+                        'plugin'           { if ($null -eq $subcmd) { $candidates += @('trust', 'untrust', 'trusted', 'push', 'yank', 'unyank') } elseif ($subcmd -eq 'trust') { $candidates += @('--allow-programs') } }
                         'doc'              { $candidates += @('--short', '--long'); if ($null -eq $subcmd) { $candidates += @({{docSubjects}}) } elseif ($subcmd -eq 'cli') { $candidates += @({{psCommands}}) } }
-                        'modules'          { $candidates += @('--locked', '--frozen', '--offline', '--all-features', '--duplicates', '-d', '--invert', '-i', '--depth', '--path', '--format'); if ($null -eq $subcmd) { $candidates += @('graph', 'deps', 'explain', 'tidy', 'resolve', 'diff', 'merge', 'export', 'verify') } }
+                        'mod'              { $candidates += @('--locked', '--frozen', '--offline', '--all-features', '--duplicates', '-d', '--invert', '-i', '--depth', '--path', '--format'); if ($null -eq $subcmd) { $candidates += @('graph', 'deps', 'explain', 'tidy', 'resolve', 'diff', 'merge', 'export', 'verify') } }
                         'update'           { $candidates += @('--locked', '--frozen', '--offline') }
                         'fetch'            { $candidates += @('--locked', '--frozen', '--offline') }
                         'limited-time'     { if ($null -eq $subcmd) { $candidates += @('C#') } }

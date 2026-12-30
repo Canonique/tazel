@@ -207,19 +207,20 @@ internal static class Help
             fetches only the modules of Tazel Portal Modules those targets, the targets they depend on and the
             registered toolchains are in; without, everything the module depends on.
             """),
-        ["modules"] = new("tazel modules <action>: manages dependency resolution and LOCK.sqlite3.", """
-            tazel modules graph [--locked] [--all-features] [-d|--duplicates] [-i|--invert <module>] [--depth <n>]
-            tazel modules deps <group>:<module>[:<version>]...
-            tazel modules explain <group>:<module>[:<version>]
-            tazel modules tidy
-            tazel modules resolve [--locked] [--frozen] [--offline]
-            tazel modules diff <lockfile> [<lockfile>] [--format text|markdown]
-            tazel modules merge <base> <ours> <theirs>
-            tazel modules export [--path <file>]
-            tazel modules verify
+        ["mod"] = new("tazel mod <action>: manages dependency resolution and LOCK.sqlite3.", """
+            tazel mod graph [--locked] [--all-features] [-d|--duplicates] [-i|--invert <module>] [--depth <n>]
+            tazel mod deps <group>:<module>[:<version>]...
+            tazel mod explain <group>:<module>[:<version>]
+            tazel mod tidy
+            tazel mod resolve [--locked] [--frozen] [--offline]
+            tazel mod diff <lockfile> [<lockfile>] [--format text|markdown]
+            tazel mod merge <base> <ours> <theirs>
+            tazel mod export [--path <file>]
+            tazel mod verify
 
             Resolves dependencies with Microsoft.Z3, manages deterministic LOCK.sqlite3 files, diffs/merges/exports
             lockfiles, and tidies unused MODULE.csx dependencies via Roslyn syntax analysis.
+            `tazel modules` remains a deprecated alias until Tazel 1.0.0.
             """),
         ["update"] = new("tazel update: updates project and system dependencies.", """
             tazel update [--locked] [--frozen] [--offline]
@@ -352,24 +353,23 @@ internal static class Help
                                   results with ML-KEM-768 (FIPS 203) and AES-256-GCM, and only the holders of the
                                   DecryptionKey read them.
             """),
-        ["ignore"] = new("tazel ignore create-from|validate|add|delete: the .tazelignore of this directory.", """
-            tazel ignore create-from <path>
-            tazel ignore validate
+        ["ignore"] = new("tazel ignore validate|why|new|add|delete: the .tazelignore of this directory.", """
+            tazel ignore validate [<file>]
+            tazel ignore why <path>
+            tazel ignore new --from=<path>
             tazel ignore add <pattern>
-            tazel ignore delete|del <pattern>
+            tazel ignore delete <pattern>
 
             A .tazelignore holds gitignore rules, and regex:EXPRESSION or !regex:EXPRESSION for a .NET regular
-            expression over the path relative to its directory; include: and import: put another file's rules in
-            their place, as #include and #import do: include: each time, import: once; either takes "file", beside
-            this one, or <file>, below $TAZEL_HOME/Include/Ignore; pragma:once makes a file an import wherever named. It applies to its directory and below, to
+            expression over the path relative to its directory. It applies to its directory and below, to
             package discovery, //..., source globs and the archives of modules; a path or label named explicitly is
-            never ignored. A .gitignore is not read.
+            never ignored. A .gitignore is not read. include:, import:, and pragma: directives were removed in 0.9.0.
 
-            create-from writes ./.tazelignore from a gitignore file, never over one, and leaves the source as it was; a
-            line that starts with a word above takes a backslash, so it means what it meant for git. validate reads every
-            .tazelignore of the module, those of ignored directories too, and runs nothing. add appends a rule to
-            ./.tazelignore, which must exist, unless it is there already; delete and del remove every line that is the
-            pattern as written.
+            validate checks every .tazelignore of the module (or an explicit file) and runs nothing. why names the rule,
+            file, and line that ignores or keeps a path. new --from=<path> writes ./.tazelignore from a gitignore file,
+            never over one, escaping reserved prefixes with a backslash. add appends a rule to ./.tazelignore, which must
+            exist, unless it is there already; delete removes every line matching the pattern as written.
+            `create-from` and `del` remain deprecated aliases until Tazel 1.0.0.
             """),
         ["registries"] = new("tazel registries validate|what-is|new|edit|rename|delete|mirrorlist: manage tazel_registries.txt and mirror lists.", """
             tazel registries validate [<file>] [--user]
@@ -544,25 +544,25 @@ internal static class Help
             Removes the stored Personal Access Token for the given API address (default https://tazel.canoniqueapis.com).
             To revoke the token itself, revoke it on dash.tazel.net.
             """),
-        ["plugins"] = new("tazel plugins trust|untrust|trusted|push|yank|unyank: manage trusted plugins and publish to Tazel Portal.", """
-            tazel plugins trust [--allow-programs] <archive>
-            tazel plugins untrust <group.name|sha256>
-            tazel plugins trusted
-            tazel plugins push [--api <url>] [--manifest <file>] [--sbom <file>] <archive.tazel.tar.xz>
-            tazel plugins yank [--api <url>] --reason <text> <group>.<name>@<version>
-            tazel plugins unyank [--api <url>] <group>.<name>@<version>
+        ["plugin"] = new("tazel plugin trust|untrust|trusted|push|yank|unyank: manage trusted plugins and publish to Tazel Portal.", """
+            tazel plugin trust [--allow-programs] <archive>
+            tazel plugin untrust <group.name|sha256>
+            tazel plugin trusted
+            tazel plugin push [--api <url>] [--manifest <file>] [--sbom <file>] <archive.tazel.tar.xz>
+            tazel plugin yank [--api <url>] --reason <text> <group>.<name>@<version>
+            tazel plugin unyank [--api <url>] <group>.<name>@<version>
 
               trust     trusts the plugin archive at the path, by the SHA-256 of that exact file: another build of it
                         is another plugin; --allow-programs lets its steps run programs through Tazel
               untrust   stops trusting a plugin, named by its group and name or its SHA-256
               trusted   lists the trusted plugins: id, version, SHA-256 and what each may do
-              push      publishes a plugin archive to Tazel Portal Plugins using your PAT (TAZEL_PAT_KEY / tazel login);
+              push      publishes a plugin archive to Tazel Portal Registry using your PAT (TAZEL_PAT_KEY / tazel login);
                         use `-- --name.tazel.tar.xz` for filenames starting with `--`
               yank      withdraws a published plugin version with a mandatory --reason
               unyank    restores a yanked plugin version
             A plugin MODULE.csx names runs only once it is trusted. Trust lives in $TAZEL_HOME/User/trusted-plugins.txt.
-            Plugins run in tazel-plugin-host, a process of their own; without the MicroVM that process is not a
-            sandbox, and a plugin runs with your permissions.
+            Plugins run in tazel-plugin-host, a process of their own; without a sandbox, a plugin runs with your
+            permissions. `tazel plugins` remains a deprecated alias until Tazel 1.0.0.
             """),
         ["toolchain"] = new("tazel toolchain list|which|doctor|fetch: the toolchains a build takes, and why.", """
             tazel toolchain list
@@ -714,7 +714,8 @@ internal static class Help
     {
         if (topic is not null)
         {
-            if (!Topics.TryGetValue(topic, out var text))
+            var resolvedTopic = CommandLine.RenamedCommandNames.TryGetValue(topic, out var canonical) ? canonical : topic;
+            if (!Topics.TryGetValue(resolvedTopic, out var text))
             {
                 throw new CommandLineException(
                     $"'{topic}' is not a command of tazel{(Suggestions.Nearest(topic, Topics.Keys) is { } near ? $"; did you mean {near}?" : "")}");
@@ -724,7 +725,7 @@ internal static class Help
             {
                 HelpLength.Short => text.Short.TrimEnd(),
                 HelpLength.Long => text.Long.TrimEnd(),
-                _ => (text.Short + $"\nMore: tazel help {topic} --long").TrimEnd(),
+                _ => (text.Short + $"\nMore: tazel help {resolvedTopic} --long").TrimEnd(),
             };
         }
 

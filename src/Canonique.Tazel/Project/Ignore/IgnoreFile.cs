@@ -7,7 +7,6 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using Canonique.Tazel.Dsl.Configuration;
 using Canonique.Tazel.Dsl.Custom;
 using Canonique.Tazel.Output;
 
@@ -53,11 +52,9 @@ public sealed class IgnoreException : Exception
 internal sealed record IgnoreRule(string Text, Regex Pattern, bool Negated, bool DirectoryOnly, string Place);
 
 /// <summary>
-/// The rules of one <c>.tazelignore</c>, with the files it includes and imports in their places. Lines are gitignore
-/// rules, except these, which no gitignore line can be without a backslash before it:
-/// <c>pragma:once</c>, <c>import:&lt;file&gt;</c>, <c>import:"file"</c>, <c>include:…</c>, <c>regex:…</c> and
-/// <c>!regex:…</c>. A rule that means a name starting with one of these words is written <c>\pragma:…</c>, as gitignore
-/// itself reads it.
+/// The rules of one <c>.tazelignore</c>. Lines are gitignore rules, plus <c>regex:…</c> and <c>!regex:…</c>.
+/// The removed <c>pragma:</c>, <c>import:</c>, and <c>include:</c> directives fail with a diagnostic; a literal
+/// filename starting with one of these prefixes is escaped with a leading backslash (for example <c>\include:…</c>).
 /// </summary>
 internal static class IgnoreFile
 {
@@ -67,142 +64,44 @@ internal static class IgnoreFile
     /// <summary>How long one <c>regex:</c> may take on one path.</summary>
     public static TimeSpan RegexTimeout { get; } = TimeSpan.FromSeconds(1);
 
+    private static readonly string[] RemovedDirectives = ["pragma:", "import:", "include:"];
+
     private static readonly string[] Reserved = ["pragma:", "import:", "include:", "regex:", "!regex:"];
 
-    /// <summary>Whether a gitignore line starts with a word Tazel reads as a directive, so it needs a backslash.</summary>
+    /// <summary>Whether a gitignore line starts with a reserved prefix, so it needs a backslash.</summary>
     public static bool NeedsEscape(string line) => Reserved.Any(word => line.StartsWith(word, StringComparison.Ordinal));
 
     /// <summary>
-    /// The rules of <paramref name="file"/>, read from <paramref name="text"/>, with includes followed; a problem is an
+    /// The rules of <paramref name="file"/>, read from <paramref name="text"/>; a problem is an
     /// <see cref="IgnoreException"/> at its line.
     /// </summary>
-    public static IReadOnlyList<IgnoreRule> Read(string file, string text) => new Reader().Root(file, text);
-
-    private sealed class Reader
+    public static IReadOnlyList<IgnoreRule> Read(string file, string text)
     {
-        private readonly List<IgnoreRule> _rules = [];
-        private readonly HashSet<string> _once = new(StringComparer.Ordinal);
-        private readonly HashSet<string> _loaded = new(StringComparer.Ordinal);
-        private readonly List<string> _chain = [];
+        ArgumentNullException.ThrowIfNull(file);
+        ArgumentNullException.ThrowIfNull(text);
 
-        public IReadOnlyList<IgnoreRule> Root(string file, string text)
+        var fullPath = Path.GetFullPath(file);
+        var rules = new List<IgnoreRule>();
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        for (var number = 1; number <= lines.Length; number++)
         {
-            Load(Path.GetFullPath(file), text);
-            return _rules;
+            var line = lines[number - 1];
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            if (Array.Find(RemovedDirectives, prefix => line.StartsWith(prefix, StringComparison.Ordinal)) is { } removed)
+            {
+                throw Fail(fullPath, text, number,
+                    $"'{removed}' directives were removed from .tazelignore in Tazel 0.9.0",
+                    $"write the ignore patterns directly in .tazelignore, or write \\{line} to match a name starting with '{removed}'");
+            }
+
+            rules.Add(Rule(fullPath, text, number, line));
         }
 
-        private void Load(string file, string text)
-        {
-            var canonical = ConfigurationResolver.Canonical(file);
-            _chain.Add(canonical);
-            _loaded.Add(canonical);
-            var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-            var first = true;
-            for (var number = 1; number <= lines.Length; number++)
-            {
-                var line = lines[number - 1];
-                if (line.Length == 0 || line.StartsWith('#'))
-                {
-                    continue;
-                }
-
-                if (line == "pragma:once")
-                {
-                    if (!first)
-                    {
-                        throw Fail(file, text, number, "pragma:once must come first in its file", "move it above every rule");
-                    }
-
-                    _once.Add(canonical);
-                }
-                else if (line.StartsWith("pragma:", StringComparison.Ordinal))
-                {
-                    throw Fail(file, text, number, $"'{line}' is not a pragma; pragma:once is the only one",
-                        $"for a name that starts with pragma:, write \\{line}");
-                }
-                else if (line.StartsWith("import:", StringComparison.Ordinal) || line.StartsWith("include:", StringComparison.Ordinal))
-                {
-                    Include(file, text, number, line);
-                }
-                else
-                {
-                    _rules.Add(Rule(file, text, number, line));
-                }
-
-                first = false;
-            }
-
-            _chain.RemoveAt(_chain.Count - 1);
-        }
-
-        private void Include(string file, string text, int number, string line)
-        {
-            var import = line.StartsWith("import:", StringComparison.Ordinal);
-            var argument = line[(line.IndexOf(':', StringComparison.Ordinal) + 1)..];
-            var (path, global) = argument switch
-            {
-                ['<', .. var inner, '>'] when inner.Length > 0 => (new string(inner), true),
-                ['"', .. var inner, '"'] when inner.Length > 0 => (new string(inner), false),
-                _ => throw Fail(file, text, number, $"'{line}' needs one path, in quotes or in angle brackets",
-                    "write include:\"file\" for a file beside this one, or include:<file> for one of TAZEL_HOME's Include/Ignore"),
-            };
-            if (ConfigurationResolver.Refusal(path, global) is { } refusal)
-            {
-                throw Fail(file, text, number, $"'{path}' {refusal}", null);
-            }
-
-            var target = global ? Global(file, text, number, path) : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, path));
-            if (!File.Exists(target))
-            {
-                throw Fail(file, text, number, $"{path} is not a file{(global ? " of TAZEL_HOME's Include/Ignore" : " beside this one")}", null);
-            }
-
-            var canonical = ConfigurationResolver.Canonical(target);
-            if (_once.Contains(canonical) || (import && _loaded.Contains(canonical)))
-            {
-                return;
-            }
-
-            if (_chain.Contains(canonical))
-            {
-                throw Fail(file, text, number, $"{path} includes itself: {string.Join(" -> ", _chain.Select(Path.GetFileName))} -> {path}",
-                    "read it once with import:, or begin it with pragma:once");
-            }
-
-            if (_chain.Count >= ConfigurationParser.MaxDepth || _loaded.Count >= ConfigurationResolver.MaxFiles)
-            {
-                throw Fail(file, text, number, $"includes nest more than {ConfigurationParser.MaxDepth} deep, or read more than {ConfigurationResolver.MaxFiles} files", null);
-            }
-
-            if (import)
-            {
-                _once.Add(canonical);
-            }
-
-            Load(target, File.ReadAllText(target));
-        }
-
-        // A file below TAZEL_HOME/Include/Ignore, which no link may leave.
-        private static string Global(string file, string text, int number, string path)
-        {
-            string root;
-            try
-            {
-                root = ConfigurationResolver.Canonical(ConfigurationResolver.IncludeRoot(ConfigurationFamily.Ignore));
-            }
-            catch (ConfigurationHomeException error)
-            {
-                throw Fail(file, text, number, error.Message, null);
-            }
-
-            var full = Path.GetFullPath(Path.Combine(root, path));
-            if (File.Exists(full) && !ConfigurationResolver.Canonical(full).StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-            {
-                throw Fail(file, text, number, $"'{path}' leaves {root} through a link", null);
-            }
-
-            return full;
-        }
+        return rules;
     }
 
     // One rule line: regex:, !regex:, or a gitignore pattern.
