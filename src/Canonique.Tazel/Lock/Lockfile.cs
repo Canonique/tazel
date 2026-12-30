@@ -67,8 +67,31 @@ public sealed record LockEdge(string FromGroup, string FromModule, string ToGrou
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1056:URI-like properties should not be strings", Justification = "Lockfile records store raw URL strings verbatim for deterministic SQLite serialization.")]
 public sealed record LockToolchain(string Kind, string Version, string Host, string Url, string Sha256);
 
+/// <summary>Resolved plugin entry recorded in <c>LOCK.sqlite3</c> (schema v3+).</summary>
+/// <param name="Group">The plugin's reverse-DNS group.</param>
+/// <param name="Plugin">The plugin's name.</param>
+/// <param name="Version">The normalized NuGet version.</param>
+/// <param name="SourceKind">One of <c>registry</c> or <c>local</c>.</param>
+/// <param name="Registry">The registry name when <paramref name="SourceKind"/> is <c>registry</c>.</param>
+/// <param name="ArchiveSha256">SHA-256 hex digest of the plugin archive.</param>
+/// <param name="ManifestSha256">SHA-256 hex digest of the plugin manifest.</param>
+/// <param name="LocalPath">Relative path when <paramref name="SourceKind"/> is <c>local</c>.</param>
+public sealed record LockPlugin(
+    string Group,
+    string Plugin,
+    string Version,
+    string SourceKind,
+    string? Registry,
+    string ArchiveSha256,
+    string ManifestSha256,
+    string? LocalPath)
+{
+    /// <summary>Canonical <c>group:plugin</c> key.</summary>
+    public string Key => $"{Group}:{Plugin}";
+}
+
 /// <summary>Complete semantic contents of a <c>LOCK.sqlite3</c> lockfile.</summary>
-/// <param name="TazelVersion">The Tazel version that wrote the lockfile.</param>
+/// <param name="TazelVersion">Legacy v1/v2 metadata field (empty in schema v3+ to avoid noisy diffs across patch releases).</param>
 /// <param name="RootGroup">The root module's group.</param>
 /// <param name="RootModule">The root module's name.</param>
 /// <param name="RootVersion">The root module's version.</param>
@@ -76,6 +99,7 @@ public sealed record LockToolchain(string Kind, string Version, string Host, str
 /// <param name="Modules">Resolved modules.</param>
 /// <param name="Edges">Directed dependency edges.</param>
 /// <param name="Toolchains">Pinned fetched binary toolchains per host.</param>
+/// <param name="Plugins">Pinned plugins (schema v3+).</param>
 public sealed record LockDocument(
     string TazelVersion,
     string RootGroup,
@@ -84,10 +108,14 @@ public sealed record LockDocument(
     IReadOnlyList<LockRequest> Requests,
     IReadOnlyList<LockModule> Modules,
     IReadOnlyList<LockEdge> Edges,
-    IReadOnlyList<LockToolchain>? Toolchains = null)
+    IReadOnlyList<LockToolchain>? Toolchains = null,
+    IReadOnlyList<LockPlugin>? Plugins = null)
 {
     /// <summary>Pinned fetched toolchains (never null).</summary>
     public IReadOnlyList<LockToolchain> PinnedToolchains => Toolchains ?? [];
+
+    /// <summary>Pinned plugins (never null).</summary>
+    public IReadOnlyList<LockPlugin> PinnedPlugins => Plugins ?? [];
 }
 
 /// <summary>One module change between two lockfiles.</summary>
@@ -104,7 +132,7 @@ public static class Lockfile
     public static string FileName { get; } = "LOCK.sqlite3";
 
     /// <summary>The SQLite <c>user_version</c> schema version written by this release.</summary>
-    public static int SchemaVersion { get; } = 2;
+    public static int SchemaVersion { get; } = 3;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -163,7 +191,7 @@ public static class Lockfile
         conn.Open();
 
         var version = ReadUserVersion(conn);
-        if (version is not (1 or 2))
+        if (version is not (1 or 2 or 3))
         {
             throw new InvalidOperationException(
                 $"unsupported LOCK.sqlite3 schema version {version} (expected {SchemaVersion})");
@@ -174,6 +202,7 @@ public static class Lockfile
         var modules = ReadModules(conn);
         var edges = ReadEdges(conn);
         var toolchains = version >= 2 ? ReadToolchains(conn) : [];
+        var plugins = version >= 3 ? ReadPlugins(conn) : [];
 
         return new LockDocument(
             meta.GetValueOrDefault("tazel_version", ""),
@@ -183,7 +212,8 @@ public static class Lockfile
             requests,
             modules,
             edges,
-            toolchains);
+            toolchains,
+            plugins);
     }
 
     /// <summary>Exports <paramref name="document"/> as canonical deterministic JSON.</summary>
@@ -264,7 +294,7 @@ public static class Lockfile
     }
 
     private static LockDocument Canonicalize(LockDocument doc) => new(
-        doc.TazelVersion,
+        "",
         doc.RootGroup,
         doc.RootModule,
         doc.RootVersion,
@@ -278,7 +308,10 @@ public static class Lockfile
         [.. doc.PinnedToolchains
             .OrderBy(t => t.Kind, StringComparer.Ordinal)
             .ThenBy(t => t.Version, StringComparer.Ordinal)
-            .ThenBy(t => t.Host, StringComparer.Ordinal)]);
+            .ThenBy(t => t.Host, StringComparer.Ordinal)],
+        [.. doc.PinnedPlugins
+            .OrderBy(p => p.Group, StringComparer.Ordinal)
+            .ThenBy(p => p.Plugin, StringComparer.Ordinal)]);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "SchemaVersion is a compile-time constant integer.")]
     private static void WriteUnpackedDatabase(string path, LockDocument document)
@@ -306,6 +339,7 @@ public static class Lockfile
         InsertModules(conn, tx, canonical.Modules);
         InsertEdges(conn, tx, canonical.Edges);
         InsertToolchains(conn, tx, canonical.PinnedToolchains);
+        InsertPlugins(conn, tx, canonical.PinnedPlugins);
         tx.Commit();
     }
 
@@ -371,8 +405,76 @@ public static class Lockfile
                 sha256 TEXT NOT NULL,
                 PRIMARY KEY (kind, version, host)
             ) WITHOUT ROWID;
+            CREATE TABLE plugins (
+                group_name TEXT NOT NULL,
+                plugin_name TEXT NOT NULL,
+                version TEXT NOT NULL,
+                source_kind TEXT NOT NULL,
+                registry TEXT,
+                archive_sha256 TEXT NOT NULL,
+                manifest_sha256 TEXT NOT NULL,
+                local_path TEXT,
+                PRIMARY KEY (group_name, plugin_name)
+            ) WITHOUT ROWID;
             """;
         cmd.ExecuteNonQuery();
+    }
+
+    private static void InsertPlugins(SqliteConnection conn, SqliteTransaction tx, IReadOnlyList<LockPlugin> plugins)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO plugins (group_name, plugin_name, version, source_kind, registry, archive_sha256, manifest_sha256, local_path)
+            VALUES ($g, $p, $v, $s, $r, $as, $ms, $lp);
+            """;
+        var pg = cmd.Parameters.Add("$g", SqliteType.Text);
+        var pp = cmd.Parameters.Add("$p", SqliteType.Text);
+        var pv = cmd.Parameters.Add("$v", SqliteType.Text);
+        var ps = cmd.Parameters.Add("$s", SqliteType.Text);
+        var pr = cmd.Parameters.Add("$r", SqliteType.Text);
+        var pas = cmd.Parameters.Add("$as", SqliteType.Text);
+        var pms = cmd.Parameters.Add("$ms", SqliteType.Text);
+        var plp = cmd.Parameters.Add("$lp", SqliteType.Text);
+
+        foreach (var plugin in plugins)
+        {
+            pg.Value = plugin.Group;
+            pp.Value = plugin.Plugin;
+            pv.Value = plugin.Version;
+            ps.Value = plugin.SourceKind;
+            pr.Value = (object?)plugin.Registry ?? DBNull.Value;
+            pas.Value = plugin.ArchiveSha256;
+            pms.Value = plugin.ManifestSha256;
+            plp.Value = (object?)plugin.LocalPath ?? DBNull.Value;
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    private static List<LockPlugin> ReadPlugins(SqliteConnection conn)
+    {
+        var list = new List<LockPlugin>();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT group_name, plugin_name, version, source_kind, registry, archive_sha256, manifest_sha256, local_path
+            FROM plugins
+            ORDER BY group_name, plugin_name;
+            """;
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            list.Add(new LockPlugin(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetString(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4),
+                reader.GetString(5),
+                reader.GetString(6),
+                reader.IsDBNull(7) ? null : reader.GetString(7)));
+        }
+
+        return list;
     }
 
     private static void InsertToolchains(SqliteConnection conn, SqliteTransaction tx, IReadOnlyList<LockToolchain> toolchains)
@@ -417,13 +519,13 @@ public static class Lockfile
 
     private static void InsertMeta(SqliteConnection conn, SqliteTransaction tx, LockDocument doc)
     {
+        // Schema v3 omits tazel_version so upgrading patch versions of Tazel never produces noisy lockfile diffs.
         (string Key, string Value)[] rows =
         [
             ("root_group", doc.RootGroup),
             ("root_module", doc.RootModule),
             ("root_version", doc.RootVersion),
             ("schema_version", SchemaVersion.ToString(CultureInfo.InvariantCulture)),
-            ("tazel_version", doc.TazelVersion),
         ];
 
         using var cmd = conn.CreateCommand();

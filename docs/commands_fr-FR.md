@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:c04f02a072dbbe982325b348c65c9b2933ed68af17ab47c5ef85c96ea150b2ae -->
+<!-- translation-of: commands.md sha256:7f6f5c78e993cb954f207d969f722f84243b170f995548af0a94560d121a34f3 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -595,10 +595,10 @@ profils avec llvm-profdata et écrit `coverage/coverage.lcov` dans le répertoir
 `.tazel/out/<platform>-<mode>-coverage/current/coverage/coverage.lcov` mène au dernier. Il faut clang ; llvm-profdata et llvm-cov sont pris
 à côté de clang, sinon dans le PATH. Les tests Zig s'exécutent sans couverture.
 
-## Tazel Portal Modules
+## Tazel Portal Registry
 
-Une dépendance `Module.From(new() { Group, Name, Version, Alias })` vient de Tazel Portal Modules, à `https://modules.tazel.net` ou à
-l'adresse de `TAZEL_PORTAL_MODULES_URL`. Sa `Version` est une version ou un intervalle NuGet
+Une dépendance `Module.From(new() { Group, Name, Version, Alias })` vient de Tazel Portal Registry, à `https://registry.tazel.net` ou à
+l'adresse de `TAZEL_PORTAL_REGISTRY_URL`. Sa `Version` est une version ou un intervalle NuGet
 ([Fichiers de projet](project-files_fr-FR.md)). Le solveur Z3 est le seul : il lit le manifeste de chaque module que les demandes
 atteignent, `<group>/<name>/versions/<version>/manifest.json`, et choisit le moins de modules possible, puis la plus haute version de chacun
 dans l'ordre `group:module`, parmi les versions que permettent toutes les demandes et les dépendances de toutes les versions choisies ; une
@@ -611,50 +611,71 @@ ou de `vendor/`. `tazel vendor` copie les versions utilisées dans `vendor/`, qu
 téléchargement lisent d'abord `vendor/` : un module qui l'a se construit donc hors ligne.
 
 Les registres sont ceux de [`tazel_registries.txt`](#tazel_registriestxt) selon leur priorité (celui du module, sinon celui de l'utilisateur,
-sinon le `portal-modules` intégré). Un module vient du registre de plus haute priorité qui a son index ; seul un index absent fait passer
-Tazel au suivant. Toute autre réponse est une erreur qui nomme le registre, jamais un repli : 401 et 403 demandent des identifiants, les
-autres réponses 4xx arrêtent, et un délai dépassé ou un 5xx est retenté deux fois avec des attentes avant l'arrêt (la connexion peut prendre
+sinon le `portal-registry` intégré). Un module vient du registre de plus haute priorité qui a son index ; seul un index absent sur tous les miroirs de ce registre fait passer
+Tazel au suivant. Toute autre réponse est une erreur qui nomme le registre, jamais un repli vers un registre inférieur : 401 et 403 demandent des identifiants, les
+autres réponses 4xx arrêtent, et un délai dépassé ou un 5xx est retenté deux fois avec des attentes avant de passer au miroir suivant ou d'arrêter (la connexion peut prendre
 10 s, une requête 30 s). `Registry =` dans `Module.From` ne demande qu'à ce registre, et deux choix différents pour un même module sont
-refusés. Le verrou enregistre le registre de chaque module. Le jeton d'un registre est lu dans `TAZEL_REGISTRY_<NAME>_TOKEN` et envoyé comme
-jeton « bearer ». Les index et les manifestes venus par HTTPS sont gardés dans `$TAZEL_HOME/Cache/registries/<key>/`, un index avec son
+refusés. Le verrou enregistre le nom du registre de chaque module. Le jeton d'un registre est lu dans `TAZEL_REGISTRY_<NAME>_TOKEN` et envoyé comme
+jeton « bearer ». Les index et les manifestes venus par HTTPS sont gardés dans `$TAZEL_HOME/Cache/registries/<key>/` (clé dérivée du nom et de l'ensemble trié des miroirs), un index avec son
 ETag, qui est revalidé avec `If-None-Match` à chaque résolution, et lus sans rien demander avec `--offline`.
 
 ## tazel_registries.txt
 
-D'où viennent les modules. Le fichier se trouve à côté de `MODULE.csx`, ou dans `$TAZEL_HOME/User/` pour tous les projets d'un utilisateur ; le
+D'où viennent les modules et les plugins. Le fichier se trouve à côté de `MODULE.csx`, ou dans `$TAZEL_HOME/User/` pour tous les projets d'un utilisateur ; le
 premier trouvé compte seul.
 
 ```ini
 [ours]
-URI=https://modules.example.com
+Mirror=https://registry.example.com
+Doc="Registre interne de l'entreprise"
 Priority=100
 Groups=com.example.*
 Groups=org.example.*
 
-[trial]
-URI="https://trial.example.com"
-Priority=0        # asked only when a module names it
+[replicated]
+MirrorList=registries/replicated.list
+Priority=50
 
-[portal-modules]  # built in; without the section it is as here
-Enabled=true
+[trial]
+Mirror="https://trial.example.com"
+Priority=0        # interrogé seulement quand un module le nomme
+
+[portal-registry] # intégré ; sans la section il est tel qu'ici
+Enabled=True
 Priority=1
 ```
 
-- **`URI`** est obligatoire, sauf pour `portal-modules`, qui n'en a pas. C'est l'une de ces formes :
-  - `https://`, sans requête, sans fragment et sans mot de passe.
-  - `file:///home/user/registry`, ou `file:///C:/registry`, un répertoire de cette machine. Une adresse avec un hôte, comme
-    `file://server/share`, est refusée, car l'ouvrir peut envoyer à ce serveur les identifiants de l'utilisateur.
-  - `../registry` ou `./registry`, à partir du répertoire du fichier. Dans le fichier d'un module, c'est la meilleure forme, car un chemin
-    absolu n'est juste que sur un ordinateur.
-- **`Priority`** est un nombre de 0 à 100, obligatoire. Le registre qui a le plus grand est interrogé en premier, et deux registres n'ont
+- **`Mirror`** ou **`MirrorList`** est obligatoire (mutuellement exclusifs), sauf pour `portal-registry`, qui n'a ni l'un ni l'autre.
+  - **`Mirror`** prend une seule adresse (non répétable) :
+    - `https://`, sans requête, sans fragment et sans mot de passe.
+    - `file:///home/user/registry`, ou `file:///C:/registry`, un répertoire de cette machine. Une adresse avec un hôte, comme
+      `file://server/share`, est refusée, car l'ouvrir peut envoyer à ce serveur les identifiants de l'utilisateur.
+    - `../registry`, `./registry`, ou `registries/local`, à partir du répertoire du fichier. Dans le fichier d'un module, c'est la meilleure forme, car un chemin
+      absolu n'est juste que sur un ordinateur.
+  - **`MirrorList`** nomme un fichier local (recommandé : `registries/<name>.list`, résolu depuis le répertoire de `tazel_registries.txt`) contenant une adresse de miroir par ligne dans l'ordre FIFO. `#` et `;` commencent un commentaire uniquement en début de ligne ; tout texte après une adresse est une erreur.
+- **`Doc`** est une description facultative sur une ligne, affichée par `tazel registries what-is <table>`.
+- **`Priority`** est un nombre de 0 à 100, obligatoire. Le registre qui a le plus grand est interrogé en premier, et deux registres actifs n'ont
   jamais le même. Un registre à 0 n'est jamais choisi de lui-même, seulement quand `Module.From` le nomme avec `Registry =` ; plusieurs
   peuvent avoir 0.
-- **`Enabled`** est `true` ou `false`, et `true` quand il est omis.
+- **`Enabled`** est `True` ou `False` (sensible à la casse), et `True` quand il est omis.
 - **`Groups`** nomme des groupes qui viennent de ce registre et d'aucun autre, même quand un module y manque. Personne ne peut donc mettre un
   module du même nom dans un registre interrogé plus tard. `com.example.*` est `com.example` et tout ce qui est en dessous, `com.example` ce
   groupe seul, et l'entrée la plus proche compte. Il peut être répété. Un registre désactivé garde ses groupes.
-- Une valeur peut être entre guillemets simples ou doubles, et les espaces autour de `=` ne comptent pas. `#` commence un commentaire au début
+- Une valeur peut être entre guillemets simples ou doubles (`"..."` gère `\"` et `\\`, `'...'` est brut), et les espaces autour de `=` ne comptent pas. `#` commence un commentaire au début
   d'une ligne ou après une espace.
+
+Gérez `tazel_registries.txt` et les listes de miroirs directement en ligne de commande sans perdre les commentaires ni l'ordre :
+
+```sh
+tazel registries validate [<file>] [--user]
+tazel registries what-is <property|table> [--user]
+tazel registries new ours --properties=Priority=50,Mirror=https://registry.example.com [--user]
+tazel registries edit ours --properties=Priority=100,-Mirror,+MirrorList=registries/ours.list [--user]
+tazel registries rename ours team [--user]
+tazel registries delete team [--user]
+tazel registries mirrorlist validate registries/ours.list
+tazel registries mirrorlist new registries/ours.list --mirrors=https://eu.example.com,https://us.example.com
+```
 
 Un registre a les mêmes fichiers derrière HTTPS et dans un répertoire ; un répertoire peut donc être copié tel quel sur un serveur web. Les noms
 des archives viennent du manifeste :

@@ -371,6 +371,20 @@ internal static class Help
             ./.tazelignore, which must exist, unless it is there already; delete and del remove every line that is the
             pattern as written.
             """),
+        ["registries"] = new("tazel registries validate|what-is|new|edit|rename|delete|mirrorlist: manage tazel_registries.txt and mirror lists.", """
+            tazel registries validate [<file>] [--user]
+            tazel registries what-is <property|table> [--user]
+            tazel registries new <name> --properties=Priority=50,Mirror=https://registry.example.com [--user]
+            tazel registries edit <name> --properties=Priority=100,-Mirror,+MirrorList=registries/ours.list [--user]
+            tazel registries rename <old> <new> [--user]
+            tazel registries delete <name> [--user]
+            tazel registries mirrorlist validate <file>
+            tazel registries mirrorlist new <file> --mirrors=https://eu.example.com,https://us.example.com
+
+            Manages tazel_registries.txt and local mirror list files without losing comments or ordering.
+            edit applies all --properties changes atomically and validates the whole file (including referenced
+            mirror lists) before writing. Use --user to operate on $TAZEL_HOME/User/tazel_registries.txt.
+            """),
         ["tool"] = new("tazel tool launch|create-wrapper: runs tazel-<name> tools, or writes a wrapper for a program.", """
             tazel tool launch <name> [arguments]
             tazel tool create-wrapper <name> [-o <dir> | --output-dir <dir>]
