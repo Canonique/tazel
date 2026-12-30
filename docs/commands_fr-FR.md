@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:92a557227d293c04624d80b9efba6f6e6e034e213b4ae6244baac8b1733bae0b -->
+<!-- translation-of: commands.md sha256:95bc37769bd0fc1eccd1a75cf1dc7c40ba42f23476d77dfcb508a786864b04a0 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -592,8 +592,7 @@ profils avec llvm-profdata et écrit `coverage/coverage.lcov` dans le répertoir
 
 ## Tazel Portal Registry
 
-Une dépendance `Module.From(new() { Group, Name, Version, Alias })` vient de Tazel Portal Registry, à `https://registry.tazel.net` ou à
-l'adresse de `TAZEL_PORTAL_REGISTRY_URL`. Sa `Version` est une version ou un intervalle NuGet
+Une dépendance `Module.From(new() { Group, Name, Version, Alias })` vient de Tazel Portal Registry, à `https://registry.tazel.net` (ou d'un autre registre configuré dans `tazel_registries.txt`). Sa `Version` est une version ou un intervalle NuGet
 ([Fichiers de projet](project-files_fr-FR.md)). Le solveur Z3 est le seul : il lit le manifeste de chaque module que les demandes
 atteignent, `<group>/<name>/versions/<version>/manifest.json`, et choisit le moins de modules possible, puis la plus haute version de chacun
 dans l'ordre `group:module`, parmi les versions que permettent toutes les demandes et les dépendances de toutes les versions choisies ; une

@@ -588,7 +588,7 @@ llvm-profdata and llvm-cov are taken beside clang, else from PATH. Zig tests run
 ## Tazel Portal Registry
 
 A dependency `Module.From(new() { Group, Name, Version, Alias })` comes from Tazel Portal Registry, at
-`https://registry.tazel.net` or the address in `TAZEL_PORTAL_REGISTRY_URL`. Its `Version` is a NuGet version or range
+`https://registry.tazel.net` (or another configured registry in `tazel_registries.txt`). Its `Version` is a NuGet version or range
 ([Project files](project-files.md)). The Z3 resolver is the only one: it reads the manifest of every module the
 requests reach, `<group>/<name>/versions/<version>/manifest.json`, and chooses as few modules as possible, then the highest
 version of each in `group:module` order, among the versions every request and every chosen version's dependencies
