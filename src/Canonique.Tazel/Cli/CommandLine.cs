@@ -25,7 +25,7 @@ internal static class CommandLine
     /// <summary>The commands, as <c>tazel help</c> lists them.</summary>
     public static IReadOnlyList<string> Commands { get; } =
         ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "modules", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "custom", "exec",
-            "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "options", "custom-cmds", "envs", "tool", "ignore", "toolchain", "ferme", "plugins", "login", "logout", "doc", "machine-readable"];
+            "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "options", "custom-cmds", "envs", "tool", "ignore", "registries", "toolchain", "ferme", "plugins", "login", "logout", "doc", "machine-readable"];
 
     private static readonly string[] Building = ["build", "run", "test", "coverage", "dist", "cquery", "aquery", "ide"];
     private static readonly string[] BuildSettingsScoped = [.. Building, "toolchain"];
@@ -40,10 +40,12 @@ internal static class CommandLine
         new("nouser-options", OptionKind.Flag, null),
         new("noproject-options", OptionKind.Flag, null),
         new("nooptions", OptionKind.Flag, null),
-        new("user", OptionKind.Flag, null, "options", "custom-cmds", "envs"),
+        new("user", OptionKind.Flag, null, "options", "custom-cmds", "envs", "registries"),
         new("project", OptionKind.Flag, null, "options", "custom-cmds", "envs"),
         new("local", OptionKind.Flag, null, "options", "custom-cmds", "envs"),
         new("create", OptionKind.Flag, null, "options"),
+        new("properties", OptionKind.ListAlways, null, "ferme", "registries"),
+        new("mirrors", OptionKind.ListAlways, null, "registries"),
         new("output-dir", OptionKind.Value, null, "tool", "package", "dist"),
         new("bundle", OptionKind.Value, null, "dist"),
         new("allow-partial", OptionKind.Flag, null, "dist"),
@@ -60,7 +62,9 @@ internal static class CommandLine
         new("sbom", OptionKind.Value, null, "plugins"),
         new("older-than", OptionKind.Value, null, "trash"),
         new("options-file", OptionKind.Value, null, "ferme"),
-        .. FermeOptionsFile.Server.Names.Union(FermeOptionsFile.Worker.Names, StringComparer.Ordinal).Select(name => new OptionSpec(name, OptionKind.Value, null, "ferme")),
+        .. FermeOptionsFile.Server.Names.Union(FermeOptionsFile.Worker.Names, StringComparer.Ordinal)
+            .Where(name => name != "properties")
+            .Select(name => new OptionSpec(name, OptionKind.Value, null, "ferme")),
         new("scopes", OptionKind.Value, null, "ferme"),
         new("force", OptionKind.Flag, null, "new", "init"),
         new("list", OptionKind.Flag, null, "package"),

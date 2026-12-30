@@ -1,4 +1,4 @@
-<!-- translation-of: project-files.md sha256:4d763c95ca8b2dea6688a37b1e87560e740e8a7fa63a756b44991f2206e1c301 -->
+<!-- translation-of: project-files.md sha256:648c00a7184c8d10b9603b7b780696485983569ad07f645287823b872c833e83 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -66,7 +66,7 @@ toolchains = Toolchains.Define("//toolchains:clang");
 - `TazelVersion` a `Exactly`, `AtLeast`, `GreaterThan`, `AtMost`, `LessThan` et `Between`, qui comprend les deux bornes. Un Tazel
   hors de l'intervalle s'arrête en donnant l'intervalle et sa propre version.
 - Une dépendance est un `LocalModule` ou, avec `Module.From`, un module d'un registre comme Tazel Portal Modules
-  ([Commandes](commands_fr-FR.md#tazel-portal-modules)). Tazel vérifie son archive par son SHA-256 et l'extrait une fois sous
+  ([Commandes](commands_fr-FR.md#tazel-portal-registry)). Tazel vérifie son archive par son SHA-256 et l'extrait une fois sous
   `.tazel/`. Ses cibles publiques sont `@name//dir:x`.
 - `plugins` charge des archives locales de plugins ([Plugins](plugins_fr-FR.md)).
 - `Cache.Remote` est un cache distant, avec sa `PublicKey` et sa `SigningKey` ([Cache distant](remote-cache_fr-FR.md)).

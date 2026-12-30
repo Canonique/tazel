@@ -83,6 +83,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             LoginCommand login => Task.FromResult(new AuthCommands(reporter).Login(login)),
             LogoutCommand logout => Task.FromResult(new AuthCommands(reporter).Logout(logout)),
             IgnoreCommand ignore => Task.FromResult(new IgnoreCommands(reporter, workingDirectory).Run(ignore)),
+            RegistriesCommand registries => Task.FromResult(new RegistriesCommands(reporter, workingDirectory).Run(registries)),
             ToolWrapperCommand wrapper => Task.FromResult(CreateWrapper(wrapper)),
             OptionsCommand options => Task.FromResult(new ConfigurationCommands(reporter, workingDirectory).Options(options)),
             ValidateCommand validate => Task.FromResult(new ConfigurationCommands(reporter, workingDirectory).Validate(validate.Kind, validate.Scope)),
