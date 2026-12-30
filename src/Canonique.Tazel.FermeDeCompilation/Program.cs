@@ -117,20 +117,29 @@ internal static class Program
         var tls = settings.LoadCertificate();
         using var certificate = tls?.Certificate;
         using var store = FermeStore.Open(settings.Ferme.Directory, settings.Ferme.Limits);
-        var socket = settings.Listen.Scheme == "grpc+unix" ? settings.Listen.AbsolutePath : null;
-        if (socket is not null)
+        foreach (var listener in settings.Listeners)
         {
-            await RemoveDeadSocketAsync(socket, stop).ConfigureAwait(false);
+            if (listener.Scheme == "grpc+unix")
+            {
+                await RemoveDeadSocketAsync(listener.AbsolutePath, stop).ConfigureAwait(false);
+            }
         }
 
         var app = FermeServer.Create(settings.Ferme, store,
-            web => web.ConfigureKestrel(kestrel => FermeServer.Listen(kestrel, settings.Listen, tls)));
+            web => web.ConfigureKestrel(kestrel =>
+            {
+                foreach (var listener in settings.Listeners)
+                {
+                    FermeServer.Listen(kestrel, listener, tls);
+                }
+            }));
         await using (app.ConfigureAwait(false))
         {
             await app.StartAsync(stop).ConfigureAwait(false);
             var held = store.Statistics;
+            var addresses = string.Join(", ", settings.Listeners);
             await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
-                $"The Ferme listens at {settings.Listen}, with {held.Blobs} blobs and {held.Results} results in {settings.Ferme.Directory}")).ConfigureAwait(false);
+                $"The Ferme listens at {addresses}, with {held.Blobs} blobs and {held.Results} results in {settings.Ferme.Directory}")).ConfigureAwait(false);
             await output.FlushAsync(stop).ConfigureAwait(false);
             await EndOfAsync(input, stop).ConfigureAwait(false);
             await app.StopAsync(CancellationToken.None).ConfigureAwait(false);

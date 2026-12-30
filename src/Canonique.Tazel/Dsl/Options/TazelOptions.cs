@@ -367,7 +367,114 @@ public static class TazelOptionsFile
             origins["sandboxing-with-microvm"] = sandbox;
         }
 
-        return new LayeredOptions(merged with { DotnetSettings = settings, LocalResources = resources }, sandbox?.File, origins, layers);
+        var result = new LayeredOptions(merged with { DotnetSettings = settings, LocalResources = resources }, sandbox?.File, origins, layers);
+        return OverlaySettings(directory, result);
+    }
+
+    private static LayeredOptions OverlaySettings(string directory, LayeredOptions legacy)
+    {
+        Settings.LayeredSettings ini;
+        try
+        {
+            ini = Settings.TazelSettingsFile.Layered(directory);
+        }
+        catch (Settings.TazelSettingsException error)
+        {
+            throw new TazelOptionsException(error.Message, error);
+        }
+
+        if (ini.Layers.Count == 0)
+        {
+            return legacy;
+        }
+
+        var s = ini.Settings;
+        var merged = legacy.Options;
+        var origins = new Dictionary<string, Configuration.Layer>(legacy.Origins, StringComparer.Ordinal);
+        var sandboxFile = legacy.SandboxFile;
+        var dotnet = merged.DotnetSettings.ToList();
+        var resources = merged.LocalResources.ToList();
+
+        if (ini.Origins.TryGetValue("Sandbox.Enabled", out var sbLayer))
+        {
+            merged = merged with { SandboxingWithMicroVM = merged.SandboxingWithMicroVM || s.SandboxEnabled };
+            if (s.SandboxEnabled)
+            {
+                sandboxFile ??= ini.SandboxFile;
+                origins["sandboxing-with-microvm"] = sbLayer;
+            }
+        }
+
+        if (ini.Origins.TryGetValue("Sandbox.Network", out var netLayer))
+        {
+            merged = merged with { MicroVMNetwork = s.SandboxNetwork };
+            origins["microvm-network"] = netLayer;
+        }
+
+        if (ini.Origins.TryGetValue("Compilation.Platform", out var platLayer))
+        {
+            merged = merged with { Platform = s.Platform };
+            origins["platform"] = platLayer;
+        }
+
+        if (ini.Origins.TryGetValue("Compilation.SourceDigests", out var sdLayer))
+        {
+            merged = merged with { SourceDigests = s.SourceDigests };
+            origins["source-digests"] = sdLayer;
+        }
+
+        if (ini.Origins.TryGetValue("Compilation.WorkingSet", out var wsLayer))
+        {
+            merged = merged with { WorkingSet = s.WorkingSet };
+            origins["working-set"] = wsLayer;
+        }
+
+        if (ini.Origins.TryGetValue("Compilation.WorkingSetStrict", out var wssLayer))
+        {
+            merged = merged with { WorkingSetStrict = s.WorkingSetStrict };
+            origins["working-set-strict"] = wssLayer;
+        }
+
+        if (ini.Origins.TryGetValue("Customize.MessageLanguage", out var langLayer))
+        {
+            merged = merged with { MessageLanguage = s.Customize.MessageLanguage };
+            origins["message-language"] = langLayer;
+        }
+
+        if (ini.Origins.TryGetValue("Trash.MaxAge", out var ageLayer))
+        {
+            merged = merged with { TrashMaxAgeDays = s.TrashMaxAgeDays };
+            origins["trash-max-age"] = ageLayer;
+        }
+
+        if (ini.Origins.TryGetValue("Trash.MaxSize", out var sizeLayer))
+        {
+            var mib = (int)Math.Clamp((s.TrashMaxSizeBytes + (1024L * 1024L - 1)) / (1024L * 1024L), 0, MaxTrashSizeMiB);
+            merged = merged with { TrashMaxSizeMiB = mib };
+            origins["trash-max-size"] = sizeLayer;
+        }
+
+        if (ini.Origins.TryGetValue("Daemon.AutoStart", out var daemonLayer))
+        {
+            merged = merged with { StartDaemon = s.Daemon.AutoStart };
+            origins["start-daemon"] = daemonLayer;
+        }
+
+        if (s.DotnetSettings.Count > 0)
+        {
+            dotnet.AddRange(s.DotnetSettings.Values);
+        }
+
+        if (s.LocalResources.Count > 0)
+        {
+            resources.AddRange(s.LocalResources.Values);
+        }
+
+        return new LayeredOptions(
+            merged with { DotnetSettings = dotnet, LocalResources = resources },
+            sandboxFile,
+            origins,
+            [.. legacy.Layers, .. ini.Layers]);
     }
 
     private static string ReadText(string file)

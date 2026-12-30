@@ -79,6 +79,7 @@ internal static class PlanInputs
         Field(text, target.PackageDirectory);
         Field(text, target.Module.Root);
         Field(text, target.Module.Info.Version.ToString());
+        AppendAccessedEnvironment(text, target.Module.Environment);
         Append(text, target.Constraints);
         Append(text, target.Settings);
         foreach (var files in planner.PlannedFiles(target))
@@ -112,6 +113,24 @@ internal static class PlanInputs
         }
 
         return ContentHash.FromString(text.ToString());
+    }
+
+    private static void AppendAccessedEnvironment(StringBuilder text, Dsl.Environment.IEnvironmentValues? environment)
+    {
+        var settingsEnv = environment switch
+        {
+            Dsl.Settings.SettingsEnvironment direct => direct,
+            Workspace.LayeredEnvironmentValues layered => layered.Primary,
+            _ => null,
+        };
+        if (settingsEnv is not null && settingsEnv.AccessedValues.Count > 0)
+        {
+            foreach (var (key, value) in settingsEnv.AccessedValues.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                Field(text, $"env:{key}");
+                Field(text, value ?? "<null>");
+            }
+        }
     }
 
     /// <summary>

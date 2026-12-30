@@ -164,7 +164,9 @@ public sealed class FermeCommandTests : IDisposable
         Assert.Equal((10L << 30, 4L << 30), (From().Ferme.Limits.MaxBytes, From().Ferme.Limits.MaxBlobBytes));
         Assert.Equal((1L << 30, 1L << 30), (From("max-size=1G").Ferme.Limits.MaxBytes, From("max-size=1G").Ferme.Limits.MaxBlobBytes));
         var both = From("max-size=2T", "max-blob-size=700").Ferme.Limits;
-        Assert.Equal((2L << 40, 700), (both.MaxBytes, both.MaxBlobBytes));
+        Assert.Equal((2L << 40, 700L << 20), (both.MaxBytes, both.MaxBlobBytes));
+        var exactBytes = From("max-size=2T", "max-blob-size=700B").Ferme.Limits;
+        Assert.Equal((2L << 40, 700), (exactBytes.MaxBytes, exactBytes.MaxBlobBytes));
     }
 
     [Fact]

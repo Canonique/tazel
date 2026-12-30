@@ -118,7 +118,7 @@ internal static class DotnetSettings
     private static DotnetSettingsException Bad(string source, string name, string value, string what) =>
         new($"{source}: {name} takes {what}, not '{value}'");
 
-    // A size: digits, then nothing, B, K, M, G or T; KiB and up, in checked arithmetic.
+    // A size: digits, then nothing (MiB), B, K, M, G or T; KiB and up, in checked arithmetic.
     internal static ulong? Bytes(string text)
     {
         if (text.Length == 0)
@@ -126,16 +126,17 @@ internal static class DotnetSettings
             return null;
         }
 
-        var (digits, multiplier) = text[^1] switch
+        var (digits, multiplier) = char.ToUpperInvariant(text[^1]) switch
         {
             'B' => (text[..^1], 1UL),
             'K' => (text[..^1], 1UL << 10),
             'M' => (text[..^1], 1UL << 20),
             'G' => (text[..^1], 1UL << 30),
             'T' => (text[..^1], 1UL << 40),
-            _ => (text, 1UL),
+            >= '0' and <= '9' => (text, 1UL << 20),
+            _ => ("", 0UL),
         };
-        if (Whole(digits) is not { } number)
+        if (multiplier == 0UL || Whole(digits) is not { } number)
         {
             return null;
         }

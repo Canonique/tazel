@@ -79,6 +79,9 @@ static volatile sig_atomic_t gsSocket       = -1;
 static volatile sig_atomic_t gsWasCancelled = 0;
 static volatile sig_atomic_t gsInterrupts   = 0;
 
+/* Optional [Daemon] Directory read from $TAZEL_HOME/User/tazel_settings.txt before startup. */
+static char gsDaemonDirectory[ PATH_MAX ] = { 0 };
+
 /**
  * @brief Asks the daemon to cancel the command, and ends this process at the third signal.
  *
@@ -452,6 +455,9 @@ FindSocket(const char* aIn_pProgram, struct sockaddr_un* aOut_pAddress)
         const char* pBase = FindVariable("TAZEL_DAEMON_DIR");
         const char* pRest = "";
 
+        if(pBase == NULL && gsDaemonDirectory[ 0 ] != '\x00')
+                pBase = gsDaemonDirectory;
+
         if(pBase == NULL)
         {
                 pBase = FindVariable("TAZEL_HOME");
@@ -797,6 +803,354 @@ FindProgram(char* aOut_pPath)
 }
 
 /**
+ * @brief Whether command-line options disable reading the user's @c tazel_settings.txt.
+ *
+ * @param[in] aIn_ppWords The words after the program's name, up to a @c NULL.
+ * @return true when @c --nooptions or @c --nouser-options appears before @c --.
+ */
+static bool
+SkipsUserSettings(char* const* aIn_ppWords)
+{
+        for(size_t index = 0U;
+            aIn_ppWords[ index ] != NULL && strcmp(aIn_ppWords[ index ], "--") != 0;
+            index++)
+        {
+                if(strcmp(aIn_ppWords[ index ], "--nooptions") == 0
+                   || strcmp(aIn_ppWords[ index ], "--nouser-options") == 0)
+                        return (true);
+        }
+
+        return (false);
+}
+
+/**
+ * @brief Parses a Tazel size value (unsuffixed = MiB; B, K, M, G, T) into bytes.
+ *
+ * @param[in]  aIn_pText   The value text.
+ * @param[out] aOut_pBytes Parsed byte count.
+ * @return true on a valid non-overflowing size.
+ */
+static bool
+ParseSizeBytes(const char* aIn_pText, uint64_t* aOut_pBytes)
+{
+        size_t length = strlen(aIn_pText);
+
+        if(length == 0U)
+                return (false);
+
+        uint64_t multiplier = 1024ULL * 1024ULL;
+        char     last       = aIn_pText[ length - 1U ];
+
+        if(last == 'B' || last == 'b')
+        {
+                multiplier = 1ULL;
+                length--;
+        } else if(last == 'K' || last == 'k')
+        {
+                multiplier = 1024ULL;
+                length--;
+        } else if(last == 'M' || last == 'm')
+        {
+                multiplier = 1024ULL * 1024ULL;
+                length--;
+        } else if(last == 'G' || last == 'g')
+        {
+                multiplier = 1024ULL * 1024ULL * 1024ULL;
+                length--;
+        } else if(last == 'T' || last == 't')
+        {
+                multiplier = 1024ULL * 1024ULL * 1024ULL * 1024ULL;
+                length--;
+        }
+
+        if(length == 0U)
+                return (false);
+
+        uint64_t value = 0ULL;
+
+        for(size_t index = 0U; index < length; index++)
+        {
+                char ch = aIn_pText[ index ];
+
+                if(ch < '0' || ch > '9')
+                        return (false);
+
+                uint64_t digit = (uint64_t) (ch - '0');
+
+                if(value > (UINT64_MAX - digit) / 10ULL)
+                        return (false);
+
+                value = value * 10ULL + digit;
+        }
+
+        if(value > UINT64_MAX / multiplier)
+                return (false);
+
+        *aOut_pBytes = value * multiplier;
+        return (true);
+}
+
+/**
+ * @brief Extracts an INI value (handling quotes and inline @c # comments after whitespace).
+ *
+ * @param[in]  aIn_pRaw    Raw text after @c =.
+ * @param[out] aOut_pValue Output buffer.
+ * @param[in]  aSize       Output buffer capacity.
+ */
+static void
+ExtractIniValue(const char* aIn_pRaw, char* aOut_pValue, size_t aSize)
+{
+        while(*aIn_pRaw == ' ' || *aIn_pRaw == '\t')
+                aIn_pRaw++;
+
+        size_t out = 0U;
+
+        if(*aIn_pRaw == '"')
+        {
+                aIn_pRaw++;
+
+                while(*aIn_pRaw != '\x00' && *aIn_pRaw != '"' && out + 1U < aSize)
+                {
+                        if(*aIn_pRaw == '\\' && (aIn_pRaw[ 1 ] == '"' || aIn_pRaw[ 1 ] == '\\'))
+                                aIn_pRaw++;
+
+                        aOut_pValue[ out++ ] = *aIn_pRaw++;
+                }
+
+                aOut_pValue[ out ] = '\x00';
+                return;
+        }
+
+        if(*aIn_pRaw == '\'')
+        {
+                aIn_pRaw++;
+
+                while(*aIn_pRaw != '\x00' && *aIn_pRaw != '\'' && out + 1U < aSize)
+                        aOut_pValue[ out++ ] = *aIn_pRaw++;
+
+                aOut_pValue[ out ] = '\x00';
+                return;
+        }
+
+        for(size_t index = 0U; aIn_pRaw[ index ] != '\x00' && out + 1U < aSize; index++)
+        {
+                if(aIn_pRaw[ index ] == '\r' || aIn_pRaw[ index ] == '\n')
+                        break;
+
+                if(aIn_pRaw[ index ] == '#' && index > 0U
+                   && (aIn_pRaw[ index - 1U ] == ' ' || aIn_pRaw[ index - 1U ] == '\t'))
+                        break;
+
+                aOut_pValue[ out++ ] = aIn_pRaw[ index ];
+        }
+
+        while(out > 0U && (aOut_pValue[ out - 1U ] == ' ' || aOut_pValue[ out - 1U ] == '\t'))
+                out--;
+
+        aOut_pValue[ out ] = '\x00';
+}
+
+/**
+ * @brief Sets a @c DOTNET_* GC heap environment variable from @c [DotNET] if not already set.
+ *
+ * @param[in] aIn_pKey   Setting key under @c [DotNET].
+ * @param[in] aIn_pValue Parsed value text.
+ */
+static void
+ApplyDotnetSetting(const char* aIn_pKey, const char* aIn_pValue)
+{
+        static const char* const spByteKeys[] = {
+                "GCHeapHardLimit",
+                "GCHeapHardLimitSOH",
+                "GCHeapHardLimitLOH",
+                "GCHeapHardLimitPOH",
+        };
+        static const char* const spPercentKeys[] = {
+                "GCHeapHardLimitPercent",
+                "GCHeapHardLimitSOHPercent",
+                "GCHeapHardLimitLOHPercent",
+                "GCHeapHardLimitPOHPercent",
+        };
+
+        char envName[ 64 ];
+        char hexValue[ 32 ];
+
+        for(size_t index = 0U; index < sizeof(spByteKeys) / sizeof(*spByteKeys); index++)
+        {
+                if(strcmp(aIn_pKey, spByteKeys[ index ]) != 0)
+                        continue;
+
+                uint64_t bytes = 0ULL;
+
+                if(ParseSizeBytes(aIn_pValue, &bytes))
+                {
+                        (void) snprintf(envName, sizeof(envName), "DOTNET_%s", aIn_pKey);
+                        (void) snprintf(hexValue,
+                                        sizeof(hexValue),
+                                        "%llX",
+                                        (unsigned long long) bytes);
+                        (void) setenv(envName, hexValue, 0);
+                }
+
+                return;
+        }
+
+        for(size_t index = 0U; index < sizeof(spPercentKeys) / sizeof(*spPercentKeys); index++)
+        {
+                if(strcmp(aIn_pKey, spPercentKeys[ index ]) != 0)
+                        continue;
+
+                char*              pEnd    = NULL;
+                unsigned long long percent = strtoull(aIn_pValue, &pEnd, 10);
+
+                if(pEnd != aIn_pValue && *pEnd == '\x00' && percent >= 1ULL && percent <= 100ULL)
+                {
+                        (void) snprintf(envName, sizeof(envName), "DOTNET_%s", aIn_pKey);
+                        (void) snprintf(hexValue, sizeof(hexValue), "%llX", percent);
+                        (void) setenv(envName, hexValue, 0);
+                }
+
+                return;
+        }
+}
+
+/**
+ * @brief Pre-reads @c [DotNET] and @c [Daemon] from @c $TAZEL_HOME/User/tazel_settings.txt
+ *        before connecting to the daemon or spawning @c tazel-net.
+ *
+ * @param[in] aIn_ppWords The words after the program's name, up to a @c NULL.
+ */
+static void
+PreReadUserSettings(char* const* aIn_ppWords)
+{
+        if(SkipsUserSettings(aIn_ppWords))
+                return;
+
+        char userDir[ PATH_MAX ];
+        char path[ PATH_MAX ];
+
+        const char* pTazelHome = FindVariable("TAZEL_HOME");
+        int         dirLength  = -1;
+
+        if(pTazelHome != NULL)
+        {
+                if(pTazelHome[ 0 ] != '/')
+                        return;
+
+                dirLength = snprintf(userDir, sizeof(userDir), "%s/User", pTazelHome);
+        } else
+        {
+                const char* pHome = FindVariable("HOME");
+
+                if(pHome == NULL || pHome[ 0 ] != '/')
+                        return;
+
+                dirLength = snprintf(userDir, sizeof(userDir), "%s/.Tazel/User", pHome);
+        }
+
+        if(dirLength <= 0 || (size_t) dirLength >= sizeof(userDir))
+                return;
+
+        int pathLength = snprintf(path, sizeof(path), "%s/tazel_settings.txt", userDir);
+
+        if(pathLength <= 0 || (size_t) pathLength >= sizeof(path))
+                return;
+
+        FILE* pFile = fopen(path, "r");
+
+        if(pFile == NULL)
+                return;
+
+        char line[ 2048 ];
+        char value[ 1024 ];
+        int  section = 0; /* 0 = other, 1 = DotNET, 2 = Daemon */
+
+        while(fgets(line, (int) sizeof(line), pFile) != NULL)
+        {
+                char* pCursor = line;
+
+                while(*pCursor == ' ' || *pCursor == '\t')
+                        pCursor++;
+
+                if(*pCursor == '\x00' || *pCursor == '\r' || *pCursor == '\n' || *pCursor == '#')
+                        continue;
+
+                if(*pCursor == '[')
+                {
+                        char* pClose = strchr(pCursor + 1, ']');
+
+                        if(pClose == NULL)
+                        {
+                                section = 0;
+                                continue;
+                        }
+
+                        *pClose = '\x00';
+
+                        char* pName = pCursor + 1;
+
+                        while(*pName == ' ' || *pName == '\t')
+                                pName++;
+
+                        size_t nameLength = strlen(pName);
+
+                        while(nameLength > 0U
+                              && (pName[ nameLength - 1U ] == ' '
+                                  || pName[ nameLength - 1U ] == '\t'))
+                                pName[ --nameLength ] = '\x00';
+
+                        if(strcmp(pName, "DotNET") == 0)
+                                section = 1;
+                        else if(strcmp(pName, "Daemon") == 0)
+                                section = 2;
+                        else
+                                section = 0;
+
+                        continue;
+                }
+
+                if(section == 0)
+                        continue;
+
+                char* pEquals = strchr(pCursor, '=');
+
+                if(pEquals == NULL)
+                        continue;
+
+                *pEquals = '\x00';
+
+                size_t keyLength = strlen(pCursor);
+
+                while(keyLength > 0U
+                      && (pCursor[ keyLength - 1U ] == ' ' || pCursor[ keyLength - 1U ] == '\t'))
+                        pCursor[ --keyLength ] = '\x00';
+
+                ExtractIniValue(pEquals + 1, value, sizeof(value));
+
+                if(section == 1)
+                {
+                        ApplyDotnetSetting(pCursor, value);
+                } else if(section == 2 && strcmp(pCursor, "Directory") == 0 && value[ 0 ] != '\x00')
+                {
+                        int written = value[ 0 ] == '/' ? snprintf(gsDaemonDirectory,
+                                                                   sizeof(gsDaemonDirectory),
+                                                                   "%s",
+                                                                   value)
+                                                        : snprintf(gsDaemonDirectory,
+                                                                   sizeof(gsDaemonDirectory),
+                                                                   "%s/%s",
+                                                                   userDir,
+                                                                   value);
+
+                        if(written <= 0 || (size_t) written >= sizeof(gsDaemonDirectory))
+                                gsDaemonDirectory[ 0 ] = '\x00';
+                }
+        }
+
+        (void) fclose(pFile);
+}
+
+/**
  * @brief Runs Tazel.
  *
  * @param[in] aCount   The number of words.
@@ -820,6 +1174,8 @@ main(int aCount, char** aIn_ppWords)
 
         (void) memcpy(directory, program, sizeof(directory));
         *strrchr(directory, '/') = '\x00';
+
+        PreReadUserSettings(aIn_ppWords + 1);
 
         if(TryDaemon(program, directory, aIn_ppWords + 1, &status))
                 return (status);

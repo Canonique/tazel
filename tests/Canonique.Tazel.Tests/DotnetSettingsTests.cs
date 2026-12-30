@@ -38,7 +38,7 @@ public sealed class DotnetSettingsTests
     }
 
     [Theory]
-    [InlineData("536870912")]
+    [InlineData("512")]
     [InlineData("536870912B")]
     [InlineData("524288K")]
     [InlineData("512M")]
@@ -52,7 +52,7 @@ public sealed class DotnetSettingsTests
     [InlineData("GCHeapHardLimit=99999999999T", "a size in bytes")]
     [InlineData("GCHeapHardLimit=-1", "a size in bytes")]
     [InlineData("GCHeapHardLimit=1.5M", "a size in bytes")]
-    [InlineData("GCHeapHardLimit=512m", "a size in bytes")]
+    [InlineData("GCHeapHardLimit=512X", "a size in bytes")]
     [InlineData("GCHeapHardLimit=", "a size in bytes")]
     [InlineData("GCHeapHardLimitPercent=0", "a whole percentage from 1 to 100")]
     [InlineData("GCHeapHardLimitPercent=101", "a whole percentage from 1 to 100")]

@@ -220,12 +220,12 @@ internal static class Program
             return 1;
         }
         catch (Exception error) when (error is ProjectException or LabelException or TazelOptionsException or
-            CustomCommandsException)
+            Dsl.Settings.TazelSettingsException or CustomCommandsException)
         {
             var code = error switch
             {
                 LabelException => ErrorCodes.Label,
-                TazelOptionsException => ErrorCodes.OptionsUnreadable,
+                TazelOptionsException or Dsl.Settings.TazelSettingsException => ErrorCodes.OptionsUnreadable,
                 _ => ErrorCodes.Project,
             };
             reporter.Error(code, error.Message, null, Jokes.ForProject(error.Message));
@@ -277,7 +277,7 @@ internal static class Program
     /// </summary>
     private static void ApplyDotnetSettings(Command command, string directory)
     {
-        if (command is HelpCommand or ExplainCommand or VersionCommand or LicenseCommand or ShellCompletionCommand or DotnetWhatIsCommand or DaemonCommand or DoctorCommand or DumpCommand or NewCommand or InitCommand ||
+        if (command is HelpCommand or ExplainCommand or VersionCommand or LicenseCommand or ShellCompletionCommand or DotnetWhatIsCommand or DaemonCommand or DoctorCommand or DumpCommand or NewCommand or InitCommand or SettingsCommand or FermeSettingsCommand ||
             command is LogCommand { Action: LogAction.Daemon or LogAction.Registries or LogAction.WhatUp or LogAction.Snoop })
         {
             return;

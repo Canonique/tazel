@@ -81,9 +81,22 @@ internal sealed record WorkerSettings(
                 return otherwise;
             }
 
-            var shift = text.Length > 0 ? "KMGT".IndexOf(text[^1], StringComparison.Ordinal) : -1;
-            var factor = shift < 0 ? 1 : 1L << (10 * (shift + 1));
-            return long.TryParse(shift < 0 ? text : text[..^1], NumberStyles.None, CultureInfo.InvariantCulture, out var number) &&
+            if (text.Length == 0)
+            {
+                throw new CommandLineException($"{setting}: '{text}' is not a size, such as 500M, 20G or 1T");
+            }
+
+            var (digits, factor) = char.ToUpperInvariant(text[^1]) switch
+            {
+                'B' => (text[..^1], 1L),
+                'K' => (text[..^1], 1L << 10),
+                'M' => (text[..^1], 1L << 20),
+                'G' => (text[..^1], 1L << 30),
+                'T' => (text[..^1], 1L << 40),
+                >= '0' and <= '9' => (text, 1L << 20),
+                _ => ("", 0L),
+            };
+            return factor > 0 && long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var number) &&
                 number <= long.MaxValue / 2 / factor
                     ? number * factor
                     : throw new CommandLineException($"{setting}: '{text}' is not a size, such as 500M, 20G or 1T");
