@@ -83,7 +83,7 @@ jobs:
           if [[ "$RID" == osx-* ]]; then
             strip "artifacts/$TAG-$RID/tazel"
           elif [[ "$RID" == linux-* ]]; then
-            file "artifacts/$TAG-$RID/tazel" | grep -q "statically linked" || { file "artifacts/$TAG-$RID/tazel" >&2; exit 1; }
+            file "artifacts/$TAG-$RID/tazel" | grep "statically linked" || { file "artifacts/$TAG-$RID/tazel" >&2; exit 1; }
           fi
           cd artifacts
           if [[ "$RID" == win-* ]]; then
