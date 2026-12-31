@@ -222,6 +222,17 @@ public sealed class IniParserTests
     }
 
     [Fact]
+    public void ASemicolonBeginsACommentOnlyAtTheStartOfALine()
+    {
+        var document = IniParser.Parse("; first\n[A]\n  ; indented\nPath=/a;/b ; c\nOnly=;\n", "s.txt");
+
+        var section = Assert.Single(document.Sections);
+        Assert.Equal(["/a;/b ; c", ";"], section.Entries.Select(entry => entry.Value.Text));
+        Assert.Throws<IniException>(() => IniParser.Parse("[A] ; no comment\n", "s.txt"));
+        Assert.Throws<IniException>(() => IniParser.Parse("[A]\na;b=1\n", "s.txt"));
+    }
+
+    [Fact]
     public void EditorPreservesCommentsOrderAndSupportsAllMutations()
     {
         const string Original = """

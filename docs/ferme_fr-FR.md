@@ -1,4 +1,4 @@
-<!-- translation-of: ferme.md sha256:23e76b0ab8f748b853c6aa4c6cca9e639fc4800431f76a50e780125eec9dc390 -->
+<!-- translation-of: ferme.md sha256:9ca96890c82f6a357e9ac8983f1202fe162ac868e70c2076a3d807b9519361d4 -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
@@ -31,7 +31,7 @@ ASP.NET Core 10 ; le reste de Tazel n'en a pas besoin. Il s'arrête avec Ctrl+C,
 
 ## Réglages
 
-Les réglages unifiés se trouvent dans `$TAZEL_HOME/User/ferme_settings.txt` (syntaxe INI, remplaçant les anciens `ferme_options.txt` et `ferme_worker_options.txt`), ou dans le fichier nommé par `--settings-file` (ou `--options-file`). Ils se gèrent avec `tazel ferme settings validate|what-is|get|edit|delete` :
+Les réglages unifiés se trouvent dans `$TAZEL_HOME/User/ferme_settings.txt` (syntaxe INI, remplaçant les anciens `ferme_options.txt` et `ferme_worker_options.txt`). Aucun autre fichier ne le remplace : un second Ferme sur une machine a son propre `TAZEL_HOME`. Ils se gèrent avec `tazel ferme settings validate|what-is|get|edit|delete` :
 
 ```ini
 [Ferme]
@@ -95,7 +95,7 @@ anonymous: cache-read;
   l'[exécution](#workers). Un jeton qui n'a que `cache-write` peut stocker et demander ce qui manque, mais ne lit aucun fichier
   ni aucun résultat. `tazel ferme token create <name>` en affiche un nouveau ; la Ferme n'en garde que le SHA-256.
   `tazel ferme token list` montre les noms, les portées et les dates, et `tazel ferme token revoke <name>` en révoque un
-  aussitôt, pendant que le serveur tourne. Ces commandes prennent `--directory` et `--options-file`, comme `serve`.
+  aussitôt, pendant que le serveur tourne. Ces commandes prennent `--directory`, comme `serve`.
 - **`grpcs://`** est du TLS. Utilisez-le partout où d'autres partagent le réseau.
 - **`grpc+unix://`** est un socket que seul votre propre utilisateur peut ouvrir.
 - **`grpc://`** n'a pas de TLS ; les clients n'y envoient donc pas de jeton, et `anonymous` doit dire ce que chacun sur ce

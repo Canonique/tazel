@@ -14,6 +14,7 @@ using Xunit;
 namespace Canonique.Tazel.Tests;
 
 /// <summary>The settings of <c>tazel ferme worker</c>.</summary>
+[Collection("environment")]
 public sealed class WorkerSettingsTests : IDisposable
 {
     private const string Needed = "server=grpcs://ferme.example.com:8980 token-file=/t";
@@ -104,12 +105,13 @@ public sealed class WorkerSettingsTests : IDisposable
     [Fact]
     public void ItsFileHasSettingsOfItsOwn()
     {
-        var file = Path.Combine(_root, "worker.txt");
+        using var home = new EnvironmentVariable("TAZEL_HOME", _root);
+        var file = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "User")).FullName, "ferme_worker_options.txt");
         File.WriteAllText(file, "server: \"grpcs://f:1\";\ntoken-file: 'token';\nslots: 4;\n");
-        var command = Assert.IsType<FermeCommand>(CommandLine.Parse(["ferme", "worker", "--options-file", file, "--slots", "2", "--directory", "d"]));
+        var command = Assert.IsType<FermeCommand>(CommandLine.Parse(["ferme", "worker", "--slots", "2", "--directory", "d"]));
         Assert.Equal("worker", command.Action);
         var values = FermeOptionsFile.Worker.Effective(command, _root);
-        Assert.Equal(("2", Path.Combine(_root, "token"), Path.Combine(_root, "d")), (values["slots"], values["token-file"], values["directory"]));
+        Assert.Equal(("2", Path.Combine(_root, "User", "token"), Path.Combine(_root, "d")), (values["slots"], values["token-file"], values["directory"]));
         File.WriteAllText(file, "listen: x;");
         Assert.Contains("the settings are server, token-file",
             Assert.Throws<TazelOptionsException>(() => FermeOptionsFile.Worker.Read(file)).Diagnostic!.Help, StringComparison.Ordinal);

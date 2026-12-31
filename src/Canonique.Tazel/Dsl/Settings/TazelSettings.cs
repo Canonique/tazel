@@ -907,6 +907,13 @@ internal static class TazelSettingsFile
                     break;
                 case "MaxSize":
                     state.TrashMaxSizeBytes = ParseSize(entry, fileName, "Trash.MaxSize", 0, MaxTrashSizeBytes);
+                    // trash-max-size was in MiB, so a number taken over as it is would empty the Trash.
+                    if (state.TrashMaxSizeBytes is > 0 and < 1L << 20)
+                    {
+                        throw new TazelSettingsException(
+                            $"{fileName}:{entry.Line}: Trash.MaxSize is 0 or at least 1M, not '{entry.Value.Text}'; a number without a suffix is in bytes");
+                    }
+
                     presentKeys.Add("Trash.MaxSize");
                     break;
                 default:

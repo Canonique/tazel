@@ -185,16 +185,15 @@ internal static class CommandMakers
             settings["name"] = scanned.Positional[2];
         }
 
-        return new FermeCommand(output, written.Replace(' ', '-'), scanned.Last("settings-file") ?? scanned.Last("options-file"), settings);
+        return new FermeCommand(output, written.Replace(' ', '-'), settings);
     }
 
     private static FermeSettingsCommand MakeFermeSettings(ScannedCommand scanned, OutputOptions output)
     {
         var rest = scanned.Positional.Skip(1).ToList();
         var properties = scanned.All("properties").ToList();
-        var explicitFile = scanned.Last("settings-file") ?? scanned.Last("options-file");
 
-        foreach (var opt in FermeOptionsFile.Server.Names.Union(FermeOptionsFile.Worker.Names, StringComparer.Ordinal).Append("scopes"))
+        foreach (var opt in FermeOptionsFile.Server.Names.Union(FermeOptionsFile.Worker.Names, StringComparer.Ordinal).Append("scopes").Append("options-file"))
         {
             if (opt != "properties" && scanned.Has(opt))
             {
@@ -209,14 +208,14 @@ internal static class CommandMakers
 
         return rest switch
         {
-            ["validate"] => new FermeSettingsCommand(output, "validate", null, [], explicitFile),
-            ["validate", var file] => new FermeSettingsCommand(output, "validate", file, [], explicitFile),
-            ["what-is", var target] => new FermeSettingsCommand(output, "what-is", target, [], explicitFile),
-            ["get"] => new FermeSettingsCommand(output, "get", null, [], explicitFile),
-            ["get", var target] => new FermeSettingsCommand(output, "get", target, [], explicitFile),
-            ["edit", var section] when properties.Count > 0 => new FermeSettingsCommand(output, "edit", section, properties, explicitFile),
+            ["validate"] => new FermeSettingsCommand(output, "validate", null, []),
+            ["validate", var file] => new FermeSettingsCommand(output, "validate", file, []),
+            ["what-is", var target] => new FermeSettingsCommand(output, "what-is", target, []),
+            ["get"] => new FermeSettingsCommand(output, "get", null, []),
+            ["get", var target] => new FermeSettingsCommand(output, "get", target, []),
+            ["edit", var section] when properties.Count > 0 => new FermeSettingsCommand(output, "edit", section, properties),
             ["edit", _] => throw new CommandLineException("tazel ferme settings edit requires --properties=Key=Value,..."),
-            ["delete", var target] => new FermeSettingsCommand(output, "delete", target, [], explicitFile),
+            ["delete", var target] => new FermeSettingsCommand(output, "delete", target, []),
             _ => throw new CommandLineException(
                 "tazel ferme settings takes validate [<file>], what-is <section|key>, get [<section|key>], edit <section> --properties=..., or delete <section|key>" +
                 (rest.Count > 0 && Suggestions.Nearest(rest[0], ["validate", "what-is", "get", "edit", "delete"]) is { } near

@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:0ae7ae014c50f3a5abc1d0605a74b2db98c92909c24b761b92b81037063f9d5c -->
+<!-- translation-of: commands.md sha256:121a9c554a5db947f839cf11975e16165a86bca95074cfc3cdaf44696fd0631c -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -328,7 +328,7 @@ ses `Arguments` et ce qui suit `--`, et renvoie son code de sortie.
 
 ## tazel_settings.txt
 
-`tazel_settings.txt` remplace à la fois `tazel_options.txt` et `tazel_envs.txt` avec la syntaxe INI de Tazel (`Canonique.Tazel.INI`) : booléens `True`/`False` sensibles à la casse, commentaires `#` / `;` et sections explicites :
+`tazel_settings.txt` remplace à la fois `tazel_options.txt` et `tazel_envs.txt` avec la syntaxe INI de Tazel (`Canonique.Tazel.INI`) : booléens `True`/`False` sensibles à la casse, commentaires et sections explicites. Un commentaire commence par `#`, ou par `;` en premier caractère d'une ligne ; ailleurs, `;` fait partie de la valeur :
 
 ```ini
 [Sandbox]
@@ -375,6 +375,8 @@ ExampleRev.GetShellOutput=GitRev
 - **Important — `[SetEnvironment]` ne définit PAS des variables d'environnement shell/OS :** les entrées de `[SetEnvironment]` définissent des valeurs de script Tazel lues exclusivement par `GetEnvironment.From("<Name>")` dans `MODULE.csx` et `BUILD.csx`. Elles ne sont **jamais** exportées comme variables d'environnement du système ou du shell (`Environment.GetEnvironmentVariable`, `getenv`, `$VAR` dans les shells, compilateurs, tests ou processus enfants). Pour passer de vraies variables d'environnement OS à un test ou programme, utilisez `EnvironmentVariables` dans `BUILD.csx` ou `--test-env`.
 - **Sections réservées à l'utilisateur :** `[DotNET]`, `[Daemon]`, `[Trash]` et `[SetShellOutputs*]` ne sont autorisées que dans `$TAZEL_HOME/User/tazel_settings.txt` et sont refusées dans les couches projet ou répertoire afin qu'un dépôt non fiable ne puisse ni modifier les limites du runtime/daemon ni exécuter de commandes shell sur l'hôte.
 - **Couches :** de la plus basse à la plus haute : `$TAZEL_HOME/User/tazel_settings.txt`, répertoires parents, `$TAZEL_HOME/Projects/<key>/tazel_settings.txt`, et répertoire courant. `[Sandbox] Enabled=True` activé dans une couche ne peut être désactivé par une couche supérieure. `[DotNET]` est pré-lu par le client natif avant le démarrage du CLR afin que `GCHeapHardLimit` prenne effet.
+- **Tailles :** `B`, `K`, `M`, `G` ou `T` suivent le nombre (des Kio et au-delà), et un nombre seul est en octets.
+  `trash-max-size` était en Mio : `trash-max-size: 10240` devient `MaxSize=10240M` ; `[Trash] MaxSize` vaut `0` ou au moins `1M`.
 - **Gestion en ligne de commande :**
 
 ```text

@@ -29,8 +29,7 @@ internal sealed record FermeSettingsCommand(
     OutputOptions Output,
     string Action,
     string? Target,
-    IReadOnlyList<string> Properties,
-    string? ExplicitFile) : Command(Output);
+    IReadOnlyList<string> Properties) : Command(Output);
 
 /// <summary>Schema metadata for one setting key used by <c>what-is</c>.</summary>
 internal sealed record SettingKeySchema(string Section, string Key, string Type, string Default, string Meaning, bool Repeatable = false)
@@ -106,11 +105,11 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
 
     public int RunFerme(FermeSettingsCommand command) => command.Action switch
     {
-        "validate" => ValidateFerme(command.Target ?? command.ExplicitFile),
+        "validate" => ValidateFerme(command.Target),
         "what-is" => WhatIs(command.Target!, FermeSchema, FermeSettingsFile.KnownSections, FermeSettingsFile.FileName),
-        "get" => GetFerme(command.Target, command.ExplicitFile),
-        "edit" => EditFerme(command.Target!, command.Properties, command.ExplicitFile),
-        _ => DeleteFerme(command.Target!, command.ExplicitFile),
+        "get" => GetFerme(command.Target),
+        "edit" => EditFerme(command.Target!, command.Properties),
+        _ => DeleteFerme(command.Target!),
     };
 
     private static HashSet<string>? LoadUserShellKeys()
@@ -429,9 +428,9 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         return 0;
     }
 
-    private int GetFerme(string? target, string? explicitFile)
+    private int GetFerme(string? target)
     {
-        var file = ResolveFermeFile(explicitFile);
+        var file = ResolveFermeFile(null);
         FermeSettingsDocument doc = File.Exists(file)
             ? FermeSettingsFile.Read(file)
             : FermeSettingsFile.Parse("", file);
@@ -516,7 +515,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         return map;
     }
 
-    private int EditFerme(string section, IReadOnlyList<string> properties, string? explicitFile)
+    private int EditFerme(string section, IReadOnlyList<string> properties)
     {
         if (!FermeSettingsFile.KnownSections.Contains(section, StringComparer.Ordinal))
         {
@@ -526,7 +525,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
                 (near is null ? "" : $"; did you mean {near}?"));
         }
 
-        var file = ResolveFermeFile(explicitFile);
+        var file = ResolveFermeFile(null);
         var repeatable = new HashSet<string>(StringComparer.Ordinal) { "Listen" };
         EditIniFile(
             file,
@@ -538,9 +537,9 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         return 0;
     }
 
-    private int DeleteFerme(string target, string? explicitFile)
+    private int DeleteFerme(string target)
     {
-        var file = ResolveFermeFile(explicitFile);
+        var file = ResolveFermeFile(null);
         if (!File.Exists(file))
         {
             throw new CommandLineException($"there is no {Shown(file)} to edit");

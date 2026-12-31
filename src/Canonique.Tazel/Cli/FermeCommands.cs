@@ -48,39 +48,60 @@ internal sealed class FermeCommands(Reporter reporter, string workingDirectory, 
             return 1;
         }
 
-        var iniDoc = TryLoadFermeSettings(command);
-        var startInternalWorker = command.Action == "serve" && iniDoc is { StartsInternalWorker: true };
-        string? internalSocket = null;
-        string? internalTokenFile = null;
-        var extraServerOverrides = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        if (startInternalWorker)
+        var iniDoc = TryLoadFermeSettings();
+        if (command.Action != "serve" || iniDoc is not { StartsInternalWorker: true })
         {
-            (internalSocket, internalTokenFile) = await PrepareInternalWorkerAsync(
-                dotnet, program, command, iniDoc!, extraServerOverrides, cancel).ConfigureAwait(false);
+            return await RunProgramAsync(dotnet, program, Arguments(command, iniDoc, null), cancel).ConfigureAwait(false);
         }
 
+        // A name of its own for every start: the number of the process is the same each time in a container.
+        var name = $"internal-worker-{Guid.NewGuid().ToString("N")[..8]}";
+        var directory = EffectiveServerSettings(command, iniDoc).GetValueOrDefault("directory") ?? Path.Combine(TazelHome.Directory(), "Ferme");
+        var tokenFile = Path.Combine(directory, name + ".token");
+        using var workerStop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        Task<int>? worker = null;
+        try
+        {
+            await MakeInternalTokenAsync(dotnet, program, directory, name, tokenFile, cancel).ConfigureAwait(false);
+            var socket = Path.Combine(directory, name + ".sock");
+            var listen = EffectiveServerSettings(command, iniDoc).GetValueOrDefault("listen", "");
+            var overrides = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["listen"] = listen.Length == 0 ? $"grpc+unix://{socket}" : $"{listen}\ngrpc+unix://{socket}",
+                ["execution"] = "true",
+            };
+            worker = RunInternalWorkerAsync(iniDoc, socket, tokenFile, workerStop.Token);
+            return await RunProgramAsync(dotnet, program, Arguments(command, iniDoc, overrides), cancel).ConfigureAwait(false);
+        }
+        finally
+        {
+            await workerStop.CancelAsync().ConfigureAwait(false);
+            await EndOfAsync(worker).ConfigureAwait(false);
+            // Not with the caller's token: it is cancelled when the server was asked to stop.
+            await RunTokenCommandAsync(dotnet, program, ["token-revoke", $"directory={directory}", $"name={name}"], CancellationToken.None).ConfigureAwait(false);
+            if (File.Exists(tokenFile))
+            {
+                File.Delete(tokenFile);
+            }
+        }
+    }
+
+    // Runs tazel-ferme until it ends, or asks it to stop.
+    private async Task<int> RunProgramAsync(string dotnet, string program, IEnumerable<string> arguments, CancellationToken cancel)
+    {
         var start = new ProcessStartInfo(dotnet) { UseShellExecute = false, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
-        foreach (var argument in new[] { "exec", program }.Concat(Arguments(command, iniDoc, extraServerOverrides)))
+        foreach (var argument in new[] { "exec", program }.Concat(arguments))
         {
             start.ArgumentList.Add(argument);
         }
 
         using var process = Process.Start(start) ?? throw new IOException($"{program} did not start");
-        Task<int>? workerTask = null;
-        using var workerCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         try
         {
-            if (startInternalWorker && iniDoc is not null && internalSocket is not null && internalTokenFile is not null)
-            {
-                workerTask = StartInternalWorkerTask(iniDoc, internalSocket, internalTokenFile, workerCts.Token);
-            }
-
             await process.WaitForExitAsync(cancel).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            await workerCts.CancelAsync().ConfigureAwait(false);
             // The end of its input tells the server to stop, on every system alike.
             process.StandardInput.Close();
             using var patience = new CancellationTokenSource(StopTime);
@@ -94,135 +115,84 @@ internal sealed class FermeCommands(Reporter reporter, string workingDirectory, 
                 throw;
             }
         }
-        finally
-        {
-            await CleanupInternalWorkerAsync(workerCts, workerTask, internalTokenFile).ConfigureAwait(false);
-        }
 
         return process.ExitCode;
     }
 
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Spawns live tazel-ferme token-create process for combined serve+worker mode.")]
-    private async Task<(string SocketPath, string TokenFile)> PrepareInternalWorkerAsync(
-        string dotnet,
-        string program,
-        FermeCommand command,
-        FermeSettingsDocument iniDoc,
-        Dictionary<string, string> extraServerOverrides,
-        CancellationToken cancel)
+    // Makes a token that may only run actions and leaves it in a file that only this user reads.
+    private async Task MakeInternalTokenAsync(string dotnet, string program, string directory, string name, string file, CancellationToken cancel)
     {
-        var serverSettings = EffectiveServerSettings(command, iniDoc);
-        var fermeDir = serverSettings.GetValueOrDefault("directory") ?? Path.Combine(TazelHome.Directory(), "Ferme");
-        Directory.CreateDirectory(fermeDir);
-        var internalSocket = Path.Combine(fermeDir, $"internal-worker-{Environment.ProcessId}.sock");
-        var internalTokenFile = Path.Combine(fermeDir, $"internal-worker-{Environment.ProcessId}.token");
+        var (code, token, errors) = await RunTokenCommandAsync(
+            dotnet, program, ["token-create", $"directory={directory}", $"name={name}", "scopes=worker"], cancel).ConfigureAwait(false);
+        if (code != 0 || token.Length == 0)
+        {
+            throw new IOException($"the token of the internal worker could not be made: {errors}");
+        }
 
-        // Create a dedicated worker-scoped token via tazel-ferme token-create.
-        var tokenStart = new ProcessStartInfo(dotnet)
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        var stream = new FileStream(file, options);
+        await using (stream.ConfigureAwait(false))
+        {
+            await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(token + "\n"), cancel).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<(int Code, string Output, string Errors)> RunTokenCommandAsync(
+        string dotnet, string program, string[] arguments, CancellationToken cancel)
+    {
+        var start = new ProcessStartInfo(dotnet)
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             WorkingDirectory = workingDirectory,
         };
-        tokenStart.ArgumentList.Add("exec");
-        tokenStart.ArgumentList.Add(program);
-        tokenStart.ArgumentList.Add("token-create");
-        tokenStart.ArgumentList.Add($"directory={fermeDir}");
-        tokenStart.ArgumentList.Add($"name=internal-worker-{Environment.ProcessId}");
-        tokenStart.ArgumentList.Add("scopes=worker");
-        using (var tokenProc = Process.Start(tokenStart) ?? throw new IOException($"{program} did not start"))
+        foreach (var argument in new[] { "exec", program }.Concat(arguments))
         {
-            var token = (await tokenProc.StandardOutput.ReadToEndAsync(cancel).ConfigureAwait(false)).Trim();
-            await tokenProc.WaitForExitAsync(cancel).ConfigureAwait(false);
-            if (tokenProc.ExitCode != 0 || token.Length == 0)
-            {
-                var err = await tokenProc.StandardError.ReadToEndAsync(cancel).ConfigureAwait(false);
-                throw new IOException($"could not create internal worker token: {err.Trim()}");
-            }
-
-            var tokenOptions = new FileStreamOptions
-            {
-                Mode = FileMode.Create,
-                Access = FileAccess.Write,
-                Share = FileShare.None,
-            };
-            if (!OperatingSystem.IsWindows())
-            {
-                tokenOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            }
-
-            var tokenStream = new FileStream(internalTokenFile, tokenOptions);
-            await using (tokenStream.ConfigureAwait(false))
-            {
-                await tokenStream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(token + "\n"), cancel).ConfigureAwait(false);
-            }
+            start.ArgumentList.Add(argument);
         }
 
-        var existingListen = serverSettings.GetValueOrDefault("listen", "");
-        var internalUri = $"grpc+unix://{internalSocket}";
-        extraServerOverrides["listen"] = string.IsNullOrEmpty(existingListen)
-            ? internalUri
-            : $"{existingListen}\n{internalUri}";
-        extraServerOverrides["execution"] = "true";
-        return (internalSocket, internalTokenFile);
+        using var process = Process.Start(start) ?? throw new IOException($"{program} did not start");
+        // Both at once: a full pipe that nobody reads would stop the program.
+        var output = process.StandardOutput.ReadToEndAsync(cancel);
+        var errors = process.StandardError.ReadToEndAsync(cancel);
+        await process.WaitForExitAsync(cancel).ConfigureAwait(false);
+        return (process.ExitCode, (await output.ConfigureAwait(false)).Trim(), (await errors.ConfigureAwait(false)).Trim());
     }
 
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Runs live internal Ferme worker loop requiring MicroVM image.")]
-    private Task<int> StartInternalWorkerTask(
-        FermeSettingsDocument iniDoc,
-        string internalSocket,
-        string internalTokenFile,
-        CancellationToken cancel)
+    private async Task<int> RunInternalWorkerAsync(FermeSettingsDocument document, string socket, string tokenFile, CancellationToken cancel)
     {
-        var workerValues = iniDoc.Worker.ToCommandSettings(iniDoc.Server.Instance);
-        workerValues["server"] = $"grpc+unix://{internalSocket}";
-        workerValues["token-file"] = internalTokenFile;
-        return Task.Run(async () =>
+        var settings = document.Worker.ToCommandSettings(document.Server.Instance);
+        settings["server"] = $"grpc+unix://{socket}";
+        settings["token-file"] = tokenFile;
+        for (var tries = 0; tries < 100 && !File.Exists(socket); tries++)
         {
-            for (var i = 0; i < 100 && !File.Exists(internalSocket) && !cancel.IsCancellationRequested; i++)
-            {
-                await Task.Delay(50, cancel).ConfigureAwait(false);
-            }
-
-            return await new FermeWorkerCommand(reporter, tazelVersion).RunAsync(workerValues, cancel).ConfigureAwait(false);
-        }, cancel);
-    }
-
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Cleans up live internal Ferme worker task and ephemeral token file.")]
-    private static async Task CleanupInternalWorkerAsync(
-        CancellationTokenSource workerCts,
-        Task<int>? workerTask,
-        string? internalTokenFile)
-    {
-        await workerCts.CancelAsync().ConfigureAwait(false);
-        if (workerTask is not null)
-        {
-            try
-            {
-                await workerTask.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected on shutdown.
-            }
+            await Task.Delay(50, cancel).ConfigureAwait(false);
         }
 
-        if (internalTokenFile is not null && File.Exists(internalTokenFile))
+        return await new FermeWorkerCommand(reporter, tazelVersion).RunAsync(settings, cancel).ConfigureAwait(false);
+    }
+
+    // The worker ends when it is cancelled, which is no failure of the server.
+    private static async Task EndOfAsync(Task<int>? worker)
+    {
+        try
         {
-            try
-            {
-                File.Delete(internalTokenFile);
-            }
-            catch (IOException)
-            {
-                // Best-effort cleanup.
-            }
+            await (worker ?? Task.FromResult(0)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Asked to stop before the server listened.
         }
     }
 
     /// <summary>What <c>tazel-ferme</c> is given: the action, then every setting; the command line's win over the file's.</summary>
-    internal IReadOnlyList<string> Arguments(FermeCommand command) => Arguments(command, TryLoadFermeSettings(command), null);
+    internal IReadOnlyList<string> Arguments(FermeCommand command) => Arguments(command, TryLoadFermeSettings(), null);
 
     internal IReadOnlyList<string> Arguments(
         FermeCommand command,
@@ -262,7 +232,7 @@ internal sealed class FermeCommands(Reporter reporter, string workingDirectory, 
 
     internal Dictionary<string, string> EffectiveWorkerSettings(FermeCommand command)
     {
-        var iniDoc = TryLoadFermeSettings(command);
+        var iniDoc = TryLoadFermeSettings();
         if (iniDoc is null)
         {
             return FermeOptionsFile.Worker.Effective(command, workingDirectory);
@@ -279,47 +249,11 @@ internal sealed class FermeCommands(Reporter reporter, string workingDirectory, 
         return settings;
     }
 
-    internal FermeSettingsDocument? TryLoadFermeSettings(FermeCommand command)
+    // There is one ferme_settings.txt, and no other file takes its place.
+    internal static FermeSettingsDocument? TryLoadFermeSettings()
     {
-        if (command.OptionsFile is { } explicitFile)
-        {
-            var full = Path.GetFullPath(explicitFile, workingDirectory);
-            if (IsIniSettingsFile(full))
-            {
-                return FermeSettingsFile.Read(full);
-            }
-
-            return null;
-        }
-
-        var defaultIni = FermeSettingsFile.UserFilePath();
-        return File.Exists(defaultIni) ? FermeSettingsFile.Read(defaultIni) : null;
-    }
-
-    internal static bool IsIniSettingsFile(string fullPath)
-    {
-        if (Path.GetFileName(fullPath).Equals(FermeSettingsFile.FileName, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (!File.Exists(fullPath))
-        {
-            return false;
-        }
-
-        foreach (var line in File.ReadLines(fullPath))
-        {
-            var trimmed = line.TrimStart();
-            if (trimmed.Length == 0 || trimmed[0] == '#')
-            {
-                continue;
-            }
-
-            return trimmed[0] == '[';
-        }
-
-        return false;
+        var file = FermeSettingsFile.UserFilePath();
+        return File.Exists(file) ? FermeSettingsFile.Read(file) : null;
     }
 }
 

@@ -325,7 +325,7 @@ not remembered, and `tazel coverage` runs every test.
 
 ## tazel_settings.txt
 
-`tazel_settings.txt` replaces both `tazel_options.txt` and `tazel_envs.txt` using Tazel's INI settings syntax (`Canonique.Tazel.INI`): case-sensitive `True`/`False` booleans, `#` / `;` comments, and explicit sections:
+`tazel_settings.txt` replaces both `tazel_options.txt` and `tazel_envs.txt` using Tazel's INI settings syntax (`Canonique.Tazel.INI`): case-sensitive `True`/`False` booleans, comments, and explicit sections. A comment begins with `#`, or with `;` as the first character of a line; elsewhere `;` belongs to the value:
 
 ```ini
 [Sandbox]
@@ -372,6 +372,8 @@ ExampleRev.GetShellOutput=GitRev
 - **Important — `[SetEnvironment]` is NOT OS/shell environment variables:** entries in `[SetEnvironment]` define Tazel script values read exclusively by `GetEnvironment.From("<Name>")` inside `MODULE.csx` and `BUILD.csx`. They are **never** exported as operating-system or shell environment variables (`Environment.GetEnvironmentVariable`, `getenv`, `$VAR` in shells, compilers, tests, or child processes). To pass real OS environment variables to a test or run target, use `EnvironmentVariables` in `BUILD.csx` or `--test-env`.
 - **User-only sections:** `[DotNET]`, `[Daemon]`, `[Trash]`, and `[SetShellOutputs*]` are permitted only in `$TAZEL_HOME/User/tazel_settings.txt` and are refused in project or directory layers so untrusted repositories cannot alter runtime/daemon limits or execute host shell commands.
 - **Layering:** lowest to highest: `$TAZEL_HOME/User/tazel_settings.txt`, parent directories, `$TAZEL_HOME/Projects/<key>/tazel_settings.txt`, and the current directory. `[Sandbox] Enabled=True` in any layer cannot be disabled by a higher layer. `[DotNET]` settings are pre-read by the native client before CLR startup so `GCHeapHardLimit` takes effect cleanly.
+- **Sizes:** `B`, `K`, `M`, `G` or `T` follow the number (KiB and up), and a number without one is in bytes. `trash-max-size`
+  was in MiB, so `trash-max-size: 10240` becomes `MaxSize=10240M`; `[Trash] MaxSize` is `0` or at least `1M`.
 - **CLI management:**
 
 ```text

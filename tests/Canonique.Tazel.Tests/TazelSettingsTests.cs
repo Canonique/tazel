@@ -397,15 +397,15 @@ public sealed class TazelSettingsTests : IDisposable
         Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "delete", "Compilation", [], null)));
 
         // ferme settings: validate, what-is, edit (+Listen), get, delete
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "validate", null, [], null)));
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "what-is", "Ferme", [], null)));
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "what-is", "Ferme.Listen", [], null)));
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "Ferme", ["+Listen=grpc+unix:///run/f1.sock", "+Listen=grpc+unix:///run/f2.sock", "Instance=team-a"], null)));
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "validate", null, [], null)));
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", null, [], null)));
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", "Ferme.Listen", [], null)));
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "delete", "Ferme.Instance", [], null)));
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "delete", "Ferme", [], null)));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "validate", null, [])));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "what-is", "Ferme", [])));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "what-is", "Ferme.Listen", [])));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "Ferme", ["+Listen=grpc+unix:///run/f1.sock", "+Listen=grpc+unix:///run/f2.sock", "Instance=team-a"])));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "validate", null, [])));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", null, [])));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", "Ferme.Listen", [])));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "delete", "Ferme.Instance", [])));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "delete", "Ferme", [])));
     }
 
     [Fact]
@@ -439,7 +439,9 @@ public sealed class TazelSettingsTests : IDisposable
         Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "what-is", "Ferme.Listen"]));
         Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "get"]));
         Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "get", "Ferme"]));
-        Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "edit", "Ferme", "--properties=Instance=team-a", "--settings-file", "f.txt"]));
+        Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "edit", "Ferme", "--properties=Instance=team-a"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ferme", "serve", "--settings-file", "f.txt"]));
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ferme", "settings", "get", "--options-file", "f.txt"]));
         Assert.IsType<FermeSettingsCommand>(CommandLine.Parse(["ferme", "settings", "delete", "Ferme.Instance"]));
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ferme", "settings", "edit", "Ferme"]));
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["ferme", "settings", "get", "--properties=A=B"]));
@@ -672,6 +674,24 @@ public sealed class TazelSettingsTests : IDisposable
         Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Anonymous]\nBad=1\n"));
         Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Storage]\nMaxSize=1G\nMaxBlobSize=2G\n"));
         Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Storage]\nMaxSize=oops\n"));
+    }
+
+    [Theory]
+    [InlineData("0", 0L)]
+    [InlineData("1M", 1L << 20)]
+    [InlineData("1048576", 1L << 20)]
+    public void TheTrashTakesNoLimitOrAtLeastOneMebibyte(string size, long bytes) =>
+        Assert.Equal(bytes, TazelSettingsFile.Parse($"[Trash]\nMaxSize={size}\n", "s.txt", isUserLayer: true).Settings.TrashMaxSizeBytes);
+
+    [Theory]
+    [InlineData("10240")]
+    [InlineData("1023K")]
+    public void ALimitOfTheTrashTakenOverFromMebibytesIsRefused(string size)
+    {
+        var error = Assert.Throws<TazelSettingsException>(() =>
+            TazelSettingsFile.Parse($"[Trash]\nMaxSize={size}\n", "s.txt", isUserLayer: true));
+
+        Assert.Equal($"s.txt:2: Trash.MaxSize is 0 or at least 1M, not '{size}'; a number without a suffix is in bytes", error.Message);
         Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Storage]\nBad=1\n"));
         Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Worker]\nFerme=\"  \"\n"));
         Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Worker]\nName=\"  \"\n"));
@@ -727,46 +747,39 @@ public sealed class TazelSettingsTests : IDisposable
 
         // Ferme settings edge cases.
         var customFerme = Path.Combine(_root, "custom_ferme.txt");
-        Assert.Throws<TazelSettingsException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "validate", customFerme, [], null)));
-        Assert.Throws<CommandLineException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "delete", "Ferme.Instance", [], customFerme)));
-        Assert.Throws<CommandLineException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "BadSec", ["A=1"], customFerme)));
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "Worker.Properties", ["arch=x64"], customFerme)));
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", "Worker.Properties", [], customFerme)));
-        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", "Ferme", [], customFerme)));
-        Assert.Throws<CommandLineException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", "BadSec", [], customFerme)));
+        Assert.Throws<TazelSettingsException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "validate", customFerme, [])));
+        Assert.Throws<CommandLineException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "delete", "Ferme.Instance", [])));
+        Assert.Throws<CommandLineException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "BadSec", ["A=1"])));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "Worker.Properties", ["arch=x64"])));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", "Worker.Properties", [])));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", "Ferme", [])));
+        Assert.Throws<CommandLineException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", "BadSec", [])));
 
         // FermeCommands INI helpers.
         var fermeCmds = new FermeCommands(reporter, proj, new Version(0, 9, 0));
-        var iniPath = Path.Combine(_root, FermeSettingsFile.FileName);
+        var iniPath = FermeSettingsFile.UserFilePath();
         File.WriteAllText(iniPath, "[Ferme]\nListen=grpc://127.0.0.1:8980\nInstance=t1\n[Worker]\nName=w1\nSlots=2\n");
-        Assert.True(FermeCommands.IsIniSettingsFile(iniPath));
-        Assert.True(FermeCommands.IsIniSettingsFile(customFerme));
-        Assert.False(FermeCommands.IsIniSettingsFile(Path.Combine(_root, "nonexistent.txt")));
-        var legacyOptsFile = Path.Combine(_root, "ferme_options.txt");
-        File.WriteAllText(legacyOptsFile, "# comment\nlisten \"grpc://127.0.0.1:8980\"\n");
-        Assert.False(FermeCommands.IsIniSettingsFile(legacyOptsFile));
-
-        var serveCmd = new FermeCommand(plainOutput, "serve", iniPath, new Dictionary<string, string>(StringComparer.Ordinal) { ["directory"] = "override-dir" });
+        var serveCmd = new FermeCommand(plainOutput, "serve", new Dictionary<string, string>(StringComparer.Ordinal) { ["directory"] = "override-dir" });
         var args = fermeCmds.Arguments(serveCmd, FermeSettingsFile.Read(iniPath), new Dictionary<string, string>(StringComparer.Ordinal) { ["execution"] = "true" });
         Assert.Contains("execution=true", args);
         Assert.Contains("instance=t1", args);
 
-        var workerCmd = new FermeCommand(plainOutput, "worker", iniPath, new Dictionary<string, string>(StringComparer.Ordinal) { ["directory"] = "w-override" });
+        var workerCmd = new FermeCommand(plainOutput, "worker", new Dictionary<string, string>(StringComparer.Ordinal) { ["directory"] = "w-override" });
         var effWorker = fermeCmds.EffectiveWorkerSettings(workerCmd);
         Assert.Equal("t1", effWorker["instance"]);
         Assert.EndsWith("w-override", effWorker["directory"], StringComparison.Ordinal);
 
-        var legacyCmd = new FermeCommand(plainOutput, "serve", legacyOptsFile, new Dictionary<string, string>(StringComparer.Ordinal));
-        Assert.Null(fermeCmds.TryLoadFermeSettings(legacyCmd));
+        File.Delete(iniPath);
+        Assert.Null(FermeCommands.TryLoadFermeSettings());
 
         // Symlink refusal in SettingsCommands.AtomicWrite.
         var realTarget = Path.Combine(_root, "real-settings.txt");
         File.WriteAllText(realTarget, "[Ferme]\n");
-        var symTarget = Path.Combine(_root, "sym-settings.txt");
+        var symTarget = iniPath;
         try
         {
             File.CreateSymbolicLink(symTarget, realTarget);
-            Assert.Throws<IOException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "Ferme", ["Instance=x"], symTarget)));
+            Assert.Throws<IOException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "Ferme", ["Instance=x"])));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

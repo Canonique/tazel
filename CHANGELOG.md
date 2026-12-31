@@ -11,6 +11,12 @@
   - Pre-reads `[DotNET]` from `$TAZEL_HOME/User/tazel_settings.txt` in the native C11 client (`Tazel.Client.c`) before CLR startup so `GCHeapHardLimit` and GC/ThreadPool limits apply cleanly.
   - Introduces unified `ferme_settings.txt` (`[Ferme]`, `[Ferme.TLS]`, `[Ferme.Anonymous]`, `[Ferme.Storage]`, `[Worker]`, `[Worker.MicroVM]`, `[Worker.Storage]`, `[Worker.Properties]`) with repeated `Listen=` and combined serve+internal-worker mode.
   - Adds `tazel settings` and `tazel ferme settings` `validate|what-is|get|edit|delete` commands (keeping legacy `tazel options`/`tazel envs` readable until 1.0.0).
+  - No other file takes the place of either. `tazel ferme --options-file` does nothing but warn, and is removed in 1.0.0.
+  - `;` begins a comment as the first character of a line, and elsewhere belongs to the value; `#` begins one after a value too.
+  - A size without a suffix is in bytes, as `TAZEL_DAEMON_MAX_HEAP` was. `trash-max-size` was in MiB: `10240` becomes `MaxSize=10240M`,
+    and less than `1M` is refused.
+- **The daemon answers its own user only.** It refuses a command from a process of another user, and its directory is open to its
+  user only, on Windows too.
 - **`tazel mod`, `tazel plugin`, and simplified `.tazelignore` / `tazel ignore`.**
   - `tazel modules` is renamed to `tazel mod` and `tazel plugins` is renamed to `tazel plugin`; the old names keep working with a deprecation warning until Tazel 1.0.0.
   - `.tazelignore` drops `include:`, `import:`, and `pragma:` directives (and `$TAZEL_HOME/Include/Ignore/`), failing with a clear diagnostic when present; gitignore rules plus `regex:` and `!regex:` stay.

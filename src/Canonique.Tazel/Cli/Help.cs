@@ -606,7 +606,7 @@ internal static class Help
             tazel ferme token create <name> [--scopes <scope>[,<scope>...]]
             tazel ferme token list
             tazel ferme token revoke <name>
-            tazel ferme settings validate|what-is|get|edit|delete [<target>] [--properties=...] [--settings-file <file>]
+            tazel ferme settings validate|what-is|get|edit|delete [<target>] [--properties=...]
 
               serve          keeps the results of actions for other machines, over the Remote Execution API
                              (Remote.From("grpcs://...")), until it is stopped
@@ -645,9 +645,8 @@ internal static class Help
               --max-size <size>         how much of the inputs it keeps between actions; default: 10G
               --min-free <size>         actions stop when the disk has less than this left; default: 1G
 
-              --options-file <file>     settings from this file instead of $TAZEL_HOME/User/ferme_options.txt, or of
-                                        ferme_worker_options.txt there for a worker, where every one of them stands as
-                                        name: value; the command line wins
+              The settings stand in $TAZEL_HOME/User/ferme_settings.txt, and the command line wins over it. No other file
+              takes its place: --options-file does nothing and is removed in Tazel 1.0.0.
 
             The server needs the ASP.NET Core runtime 10; the worker and the rest of Tazel do not.
             """),

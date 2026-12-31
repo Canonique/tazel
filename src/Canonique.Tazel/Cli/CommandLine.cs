@@ -63,7 +63,6 @@ internal static class CommandLine
         new("from", OptionKind.Value, null, "ignore"),
         new("older-than", OptionKind.Value, null, "trash"),
         new("options-file", OptionKind.Value, null, "ferme"),
-        new("settings-file", OptionKind.Value, null, "ferme"),
         .. FermeOptionsFile.Server.Names.Union(FermeOptionsFile.Worker.Names, StringComparer.Ordinal)
             .Where(name => name != "properties")
             .Select(name => new OptionSpec(name, OptionKind.Value, null, "ferme")),
@@ -219,6 +218,11 @@ internal static class CommandLine
             .Where(written => written.StartsWith("--", StringComparison.Ordinal) && Renamed.ContainsKey(written[2..]))
             .Distinct(StringComparer.Ordinal)
             .Select(written => $"{written} is deprecated and is removed in Tazel 1.0.0; use --{Renamed[written[2..]]}"));
+        if (scanned.Has("options-file"))
+        {
+            warnings.Add("--options-file does nothing and is removed in Tazel 1.0.0; the settings belong in $TAZEL_HOME/User/ferme_settings.txt");
+        }
+
         var skipped = (scanned.Has("nouser-options") ? Dsl.Options.SkippedOptions.User : Dsl.Options.SkippedOptions.None) |
                       (scanned.Has("noproject-options") ? Dsl.Options.SkippedOptions.Project : Dsl.Options.SkippedOptions.None) |
                       (scanned.Has("nooptions") ? Dsl.Options.SkippedOptions.All : Dsl.Options.SkippedOptions.None);
