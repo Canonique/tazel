@@ -13,6 +13,7 @@ using Canonique.Tazel.Dsl.Registries;
 using Canonique.Tazel.INI;
 using Canonique.Tazel.Output;
 using Canonique.Tazel.Project;
+using Canonique.Tazel.Runtime;
 
 namespace Canonique.Tazel.Cli;
 
@@ -387,15 +388,14 @@ internal sealed class RegistriesCommands(Reporter reporter, string workingDirect
         return (item[..eq], item[(eq + 1)..]);
     }
 
-    private static void WriteAtomic(string path, string content, bool overwrite = true)
+    private void WriteAtomic(string path, string content, bool overwrite = true)
     {
         var canonical = Path.GetFullPath(path);
-        RejectReparsePoints(canonical);
+        OwnPaths.RejectLinks(canonical, workingDirectory, TazelHome.Directory());
 
         var dir = Path.GetDirectoryName(canonical)
             ?? throw new IOException($"cannot determine parent directory for '{canonical}'");
         Directory.CreateDirectory(dir);
-        RejectReparsePoints(canonical);
 
         var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(content);
         if (!overwrite)
@@ -423,31 +423,6 @@ internal sealed class RegistriesCommands(Reporter reporter, string workingDirect
             }
 
             throw;
-        }
-    }
-
-    private static void RejectReparsePoints(string canonicalPath)
-    {
-        if (File.Exists(canonicalPath) && File.GetAttributes(canonicalPath).HasFlag(FileAttributes.ReparsePoint))
-        {
-            throw new IOException($"refusing to write through symbolic link or reparse point '{canonicalPath}'");
-        }
-
-        var current = Path.GetDirectoryName(canonicalPath);
-        while (!string.IsNullOrEmpty(current))
-        {
-            if (Directory.Exists(current) && File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
-            {
-                throw new IOException($"refusing to write under symbolic link or reparse point directory '{current}'");
-            }
-
-            var parent = Path.GetDirectoryName(current);
-            if (string.Equals(parent, current, StringComparison.Ordinal))
-            {
-                break;
-            }
-
-            current = parent;
         }
     }
 }
