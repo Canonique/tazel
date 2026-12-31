@@ -60,14 +60,7 @@ internal sealed record DaemonConfig(
     public void EnsureDirectory()
     {
         Directory.CreateDirectory(DirectoryPath);
-        if (OperatingSystem.IsWindows())
-        {
-            DaemonPeerCredentials.RestrictToCurrentUserWindows(DirectoryPath, isDirectory: true);
-        }
-        else
-        {
-            File.SetUnixFileMode(DirectoryPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
+        DaemonPeerCredentials.RestrictToCurrentUser(DirectoryPath, isDirectory: true);
     }
 
     /// <summary>

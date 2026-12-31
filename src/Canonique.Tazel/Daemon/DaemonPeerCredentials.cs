@@ -5,6 +5,7 @@ using System;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.IO;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
@@ -32,9 +33,9 @@ internal static partial class DaemonPeerCredentials
     public static bool IsSameUser(Socket socket)
     {
         ArgumentNullException.ThrowIfNull(socket);
-        return OperatingSystem.IsWindows()
-            ? CheckWindowsPeerUser(socket)
-            : CheckUnixPeerUid(socket.Handle.ToInt32(), GetEuid());
+        return OperatingSystem.IsWindows() ? CheckWindowsPeerUser(socket)
+            : OperatingSystem.IsLinux() ? CheckLinuxPeerUid(socket.Handle.ToInt32(), GetEuid())
+            : CheckOtherUnixPeerUid(socket.Handle.ToInt32(), GetEuid());
     }
 
     /// <summary>Returns a per-user tag (effective UID on Unix, sanitized username on Windows) for temp fallback paths.</summary>
@@ -61,11 +62,28 @@ internal static partial class DaemonPeerCredentials
         BinaryPrimitives.TryReadUInt32LittleEndian(buffer, out pid) && pid != 0;
 
     /// <summary>
+    /// Leaves <paramref name="path"/> to the current user: mode 0600, or 0700 for a directory, and on Windows a protected
+    /// access list.
+    /// </summary>
+    internal static void RestrictToCurrentUser(string path, bool isDirectory = false)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            RestrictToCurrentUserWindows(path, isDirectory);
+            return;
+        }
+
+        File.SetUnixFileMode(
+            path,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | (isDirectory ? UnixFileMode.UserExecute : UnixFileMode.None));
+    }
+
+    /// <summary>
     /// Applies a protected DACL granting full control only to the current user SID and SYSTEM on Windows,
     /// stripping inherited ACEs even when the daemon directory lives under a shared parent directory.
     /// </summary>
     [ExcludeFromCodeCoverage(Justification = "Windows DACL P/Invoke; verified by Windows CI.")]
-    internal static void RestrictToCurrentUserWindows(string path, bool isDirectory = false)
+    private static void RestrictToCurrentUserWindows(string path, bool isDirectory)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -106,11 +124,6 @@ internal static partial class DaemonPeerCredentials
             _ = LocalFree(sd);
         }
     }
-
-    private static bool CheckUnixPeerUid(int fd, uint myUid) =>
-        OperatingSystem.IsLinux()
-            ? CheckLinuxPeerUid(fd, myUid)
-            : CheckOtherUnixPeerUid(fd, myUid);
 
     private static bool CheckLinuxPeerUid(int fd, uint myUid)
     {

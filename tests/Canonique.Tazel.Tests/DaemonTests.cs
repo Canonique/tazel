@@ -391,13 +391,13 @@ public sealed class DaemonTests
         var directory = Directory.CreateTempSubdirectory("tz-acl-").FullName;
         try
         {
-            DaemonPeerCredentials.RestrictToCurrentUserWindows(directory, isDirectory: true);
+            DaemonPeerCredentials.RestrictToCurrentUser(directory, isDirectory: true);
             var file = Path.Combine(directory, "record");
             File.WriteAllText(file, "inherited");
             Assert.True(File.Exists(file));
             Assert.Equal("inherited", File.ReadAllText(file));
 
-            DaemonPeerCredentials.RestrictToCurrentUserWindows(file);
+            DaemonPeerCredentials.RestrictToCurrentUser(file);
             Assert.True(File.Exists(file));
             File.WriteAllText(file, "its own");
             Assert.Equal("its own", File.ReadAllText(file));

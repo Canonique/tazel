@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace Canonique.Tazel.Daemon;
+using Canonique.Tazel.Runtime;
 
 /// <summary>Runs one command line in this process and returns its exit status.</summary>
 /// <exception cref="DaemonDeclinedException">The command has to run in the client, and nothing was done.</exception>
@@ -243,14 +244,11 @@ internal sealed partial class DaemonServer
             throw new DaemonDeclinedException("the daemon cannot enter the directory", error);
         }
 
-        var envKeys = OperatingSystem.IsWindows()
-            ? new HashSet<string>(environment.Keys, StringComparer.OrdinalIgnoreCase)
-            : null;
+        var kept = new HashSet<string>(environment.Keys, EnvironmentNames.Comparer);
         foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
         {
             var name = (string)entry.Key;
-            var keep = envKeys is not null ? envKeys.Contains(name) : environment.ContainsKey(name);
-            if (!keep)
+            if (!kept.Contains(name))
             {
                 Environment.SetEnvironmentVariable(name, null);
             }
