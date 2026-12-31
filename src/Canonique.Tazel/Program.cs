@@ -144,6 +144,7 @@ internal static class Program
         if (client is not null)
         {
             DeclineForDaemon(command, directory);
+            Daemon.DaemonServer.NotifyAccepted();
         }
 
         var configuredLanguage = TryReadConfiguredLanguage(directory);

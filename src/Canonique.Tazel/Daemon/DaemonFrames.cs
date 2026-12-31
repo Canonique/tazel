@@ -79,7 +79,7 @@ internal static class DaemonFrames
 }
 
 /// <summary>A stream whose bytes go to the client as frames of one kind.</summary>
-internal sealed class DaemonFrameStream(Stream client, DaemonFrameKind kind, System.Threading.Lock gate) : Stream
+internal sealed class DaemonFrameStream(Stream client, DaemonFrameKind kind, System.Threading.Lock gate, Action? beforeFirstWrite = null) : Stream
 {
     /// <inheritdoc/>
     public override bool CanRead => false;
@@ -103,6 +103,11 @@ internal sealed class DaemonFrameStream(Stream client, DaemonFrameKind kind, Sys
     /// <inheritdoc/>
     public override void Write(ReadOnlySpan<byte> buffer)
     {
+        if (!buffer.IsEmpty)
+        {
+            beforeFirstWrite?.Invoke();
+        }
+
         while (!buffer.IsEmpty)
         {
             var part = buffer[..Math.Min(buffer.Length, DaemonFrames.MaxPayloadBytes)];
