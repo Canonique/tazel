@@ -56,23 +56,9 @@ internal static partial class DaemonPeerCredentials
 
     internal static bool IsUidMatch(int rc, uint peerUid, uint myUid) => rc == 0 && peerUid == myUid;
 
-    internal static bool TryParseWindowsPeerPid(int bytesReturned, ReadOnlySpan<byte> buffer, out uint pid)
-    {
-        if (bytesReturned == sizeof(uint) && buffer.Length >= sizeof(uint))
-        {
-            pid = BinaryPrimitives.ReadUInt32LittleEndian(buffer);
-            return pid != 0;
-        }
-
-        if (bytesReturned == sizeof(ulong) && buffer.Length >= sizeof(ulong))
-        {
-            pid = (uint)BinaryPrimitives.ReadUInt64LittleEndian(buffer);
-            return pid != 0;
-        }
-
-        pid = 0;
-        return false;
-    }
+    /// <summary>Reads the process that Windows wrote into <paramref name="buffer"/>; 0 stands for none.</summary>
+    internal static bool TryParseWindowsPeerPid(ReadOnlySpan<byte> buffer, out uint pid) =>
+        BinaryPrimitives.TryReadUInt32LittleEndian(buffer, out pid) && pid != 0;
 
     /// <summary>
     /// Applies a protected DACL granting full control only to the current user SID and SYSTEM on Windows,
@@ -147,24 +133,11 @@ internal static partial class DaemonPeerCredentials
             return false;
         }
 
-        // afunix.sys expects sizeof(ULONG) (4 bytes); passing 8 bytes fails with WSAEINVAL.
         var buffer = new byte[sizeof(uint)];
-        int bytes;
         try
         {
-            bytes = socket.IOControl(SioAfUnixGetPeerPid, null, buffer);
-        }
-        catch (SocketException error) when (error.SocketErrorCode is SocketError.Fault)
-        {
-            buffer = new byte[sizeof(ulong)];
-            try
-            {
-                bytes = socket.IOControl(SioAfUnixGetPeerPid, null, buffer);
-            }
-            catch (Exception retryError) when (retryError is SocketException or ObjectDisposedException)
-            {
-                return false;
-            }
+            // The number of bytes it returns says nothing: Windows Server 2025 writes the process and returns 0.
+            _ = socket.IOControl(SioAfUnixGetPeerPid, null, buffer);
         }
         catch (SocketException error) when (error.SocketErrorCode is SocketError.InvalidArgument or SocketError.OperationNotSupported)
         {
@@ -177,10 +150,9 @@ internal static partial class DaemonPeerCredentials
             return false;
         }
 
-        if (!TryParseWindowsPeerPid(bytes, buffer, out var peerPid))
+        if (!TryParseWindowsPeerPid(buffer, out var peerPid))
         {
-            // Known afunix.sys quirk where SIO_AF_UNIX_GETPEERPID returns 0; socket access is still protected by user-only DACL.
-            return bytes is sizeof(uint) or sizeof(ulong);
+            return false;
         }
 
         var peerProcess = OpenProcess(ProcessQueryLimitedInformation, bInheritHandle: false, peerPid);
