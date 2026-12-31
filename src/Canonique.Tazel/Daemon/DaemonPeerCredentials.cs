@@ -93,7 +93,9 @@ internal static partial class DaemonPeerCredentials
         }
 
         var aceFlags = isDirectory ? "OICI" : "";
-        var sddl = $"D:P(A;{aceFlags};GA;;;{sidString})(A;{aceFlags};GA;;;SY)";
+        // FA and not GA: this names the rights of a file themselves, and does not count on GENERIC_ALL being mapped to them
+        // when the list is set on a file that is there already.
+        var sddl = $"D:P(A;{aceFlags};FA;;;{sidString})(A;{aceFlags};FA;;;SY)";
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SddlRevision1, out var sd, out _))
         {
             return;

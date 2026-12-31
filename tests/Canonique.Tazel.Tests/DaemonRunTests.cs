@@ -715,8 +715,16 @@ public sealed class DaemonRunTests : IAsyncLifetime
     {
         _server = new DaemonServer(Config, new Version(1, 2, 3), command);
         _running = _server.RunAsync(_stop.Token);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
         while (await DaemonClient.TryStatusAsync(Config, Cancel) is null)
         {
+            if (_running.IsCompleted)
+            {
+                // Its own error says more than that there is no daemon.
+                await _running;
+            }
+
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(30), "the daemon runs, but does not answer");
             await Task.Delay(10, Cancel);
         }
     }

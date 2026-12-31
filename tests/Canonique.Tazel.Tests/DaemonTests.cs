@@ -87,6 +87,12 @@ public sealed class DaemonTests
                 status = await DaemonClient.TryStatusAsync(config, cts.Token);
                 if (status is null)
                 {
+                    if (runTask.IsCompleted)
+                    {
+                        // Its own error says more than that there is no daemon.
+                        await runTask;
+                    }
+
                     await Task.Delay(25, cts.Token);
                 }
             }
@@ -354,6 +360,57 @@ public sealed class DaemonTests
                 System.Net.Sockets.SocketType.Stream,
                 System.Net.Sockets.ProtocolType.Unspecified);
             Assert.False(DaemonPeerCredentials.IsSameUser(unconnected));
+        }
+    }
+
+    [Fact]
+    public async Task AConnectionOfThisProcessIsOfTheSameUser()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"tz-p-{Guid.NewGuid():N}"[..16]);
+        try
+        {
+            using var listener = new System.Net.Sockets.Socket(
+                System.Net.Sockets.AddressFamily.Unix,
+                System.Net.Sockets.SocketType.Stream,
+                System.Net.Sockets.ProtocolType.Unspecified);
+            listener.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(path));
+            listener.Listen(1);
+            using var client = new System.Net.Sockets.Socket(
+                System.Net.Sockets.AddressFamily.Unix,
+                System.Net.Sockets.SocketType.Stream,
+                System.Net.Sockets.ProtocolType.Unspecified);
+            await client.ConnectAsync(new System.Net.Sockets.UnixDomainSocketEndPoint(path), cancel);
+            using var accepted = await listener.AcceptAsync(cancel);
+            Assert.True(DaemonPeerCredentials.IsSameUser(accepted));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WhatIsRestrictedToTheUserIsStillReadByTheUser()
+    {
+        var directory = Directory.CreateTempSubdirectory("tz-acl-").FullName;
+        try
+        {
+            DaemonPeerCredentials.RestrictToCurrentUserWindows(directory, isDirectory: true);
+            var file = Path.Combine(directory, "record");
+            File.WriteAllText(file, "inherited");
+            Assert.True(File.Exists(file));
+            Assert.Equal("inherited", File.ReadAllText(file));
+
+            DaemonPeerCredentials.RestrictToCurrentUserWindows(file);
+            Assert.True(File.Exists(file));
+            File.WriteAllText(file, "its own");
+            Assert.Equal("its own", File.ReadAllText(file));
+            Assert.Equal([file], Directory.GetFiles(directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
         }
     }
 }
