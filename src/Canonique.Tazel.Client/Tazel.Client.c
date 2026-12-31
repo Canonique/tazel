@@ -896,6 +896,43 @@ ParseSizeBytes(const char* aIn_pText, uint64_t* aOut_pBytes)
 }
 
 /**
+ * @brief Whether a character is a space or a tab.
+ *
+ * @param[in] aCharacter The character.
+ * @return true for a space or a tab.
+ */
+static bool
+IsBlank(char aCharacter)
+{
+        return (aCharacter == ' ' || aCharacter == '\t');
+}
+
+/**
+ * @brief Copies a quoted INI value without its quotes; a backslash escapes in double quotes only.
+ *
+ * @param[in]  aIn_pRaw    The text after the first quote.
+ * @param[in]  aQuote      The quote that ends the value.
+ * @param[out] aOut_pValue Output buffer.
+ * @param[in]  aSize       Output buffer capacity.
+ */
+static void
+CopyQuoted(const char* aIn_pRaw, char aQuote, char* aOut_pValue, size_t aSize)
+{
+        size_t out = 0U;
+
+        while(*aIn_pRaw != '\x00' && *aIn_pRaw != aQuote && out + 1U < aSize)
+        {
+                if(aQuote == '"' && *aIn_pRaw == '\\'
+                   && (aIn_pRaw[ 1 ] == '"' || aIn_pRaw[ 1 ] == '\\'))
+                        aIn_pRaw++;
+
+                aOut_pValue[ out++ ] = *aIn_pRaw++;
+        }
+
+        aOut_pValue[ out ] = '\x00';
+}
+
+/**
  * @brief Extracts an INI value (handling quotes and inline @c # comments after whitespace).
  *
  * @param[in]  aIn_pRaw    Raw text after @c =.
@@ -905,51 +942,28 @@ ParseSizeBytes(const char* aIn_pText, uint64_t* aOut_pBytes)
 static void
 ExtractIniValue(const char* aIn_pRaw, char* aOut_pValue, size_t aSize)
 {
-        while(*aIn_pRaw == ' ' || *aIn_pRaw == '\t')
+        while(IsBlank(*aIn_pRaw))
                 aIn_pRaw++;
+
+        if(*aIn_pRaw == '"' || *aIn_pRaw == '\'')
+        {
+                CopyQuoted(aIn_pRaw + 1, *aIn_pRaw, aOut_pValue, aSize);
+                return;
+        }
 
         size_t out = 0U;
 
-        if(*aIn_pRaw == '"')
+        while(aIn_pRaw[ out ] != '\x00' && aIn_pRaw[ out ] != '\r' && aIn_pRaw[ out ] != '\n'
+              && out + 1U < aSize)
         {
-                aIn_pRaw++;
-
-                while(*aIn_pRaw != '\x00' && *aIn_pRaw != '"' && out + 1U < aSize)
-                {
-                        if(*aIn_pRaw == '\\' && (aIn_pRaw[ 1 ] == '"' || aIn_pRaw[ 1 ] == '\\'))
-                                aIn_pRaw++;
-
-                        aOut_pValue[ out++ ] = *aIn_pRaw++;
-                }
-
-                aOut_pValue[ out ] = '\x00';
-                return;
-        }
-
-        if(*aIn_pRaw == '\'')
-        {
-                aIn_pRaw++;
-
-                while(*aIn_pRaw != '\x00' && *aIn_pRaw != '\'' && out + 1U < aSize)
-                        aOut_pValue[ out++ ] = *aIn_pRaw++;
-
-                aOut_pValue[ out ] = '\x00';
-                return;
-        }
-
-        for(size_t index = 0U; aIn_pRaw[ index ] != '\x00' && out + 1U < aSize; index++)
-        {
-                if(aIn_pRaw[ index ] == '\r' || aIn_pRaw[ index ] == '\n')
+                if(aIn_pRaw[ out ] == '#' && out > 0U && IsBlank(aIn_pRaw[ out - 1U ]))
                         break;
 
-                if(aIn_pRaw[ index ] == '#' && index > 0U
-                   && (aIn_pRaw[ index - 1U ] == ' ' || aIn_pRaw[ index - 1U ] == '\t'))
-                        break;
-
-                aOut_pValue[ out++ ] = aIn_pRaw[ index ];
+                aOut_pValue[ out ] = aIn_pRaw[ out ];
+                out++;
         }
 
-        while(out > 0U && (aOut_pValue[ out - 1U ] == ' ' || aOut_pValue[ out - 1U ] == '\t'))
+        while(out > 0U && IsBlank(aOut_pValue[ out - 1U ]))
                 out--;
 
         aOut_pValue[ out ] = '\x00';
@@ -1022,6 +1036,113 @@ ApplyDotnetSetting(const char* aIn_pKey, const char* aIn_pValue)
         }
 }
 
+/** The sections of @c tazel_settings.txt that the client reads. */
+enum SettingsSection
+{
+        SETTINGS_SECTION_OTHER,
+        SETTINGS_SECTION_DOTNET,
+        SETTINGS_SECTION_DAEMON,
+};
+
+/**
+ * @brief Finds the directory of the user's own settings, @c $TAZEL_HOME/User.
+ *
+ * @param[out] aOut_pDirectory Output buffer of @c PATH_MAX bytes.
+ * @return The length of the path, or 0 when there is none that fits.
+ */
+static size_t
+FindUserDirectory(char* aOut_pDirectory)
+{
+        const char* pBase = FindVariable("TAZEL_HOME");
+        const char* pRest = "/User";
+
+        if(pBase == NULL)
+        {
+                pBase = FindVariable("HOME");
+                pRest = "/.Tazel/User";
+        }
+
+        if(pBase == NULL || pBase[ 0 ] != '/')
+                return (0U);
+
+        int length = snprintf(aOut_pDirectory, PATH_MAX, "%s%s", pBase, pRest);
+
+        return (length > 0 && length < PATH_MAX ? (size_t) length : 0U);
+}
+
+/**
+ * @brief Cuts the text at an end character, and the blanks before that off.
+ *
+ * @param[in,out] aInOut_pText The text.
+ * @param[in]     aEnd         The character it is cut at.
+ * @return What stands after the end character, or @c NULL when it is not there.
+ */
+static char*
+CutAt(char* aInOut_pText, char aEnd)
+{
+        char* pEnd = strchr(aInOut_pText, aEnd);
+
+        if(pEnd == NULL)
+                return (NULL);
+
+        char* pAfter = pEnd + 1;
+
+        while(pEnd > aInOut_pText && IsBlank(pEnd[ -1 ]))
+                pEnd--;
+
+        *pEnd = '\x00';
+        return (pAfter);
+}
+
+/**
+ * @brief Reads the header of a section.
+ *
+ * @param[in,out] aInOut_pName The text after the opening bracket.
+ * @return The section.
+ */
+static enum SettingsSection
+ReadSection(char* aInOut_pName)
+{
+        while(IsBlank(*aInOut_pName))
+                aInOut_pName++;
+
+        if(CutAt(aInOut_pName, ']') == NULL)
+                return (SETTINGS_SECTION_OTHER);
+
+        if(strcmp(aInOut_pName, "DotNET") == 0)
+                return (SETTINGS_SECTION_DOTNET);
+
+        return (strcmp(aInOut_pName, "Daemon") == 0 ? SETTINGS_SECTION_DAEMON
+                                                    : SETTINGS_SECTION_OTHER);
+}
+
+/**
+ * @brief Keeps the directory of the daemon; one that does not fit counts as none.
+ *
+ * @param[in] aIn_pUserDirectory The directory of the settings, which a relative one starts at.
+ * @param[in] aLength            The length of that directory.
+ * @param[in] aIn_pValue         The value of @c Directory.
+ */
+static void
+KeepDaemonDirectory(const char* aIn_pUserDirectory, size_t aLength, const char* aIn_pValue)
+{
+        size_t length = strlen(aIn_pValue);
+        size_t before = aIn_pValue[ 0 ] == '/' ? 0U : aLength + 1U;
+
+        gsDaemonDirectory[ 0 ] = '\x00';
+
+        if(length == 0U || before + length >= sizeof(gsDaemonDirectory))
+                return;
+
+        if(before > 0U)
+        {
+                memcpy(gsDaemonDirectory, aIn_pUserDirectory, aLength);
+                gsDaemonDirectory[ aLength ] = '/';
+        }
+
+        memcpy(gsDaemonDirectory + before, aIn_pValue, length + 1U);
+}
+
 /**
  * @brief Pre-reads @c [DotNET] and @c [Daemon] from @c $TAZEL_HOME/User/tazel_settings.txt
  *        before connecting to the daemon or spawning @c tazel-net.
@@ -1031,143 +1152,52 @@ ApplyDotnetSetting(const char* aIn_pKey, const char* aIn_pValue)
 static void
 PreReadUserSettings(char* const* aIn_ppWords)
 {
-        if(SkipsUserSettings(aIn_ppWords))
-                return;
-
-        char userDir[ PATH_MAX ];
+        char directory[ PATH_MAX ];
         char path[ PATH_MAX + sizeof("/tazel_settings.txt") ];
+        char line[ 2048 ];
+        char value[ 1024 ];
 
-        const char* pTazelHome = FindVariable("TAZEL_HOME");
-        int         dirLength  = -1;
+        size_t length = SkipsUserSettings(aIn_ppWords) ? 0U : FindUserDirectory(directory);
 
-        if(pTazelHome != NULL)
-        {
-                if(pTazelHome[ 0 ] != '/')
-                        return;
-
-                dirLength = snprintf(userDir, sizeof(userDir), "%s/User", pTazelHome);
-        } else
-        {
-                const char* pHome = FindVariable("HOME");
-
-                if(pHome == NULL || pHome[ 0 ] != '/')
-                        return;
-
-                dirLength = snprintf(userDir, sizeof(userDir), "%s/.Tazel/User", pHome);
-        }
-
-        if(dirLength <= 0 || (size_t) dirLength >= sizeof(userDir))
+        if(length == 0U)
                 return;
 
-        int pathLength = snprintf(path, sizeof(path), "%s/tazel_settings.txt", userDir);
-
-        if(pathLength <= 0 || (size_t) pathLength >= sizeof(path))
-                return;
+        (void) snprintf(path, sizeof(path), "%s/tazel_settings.txt", directory);
 
         FILE* pFile = fopen(path, "r");
 
         if(pFile == NULL)
                 return;
 
-        char line[ 2048 ];
-        char value[ 1024 ];
-        int  section = 0; /* 0 = other, 1 = DotNET, 2 = Daemon */
+        enum SettingsSection section = SETTINGS_SECTION_OTHER;
 
         while(fgets(line, (int) sizeof(line), pFile) != NULL)
         {
-                char* pCursor = line;
+                char* pText = line;
 
-                while(*pCursor == ' ' || *pCursor == '\t')
-                        pCursor++;
+                while(IsBlank(*pText))
+                        pText++;
 
-                if(*pCursor == '\x00' || *pCursor == '\r' || *pCursor == '\n' || *pCursor == '#')
+                if(*pText == '#' || *pText == ';')
                         continue;
 
-                if(*pCursor == '[')
+                if(*pText == '[')
                 {
-                        char* pClose = strchr(pCursor + 1, ']');
-
-                        if(pClose == NULL)
-                        {
-                                section = 0;
-                                continue;
-                        }
-
-                        *pClose = '\x00';
-
-                        char* pName = pCursor + 1;
-
-                        while(*pName == ' ' || *pName == '\t')
-                                pName++;
-
-                        size_t nameLength = strlen(pName);
-
-                        while(nameLength > 0U
-                              && (pName[ nameLength - 1U ] == ' '
-                                  || pName[ nameLength - 1U ] == '\t'))
-                                pName[ --nameLength ] = '\x00';
-
-                        if(strcmp(pName, "DotNET") == 0)
-                                section = 1;
-                        else if(strcmp(pName, "Daemon") == 0)
-                                section = 2;
-                        else
-                                section = 0;
-
+                        section = ReadSection(pText + 1);
                         continue;
                 }
 
-                if(section == 0)
+                const char* pRaw = CutAt(pText, '=');
+
+                if(pRaw == NULL || section == SETTINGS_SECTION_OTHER)
                         continue;
 
-                char* pEquals = strchr(pCursor, '=');
+                ExtractIniValue(pRaw, value, sizeof(value));
 
-                if(pEquals == NULL)
-                        continue;
-
-                *pEquals = '\x00';
-
-                size_t keyLength = strlen(pCursor);
-
-                while(keyLength > 0U
-                      && (pCursor[ keyLength - 1U ] == ' ' || pCursor[ keyLength - 1U ] == '\t'))
-                        pCursor[ --keyLength ] = '\x00';
-
-                ExtractIniValue(pEquals + 1, value, sizeof(value));
-
-                if(section == 1)
-                {
-                        ApplyDotnetSetting(pCursor, value);
-                } else if(section == 2 && strcmp(pCursor, "Directory") == 0 && value[ 0 ] != '\x00')
-                {
-                        size_t valueLength = strlen(value);
-
-                        if(value[ 0 ] == '/')
-                        {
-                                if(valueLength < sizeof(gsDaemonDirectory))
-                                {
-                                        memcpy(gsDaemonDirectory, value, valueLength + 1U);
-                                } else
-                                {
-                                        gsDaemonDirectory[ 0 ] = '\x00';
-                                }
-                        } else
-                        {
-                                size_t userDirLength = (size_t) dirLength;
-
-                                if(userDirLength + 1U + valueLength < sizeof(gsDaemonDirectory))
-                                {
-                                        memcpy(gsDaemonDirectory, userDir, userDirLength);
-                                        gsDaemonDirectory[ userDirLength ] = '/';
-                                        memcpy(gsDaemonDirectory + userDirLength + 1U,
-                                               value,
-                                               valueLength + 1U);
-                                } else
-                                {
-                                        gsDaemonDirectory[ 0 ] = '\x00';
-                                }
-                        }
-                }
+                if(section == SETTINGS_SECTION_DOTNET)
+                        ApplyDotnetSetting(pText, value);
+                else if(strcmp(pText, "Directory") == 0)
+                        KeepDaemonDirectory(directory, length, value);
         }
 
         (void) fclose(pFile);

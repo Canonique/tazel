@@ -53,7 +53,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         new("Customize", "MessageLanguage", "Auto or language code (e.g. en-us, fr-fr)", "Auto", "Language of user-facing diagnostics."),
         new("Customize", "Color", "Auto, Always, or Never", "Auto", "Terminal color output mode."),
         new("Customize", "Progress", "Auto, Always, or Never", "Auto", "Interactive progress bar mode."),
-        new("Customize", "Verbose", "True or False", "False", "Enable verbose diagnostic output. Cannot be True together with Customize.Quiet."),
+        new("Customize", "Verbose", "True or False", "False", "Print the details of tazel version, as its --verbose. Cannot be True together with Customize.Quiet."),
         new("Customize", "Quiet", "True or False", "False", "Suppress non-error output. Cannot be True together with Customize.Verbose."),
         new("DotNET", "GCHeapHardLimit", "size (unsuffixed = bytes; B, K, M, G, T)", ".NET default", "GC heap hard limit applied before CLR startup. User-only ($TAZEL_HOME/User/tazel_settings.txt)."),
         new("DotNET", "GCHeapHardLimitPercent", "integer 1..100", ".NET default", "GC heap hard limit percentage. User-only."),
@@ -81,7 +81,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         new("Ferme.Anonymous", "CacheWrite", "True or False", "False", "Allow unauthenticated clients to write the remote cache (requires CacheRead=True)."),
         new("Ferme.Storage", "Directory", "directory path", "$TAZEL_HOME/Ferme", "Directory storing blobs, action results, and tokens."),
         new("Ferme.Storage", "MaxSize", "size (unsuffixed = bytes; B, K, M, G, T)", "10G", "Maximum total storage size of the Ferme cache."),
-        new("Ferme.Storage", "MaxBlobSize", "size (unsuffixed = bytes; B, K, M, G, T)", "min(MaxSize, 1G)", "Maximum size of a single cached blob."),
+        new("Ferme.Storage", "MaxBlobSize", "size (unsuffixed = bytes; B, K, M, G, T)", "min(MaxSize, 4G)", "Maximum size of a single cached blob."),
         new("Worker", "Ferme", "grpcs:// or grpc+unix:// URI", "internal when [Ferme] is present", "Address of the Ferme server the worker connects to."),
         new("Worker", "TokenFile", "file path", "internal when [Ferme] is present", "File containing a worker-scoped bearer token."),
         new("Worker", "Name", "worker identifier", "machine hostname", "Worker name advertised to the Ferme scheduler."),
@@ -482,29 +482,33 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
 
     private static Dictionary<string, string> FlattenFermeValues(FermeSettingsDocument doc)
     {
+        static string Truth(bool? value) => value == true ? "True" : "False";
+        static string Size(long? bytes, string otherwise) => bytes is { } known ? IniValues.FormatSize(known) : otherwise;
+        static string Number(int? value, string otherwise) => value?.ToString(CultureInfo.InvariantCulture) ?? otherwise;
         var s = doc.Server;
         var w = doc.Worker;
+        var own = doc.StartsInternalWorker ? "(internal)" : "none";
         var map = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["Ferme.Listen"] = s.Listen.Count == 0 ? "none" : string.Join(", ", s.Listen),
             ["Ferme.Instance"] = string.IsNullOrEmpty(s.Instance) ? "(empty)" : s.Instance,
-            ["Ferme.Execution"] = (s.Execution ?? false) ? "True" : "False",
+            ["Ferme.Execution"] = Truth(s.Execution),
             ["Ferme.TLS.Certificate"] = s.Certificate ?? "none",
             ["Ferme.TLS.CertificateKey"] = s.CertificateKey ?? "none",
-            ["Ferme.Anonymous.CacheRead"] = (s.AnonymousCacheRead ?? false) ? "True" : "False",
-            ["Ferme.Anonymous.CacheWrite"] = (s.AnonymousCacheWrite ?? false) ? "True" : "False",
+            ["Ferme.Anonymous.CacheRead"] = Truth(s.AnonymousCacheRead),
+            ["Ferme.Anonymous.CacheWrite"] = Truth(s.AnonymousCacheWrite),
             ["Ferme.Storage.Directory"] = s.StorageDirectory ?? "default",
-            ["Ferme.Storage.MaxSize"] = s.StorageMaxSizeBytes is { } ms ? IniValues.FormatSize(ms) : "10G",
-            ["Ferme.Storage.MaxBlobSize"] = s.StorageMaxBlobSizeBytes is { } mb ? IniValues.FormatSize(mb) : "default",
-            ["Worker.Ferme"] = w.Ferme ?? (doc.StartsInternalWorker ? "(internal)" : "none"),
-            ["Worker.TokenFile"] = w.TokenFile ?? (doc.StartsInternalWorker ? "(internal)" : "none"),
+            ["Ferme.Storage.MaxSize"] = Size(s.StorageMaxSizeBytes, "10G"),
+            ["Ferme.Storage.MaxBlobSize"] = Size(s.StorageMaxBlobSizeBytes, "default"),
+            ["Worker.Ferme"] = w.Ferme ?? own,
+            ["Worker.TokenFile"] = w.TokenFile ?? own,
             ["Worker.Name"] = w.Name ?? "hostname",
-            ["Worker.Slots"] = w.Slots is { } slots ? slots.ToString(CultureInfo.InvariantCulture) : "Auto",
-            ["Worker.MicroVM.Memory"] = w.MicroVMMemoryBytes is { } mem ? IniValues.FormatSize(mem) : "2048M",
-            ["Worker.MicroVM.CPUs"] = (w.MicroVMCpus ?? 1).ToString(CultureInfo.InvariantCulture),
+            ["Worker.Slots"] = Number(w.Slots, "Auto"),
+            ["Worker.MicroVM.Memory"] = Size(w.MicroVMMemoryBytes, "2048M"),
+            ["Worker.MicroVM.CPUs"] = Number(w.MicroVMCpus, "1"),
             ["Worker.Storage.Directory"] = w.StorageDirectory ?? "default",
-            ["Worker.Storage.MaxSize"] = w.StorageMaxSizeBytes is { } wms ? IniValues.FormatSize(wms) : "10G",
-            ["Worker.Storage.MinFree"] = w.StorageMinFreeBytes is { } wmf ? IniValues.FormatSize(wmf) : "1G",
+            ["Worker.Storage.MaxSize"] = Size(w.StorageMaxSizeBytes, "10G"),
+            ["Worker.Storage.MinFree"] = Size(w.StorageMinFreeBytes, "1G"),
         };
 
         foreach (var (key, value) in w.Properties.OrderBy(kv => kv.Key, StringComparer.Ordinal))

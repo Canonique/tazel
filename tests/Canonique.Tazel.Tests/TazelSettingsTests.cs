@@ -6,11 +6,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime;
+using System.Threading;
+using System.Threading.Tasks;
 using Canonique.Tazel.Cli;
 using Canonique.Tazel.Daemon;
 using Canonique.Tazel.Dsl;
 using Canonique.Tazel.Dsl.Common;
 using Canonique.Tazel.Dsl.Configuration;
+using Canonique.Tazel.Dsl.Options;
 using Canonique.Tazel.Dsl.Settings;
 using Canonique.Tazel.FermeDeCompilation.Server;
 using Canonique.Tazel.Output;
@@ -674,6 +677,57 @@ public sealed class TazelSettingsTests : IDisposable
         Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Anonymous]\nBad=1\n"));
         Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Storage]\nMaxSize=1G\nMaxBlobSize=2G\n"));
         Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Storage]\nMaxSize=oops\n"));
+    }
+
+    // Whoever moves their own file to the new format does not overrule a project that still has the old one.
+    [Fact]
+    public void AnOldFileOfAProjectWinsOverTheNewFileOfTheUser()
+    {
+        var home = Path.Combine(_root, "order-home");
+        var project = Path.Combine(_root, "order-project");
+        Directory.CreateDirectory(Path.Combine(home, "User"));
+        Directory.CreateDirectory(project);
+        using var variable = new EnvironmentVariable("TAZEL_HOME", home);
+        File.WriteAllText(Path.Combine(home, "User", TazelSettings.FileName),
+            "[Compilation]\nPlatform=linux-aarch64\nSourceDigests=True\n[Compilation.LocalResources]\nCPU=2\nMemory=1G\n");
+        File.WriteAllText(Path.Combine(project, "tazel_options.txt"), "platform: linux-amd64;\nlocal-resources: [ \"CPU=4\" ];\n");
+
+        var old = TazelOptionsFile.Layered(project);
+
+        Assert.Equal("linux-amd64", old.Options.Platform?.ToString());
+        Assert.True(old.Options.SourceDigests);
+        Assert.Equal(["CPU=4", "Memory=1G"], old.Options.LocalResources.GroupBy(one => one.Name).Select(same => $"{same.Key}={same.Last().Value}").Order(StringComparer.Ordinal));
+        Assert.Equal([LayerKind.User, LayerKind.Local], old.Layers.Select(layer => layer.Kind));
+
+        // In one directory the new file wins.
+        File.WriteAllText(Path.Combine(project, TazelSettings.FileName), "[Compilation]\nPlatform=linux-aarch64\n[Compilation.LocalResources]\nCPU=8\n");
+        var both = TazelOptionsFile.Layered(project).Options;
+        Assert.Equal("linux-aarch64", both.Platform?.ToString());
+        Assert.Equal("8", both.LocalResources.Last(one => one.Name == "CPU").Value);
+    }
+
+    [Fact]
+    public async Task CustomizeSaysHowTazelPrintsUnlessTheCommandLineDoes()
+    {
+        var home = Path.Combine(_root, "print-home");
+        Directory.CreateDirectory(Path.Combine(home, "User"));
+        using var variable = new EnvironmentVariable("TAZEL_HOME", home);
+        async Task<string> PrintsAsync(string settings, params string[] arguments)
+        {
+            await File.WriteAllTextAsync(Path.Combine(home, "User", TazelSettings.FileName), $"[Customize]\n{settings}\n", TestContext.Current.CancellationToken);
+            using var output = new StringWriter();
+            await Program.RunAsync(arguments, _root, output, TestContext.Current.CancellationToken);
+            return output.ToString();
+        }
+
+        Assert.DoesNotContain("release-kind", await PrintsAsync("Verbose=False", "version"), StringComparison.Ordinal);
+        Assert.Contains("release-kind", await PrintsAsync("Verbose=True", "version"), StringComparison.Ordinal);
+        string[] edit = ["settings", "edit", "Customize", "--properties=Progress=Never", "--user"];
+        Assert.Contains("\u001b[", await PrintsAsync("Color=Always", edit), StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b[", await PrintsAsync("Color=Never", edit), StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b[", await PrintsAsync("Color=Always", [.. edit, "--color", "never"]), StringComparison.Ordinal);
+        Assert.NotEqual("", await PrintsAsync("Quiet=False", edit));
+        Assert.Equal("", await PrintsAsync("Quiet=True", edit));
     }
 
     [Theory]

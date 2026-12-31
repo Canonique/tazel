@@ -93,7 +93,7 @@ internal sealed record WorkerSettings(
                 'M' => (text[..^1], 1L << 20),
                 'G' => (text[..^1], 1L << 30),
                 'T' => (text[..^1], 1L << 40),
-                >= '0' and <= '9' => (text, 1L << 20),
+                >= '0' and <= '9' => (text, 1L),
                 _ => ("", 0L),
             };
             return factor > 0 && long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var number) &&

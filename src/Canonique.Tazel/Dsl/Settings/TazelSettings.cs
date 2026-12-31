@@ -312,7 +312,7 @@ internal static class TazelSettingsFile
                 case "Trash":
                     ParseTrash(section, fileName, state, presentKeys);
                     break;
-                case "SetEnvironment":
+                default: // [SetEnvironment]; an unknown section was refused above.
                     ParseSetEnvironment(section, fileName, state, presentKeys);
                     break;
             }
@@ -381,6 +381,27 @@ internal static class TazelSettingsFile
         return MergeLayers(active);
     }
 
+    // The settings of which the highest layer that has one decides alone.
+    private static readonly (string Key, Action<MutableState, TazelSettings> Copy)[] Copied =
+    [
+        ("Sandbox.Network", (state, s) => state.SandboxNetwork = s.SandboxNetwork),
+        ("Compilation.Platform", (state, s) => state.Platform = s.Platform),
+        ("Compilation.SourceDigests", (state, s) => state.SourceDigests = s.SourceDigests),
+        ("Compilation.WorkingSet", (state, s) => state.WorkingSet = [.. s.WorkingSet]),
+        ("Compilation.WorkingSetStrict", (state, s) => state.WorkingSetStrict = s.WorkingSetStrict),
+        ("Customize.MessageLanguage", (state, s) => state.MessageLanguage = s.Customize.MessageLanguage),
+        ("Customize.Color", (state, s) => state.Color = s.Customize.Color),
+        ("Customize.Progress", (state, s) => state.Progress = s.Customize.Progress),
+        ("Customize.Verbose", (state, s) => state.Verbose = s.Customize.Verbose),
+        ("Customize.Quiet", (state, s) => state.Quiet = s.Customize.Quiet),
+        ("Daemon.AutoStart", (state, s) => state.DaemonAutoStart = s.Daemon.AutoStart),
+        ("Daemon.IdleMinutes", (state, s) => state.DaemonIdleMinutes = s.Daemon.IdleMinutes),
+        ("Daemon.MaxHeap", (state, s) => state.DaemonMaxHeapBytes = s.Daemon.MaxHeapBytes),
+        ("Daemon.Directory", (state, s) => state.DaemonDirectory = s.Daemon.Directory),
+        ("Trash.MaxAge", (state, s) => state.TrashMaxAgeDays = s.TrashMaxAgeDays),
+        ("Trash.MaxSize", (state, s) => state.TrashMaxSizeBytes = s.TrashMaxSizeBytes),
+    ];
+
     /// <summary>Merges an ordered list of layers (lowest first) into effective <see cref="LayeredSettings"/>.</summary>
     public static LayeredSettings MergeLayers(IReadOnlyList<Layer> layers, IReadOnlySet<string>? knownShellOutputNames = null)
     {
@@ -409,34 +430,10 @@ internal static class TazelSettingsFile
                 }
             }
 
-            if (parsed.PresentKeys.Contains("Sandbox.Network"))
+            foreach (var (key, copy) in Copied.Where(one => parsed.PresentKeys.Contains(one.Key)))
             {
-                state.SandboxNetwork = s.SandboxNetwork;
-                origins["Sandbox.Network"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Compilation.Platform"))
-            {
-                state.Platform = s.Platform;
-                origins["Compilation.Platform"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Compilation.SourceDigests"))
-            {
-                state.SourceDigests = s.SourceDigests;
-                origins["Compilation.SourceDigests"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Compilation.WorkingSet"))
-            {
-                state.WorkingSet = [.. s.WorkingSet];
-                origins["Compilation.WorkingSet"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Compilation.WorkingSetStrict"))
-            {
-                state.WorkingSetStrict = s.WorkingSetStrict;
-                origins["Compilation.WorkingSetStrict"] = layer;
+                copy(state, s);
+                origins[key] = layer;
             }
 
             foreach (var (name, resource) in s.LocalResources)
@@ -445,76 +442,10 @@ internal static class TazelSettingsFile
                 origins[$"Compilation.LocalResources.{name}"] = layer;
             }
 
-            if (parsed.PresentKeys.Contains("Customize.MessageLanguage"))
-            {
-                state.MessageLanguage = s.Customize.MessageLanguage;
-                origins["Customize.MessageLanguage"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Customize.Color"))
-            {
-                state.Color = s.Customize.Color;
-                origins["Customize.Color"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Customize.Progress"))
-            {
-                state.Progress = s.Customize.Progress;
-                origins["Customize.Progress"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Customize.Verbose"))
-            {
-                state.Verbose = s.Customize.Verbose;
-                origins["Customize.Verbose"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Customize.Quiet"))
-            {
-                state.Quiet = s.Customize.Quiet;
-                origins["Customize.Quiet"] = layer;
-            }
-
             foreach (var (name, setting) in s.DotnetSettings)
             {
                 state.DotnetSettings[name] = setting;
                 origins[$"DotNET.{name}"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Daemon.AutoStart"))
-            {
-                state.DaemonAutoStart = s.Daemon.AutoStart;
-                origins["Daemon.AutoStart"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Daemon.IdleMinutes"))
-            {
-                state.DaemonIdleMinutes = s.Daemon.IdleMinutes;
-                origins["Daemon.IdleMinutes"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Daemon.MaxHeap"))
-            {
-                state.DaemonMaxHeapBytes = s.Daemon.MaxHeapBytes;
-                origins["Daemon.MaxHeap"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Daemon.Directory"))
-            {
-                state.DaemonDirectory = s.Daemon.Directory;
-                origins["Daemon.Directory"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Trash.MaxAge"))
-            {
-                state.TrashMaxAgeDays = s.TrashMaxAgeDays;
-                origins["Trash.MaxAge"] = layer;
-            }
-
-            if (parsed.PresentKeys.Contains("Trash.MaxSize"))
-            {
-                state.TrashMaxSizeBytes = s.TrashMaxSizeBytes;
-                origins["Trash.MaxSize"] = layer;
             }
 
             foreach (var def in s.ShellOutputs)

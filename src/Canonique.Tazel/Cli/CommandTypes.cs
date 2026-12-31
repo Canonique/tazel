@@ -32,10 +32,10 @@ public sealed class CommandLineException : Exception
     }
 }
 
-/// <summary>How Tazel prints, for every command.</summary>
+/// <summary>How Tazel prints, for every command; null is what the command line does not say.</summary>
 internal sealed record OutputOptions(
-    When Color,
-    When Progress,
+    When? Color,
+    When? Progress,
     bool Quiet,
     MessageFormat Format = MessageFormat.RichStdio,
     MessageLanguage? Language = null);

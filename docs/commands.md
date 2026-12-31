@@ -325,7 +325,7 @@ not remembered, and `tazel coverage` runs every test.
 
 ## tazel_settings.txt
 
-`tazel_settings.txt` replaces both `tazel_options.txt` and `tazel_envs.txt` using Tazel's INI settings syntax (`Canonique.Tazel.INI`): case-sensitive `True`/`False` booleans, comments, and explicit sections. A comment begins with `#`, or with `;` as the first character of a line; elsewhere `;` belongs to the value:
+`tazel_settings.txt` replaces both `tazel_options.txt` and `tazel_envs.txt` using Tazel's INI settings syntax (`Canonique.Tazel.INI`): case-sensitive `True`/`False` booleans, comments, and explicit sections. A comment begins with `#`, or with `;` at the start of a line; after a value, `;` belongs to it:
 
 ```ini
 [Sandbox]

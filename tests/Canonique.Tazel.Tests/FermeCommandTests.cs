@@ -167,7 +167,7 @@ public sealed class FermeCommandTests : IDisposable
         Assert.Equal((10L << 30, 4L << 30), (From().Ferme.Limits.MaxBytes, From().Ferme.Limits.MaxBlobBytes));
         Assert.Equal((1L << 30, 1L << 30), (From("max-size=1G").Ferme.Limits.MaxBytes, From("max-size=1G").Ferme.Limits.MaxBlobBytes));
         var both = From("max-size=2T", "max-blob-size=700").Ferme.Limits;
-        Assert.Equal((2L << 40, 700L << 20), (both.MaxBytes, both.MaxBlobBytes));
+        Assert.Equal((2L << 40, 700L), (both.MaxBytes, both.MaxBlobBytes));
         var exactBytes = From("max-size=2T", "max-blob-size=700B").Ferme.Limits;
         Assert.Equal((2L << 40, 700), (exactBytes.MaxBytes, exactBytes.MaxBlobBytes));
     }
@@ -343,50 +343,94 @@ public sealed class FermeCommandTests : IDisposable
     [Fact]
     public async Task AServerWithAWorkerOfItsOwnStartsAgainAndLeavesNoToken()
     {
-        var store = Path.Combine(_root, "store");
-        var commands = new FermeCommands(Reporter(), _root, new Version(1, 0, 0));
-        var address = new Uri($"grpc+unix://{Path.Combine(_root, "f.sock")}");
         using var home = new EnvironmentVariable("TAZEL_HOME", Path.Combine(_root, "home"));
-        Directory.CreateDirectory(Path.Combine(_root, "home", "User"));
-        await File.WriteAllTextAsync(Path.Combine(_root, "home", "User", "ferme_settings.txt"), $"""
-            [Ferme]
-            Listen={address}
-            [Ferme.Anonymous]
-            CacheRead=True
-            [Ferme.Storage]
-            Directory={store}
-            [Worker]
-            Slots=1
-            """, Cancel);
+        var store = await OwnWorkerAsync();
         for (var start = 0; start < 2; start++)
         {
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
-            var serving = commands.RunAsync(Assert.IsType<FermeCommand>(CommandLine.Parse(["ferme", "serve"])), stop.Token);
-            using var client = new ReapiClient(GrpcChannel.For(address, null), "");
-            for (var tries = 0; ; tries++)
+            var given = new TaskCompletionSource<IReadOnlyDictionary<string, string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var commands = new FermeCommands(Reporter(), _root, new Version(1, 0, 0))
             {
-                if (serving.IsCompleted)
+                RunWorker = async (settings, cancel) =>
                 {
-                    Assert.Fail($"the server ended with {await serving}");
-                }
+                    given.SetResult(settings);
+                    await Task.Delay(Timeout.Infinite, cancel);
+                    return 0;
+                },
+            };
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+            var serving = commands.RunAsync(Assert.IsType<FermeCommand>(CommandLine.Parse(["ferme", "serve", "--instance", "team"])), stop.Token);
+            await Task.WhenAny(serving, given.Task);
+            var worker = await given.Task.WaitAsync(TimeSpan.FromSeconds(1), Cancel);
 
-                try
-                {
-                    Assert.True((await client.CapabilitiesAsync(Cancel)).HasCache);
-                    break;
-                }
-                catch (GrpcException error) when (error.Code == GrpcStatusCode.Unavailable && tries < 300)
-                {
-                    await Task.Delay(100, Cancel);
-                }
+            // The worker gets the instance of the command line, and a token that the server takes.
+            Assert.Equal("team", worker["instance"]);
+            var token = (await File.ReadAllTextAsync(worker["token-file"], Cancel)).Trim();
+            using (var client = new ReapiClient(GrpcChannel.For(new Uri(worker["server"]), token), "team"))
+            {
+                Assert.True((await client.CapabilitiesAsync(Cancel)).HasCache);
             }
 
-            Assert.StartsWith("internal-worker-", (await RunAsync(["token-list", $"directory={store}"])).Output, StringComparison.Ordinal);
+            Assert.Contains("\tworker\t", (await RunAsync(["token-list", $"directory={store}"])).Output, StringComparison.Ordinal);
             await stop.CancelAsync();
             Assert.Equal(0, await serving);
-            Assert.Equal("", (await RunAsync(["token-list", $"directory={store}"])).Output);
-            Assert.Empty(Directory.GetFiles(store, "internal-worker-*.token"));
+            await AssertNoTokenAsync(store);
         }
+    }
+
+    [Fact]
+    public async Task AServerWhoseWorkerCannotRunStopsAndSaysWhy()
+    {
+        using var home = new EnvironmentVariable("TAZEL_HOME", Path.Combine(_root, "home"));
+        var store = await OwnWorkerAsync();
+        var serve = Assert.IsType<FermeCommand>(CommandLine.Parse(["ferme", "serve"]));
+
+        var error = await Assert.ThrowsAsync<IOException>(() => new FermeCommands(Reporter(), _root, new Version(1, 0, 0))
+        {
+            RunWorker = (_, _) => throw new IOException("there is no KVM here"),
+        }.RunAsync(serve, Cancel));
+        Assert.Equal("there is no KVM here", error.Message);
+        await AssertNoTokenAsync(store);
+
+        Assert.Equal(3, await new FermeCommands(Reporter(), _root, new Version(1, 0, 0)) { RunWorker = (_, _) => Task.FromResult(3) }.RunAsync(serve, Cancel));
+        await AssertNoTokenAsync(store);
+    }
+
+    private async Task<string> OwnWorkerAsync()
+    {
+        var store = Path.Combine(_root, "store");
+        Directory.CreateDirectory(Path.Combine(_root, "home", "User"));
+        await File.WriteAllTextAsync(Path.Combine(_root, "home", "User", "ferme_settings.txt"),
+            $"[Ferme]\nListen=grpc+unix://{Path.Combine(_root, "f.sock")}\n[Ferme.Storage]\nDirectory={store}\n[Worker]\nSlots=1\n", Cancel);
+        return store;
+    }
+
+    private static async Task AssertNoTokenAsync(string store)
+    {
+        Assert.Equal("", (await RunAsync(["token-list", $"directory={store}"])).Output);
+        Assert.Empty(Directory.GetFiles(store, "internal-worker-*.token"));
+    }
+
+    // Without execution there is nothing for a worker to do, whoever says so.
+    [Fact]
+    public async Task AServerThatRunsNoActionsStartsNoWorker()
+    {
+        using var home = new EnvironmentVariable("TAZEL_HOME", Path.Combine(_root, "home"));
+        var store = await OwnWorkerAsync();
+        using var said = new StringWriter();
+        using var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, said, When.Never, quiet: false, When.Never);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+
+        var serving = new FermeCommands(reporter, _root, new Version(1, 0, 0)).RunAsync(
+            Assert.IsType<FermeCommand>(CommandLine.Parse(["ferme", "serve", "--execution", "false"])), stop.Token);
+        while (!File.Exists(Path.Combine(_root, "f.sock")) && !serving.IsCompleted)
+        {
+            await Task.Delay(50, Cancel);
+        }
+
+        Assert.Contains("is not started, since the server runs no actions", said.ToString(), StringComparison.Ordinal);
+        Assert.Equal("", (await RunAsync(["token-list", $"directory={store}"])).Output);
+        await stop.CancelAsync();
+        Assert.Equal(0, await serving);
     }
 
     [Fact]

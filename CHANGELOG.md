@@ -9,10 +9,13 @@
 - **`tazel_settings.txt`, `ferme_settings.txt`, `tazel settings`, and `tazel ferme settings`.**
   - Introduces INI-based `tazel_settings.txt` replacing `tazel_options.txt` and `tazel_envs.txt`, with `[Sandbox]`, `[Compilation]`, `[Compilation.LocalResources]`, `[Customize]`, and user-only `[DotNET]`, `[Daemon]`, `[Trash]`, and `[SetShellOutputs*]` sections plus `[SetEnvironment]` (Tazel script values for `GetEnvironment.From(...)`, not OS/shell environment variables).
   - Pre-reads `[DotNET]` from `$TAZEL_HOME/User/tazel_settings.txt` in the native C11 client (`Tazel.Client.c`) before CLR startup so `GCHeapHardLimit` and GC/ThreadPool limits apply cleanly.
-  - Introduces unified `ferme_settings.txt` (`[Ferme]`, `[Ferme.TLS]`, `[Ferme.Anonymous]`, `[Ferme.Storage]`, `[Worker]`, `[Worker.MicroVM]`, `[Worker.Storage]`, `[Worker.Properties]`) with repeated `Listen=` and combined serve+internal-worker mode.
+  - Introduces unified `ferme_settings.txt` (`[Ferme]`, `[Ferme.TLS]`, `[Ferme.Anonymous]`, `[Ferme.Storage]`, `[Worker]`, `[Worker.MicroVM]`, `[Worker.Storage]`, `[Worker.Properties]`) with repeated `Listen=` and combined serve+internal-worker mode, which stops and says why when its worker cannot run.
   - Adds `tazel settings` and `tazel ferme settings` `validate|what-is|get|edit|delete` commands (keeping legacy `tazel options`/`tazel envs` readable until 1.0.0).
   - No other file takes the place of either. `tazel ferme --options-file` does nothing but warn, and is removed in 1.0.0.
-  - `;` begins a comment as the first character of a line, and elsewhere belongs to the value; `#` begins one after a value too.
+  - `;` begins a comment at the start of a line, and after a value belongs to it; `#` begins one after a value too.
+  - `[Customize]` says how Tazel prints when the command line does not: `Color`, `Progress` and `Quiet` as the options of those names,
+    and `Verbose` as that of `tazel version`.
+  - An old file and a new one count in one order: a project's `tazel_options.txt` wins over the user's `tazel_settings.txt`.
   - A size without a suffix is in bytes, as `TAZEL_DAEMON_MAX_HEAP` was. `trash-max-size` was in MiB: `10240` becomes `MaxSize=10240M`,
     and less than `1M` is refused.
 - **The daemon answers its own user only.** It refuses a command from a process of another user, and its directory is open to its

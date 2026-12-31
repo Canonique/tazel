@@ -225,318 +225,162 @@ internal static class FermeSettingsFile
         }
 
         var baseDir = Path.IsPathRooted(fileName) ? Path.GetDirectoryName(fileName)! : Directory.GetCurrentDirectory();
-        var presentKeys = new HashSet<string>(StringComparer.Ordinal);
-        var hasFerme = false;
-        var hasWorker = false;
-
-        var listen = new List<string>();
-        string? instance = null;
-        bool? execution = null;
-        string? certificate = null;
-        string? certificateKey = null;
-        bool? anonRead = null;
-        bool? anonWrite = null;
-        string? fermeDir = null;
-        long? fermeMaxSize = null;
-        long? fermeMaxBlob = null;
-
-        string? workerFerme = null;
-        string? workerTokenFile = null;
-        string? workerName = null;
-        int? workerSlots = null;
-        var workerSlotsAuto = false;
-        long? workerMemory = null;
-        int? workerCpus = null;
-        string? workerDir = null;
-        long? workerMaxSize = null;
-        long? workerMinFree = null;
-        var workerProps = new Dictionary<string, string>(StringComparer.Ordinal);
-
+        var reading = new Reading(fileName, baseDir);
         foreach (var section in doc.Sections)
         {
-            if (!KnownSections.Contains(section.Name, StringComparer.Ordinal))
+            ReadSection(section, reading);
+        }
+
+        CheckTogether(reading);
+        return new FermeSettingsDocument(
+            doc.Sections.Any(section => !IsOfWorker(section)),
+            doc.Sections.Any(IsOfWorker),
+            reading.Server with { Listen = reading.Listen },
+            reading.Worker with { Properties = reading.Properties },
+            reading.PresentKeys,
+            doc);
+    }
+
+    private static bool IsOfWorker(IniSection section) =>
+        section.Name == "Worker" || section.Name.StartsWith("Worker.", StringComparison.Ordinal);
+
+    private static void ReadSection(IniSection section, Reading reading)
+    {
+        if (!KnownSections.Contains(section.Name, StringComparer.Ordinal))
+        {
+            var near = Suggestions.Nearest(section.Name, KnownSections);
+            throw new TazelSettingsException(
+                $"{reading.FileName}:{section.Line}: unknown section [{section.Name}] in {FileName}" +
+                (near is null ? $"; known sections are {string.Join(", ", KnownSections)}" : $"; did you mean [{near}]?"));
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in section.Entries)
+        {
+            var fullKey = $"{section.Name}.{entry.Key}";
+            if (fullKey != "Ferme.Listen")
             {
-                var near = Suggestions.Nearest(section.Name, KnownSections);
-                throw new TazelSettingsException(
-                    $"{fileName}:{section.Line}: unknown section [{section.Name}] in {FileName}" +
-                    (near is null ? $"; known sections are {string.Join(", ", KnownSections)}" : $"; did you mean [{near}]?"));
+                RejectDuplicate(section, reading.FileName, seen, entry);
             }
 
-            if (section.Name == "Ferme" || section.Name.StartsWith("Ferme.", StringComparison.Ordinal))
+            // The names of the properties are the user's own.
+            if (section.Name == "Worker.Properties")
             {
-                hasFerme = true;
+                ReadProperty(reading, entry, fullKey);
+            }
+            else if (Keys[section.Name].FirstOrDefault(key => key.Name == entry.Key) is { } known)
+            {
+                known.Read(reading, entry, fullKey);
             }
             else
             {
-                hasWorker = true;
+                throw UnknownKey(section, reading.FileName, entry, [.. Keys[section.Name].Select(key => key.Name)]);
             }
 
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            switch (section.Name)
-            {
-                case "Ferme":
-                    string[] fermeAllowed = ["Listen", "Instance", "Execution"];
-                    foreach (var entry in section.Entries)
-                    {
-                        if (entry.Key != "Listen")
-                        {
-                            RejectDuplicate(section, fileName, seen, entry);
-                        }
-
-                        switch (entry.Key)
-                        {
-                            case "Listen":
-                                if (string.IsNullOrWhiteSpace(entry.Value.Text))
-                                {
-                                    throw new TazelSettingsException($"{fileName}:{entry.Line}: Ferme.Listen cannot be empty");
-                                }
-
-                                listen.Add(entry.Value.Text);
-                                presentKeys.Add("Ferme.Listen");
-                                break;
-                            case "Instance":
-                                instance = entry.Value.Text;
-                                presentKeys.Add("Ferme.Instance");
-                                break;
-                            case "Execution":
-                                execution = ParseBool(entry, fileName, "Ferme.Execution");
-                                presentKeys.Add("Ferme.Execution");
-                                break;
-                            default:
-                                throw UnknownKey(section, fileName, entry, fermeAllowed);
-                        }
-                    }
-
-                    break;
-
-                case "Ferme.TLS":
-                    string[] tlsAllowed = ["Certificate", "CertificateKey"];
-                    foreach (var entry in section.Entries)
-                    {
-                        RejectDuplicate(section, fileName, seen, entry);
-                        switch (entry.Key)
-                        {
-                            case "Certificate":
-                                certificate = ResolvePath(entry, fileName, baseDir, "Ferme.TLS.Certificate");
-                                presentKeys.Add("Ferme.TLS.Certificate");
-                                break;
-                            case "CertificateKey":
-                                certificateKey = ResolvePath(entry, fileName, baseDir, "Ferme.TLS.CertificateKey");
-                                presentKeys.Add("Ferme.TLS.CertificateKey");
-                                break;
-                            default:
-                                throw UnknownKey(section, fileName, entry, tlsAllowed);
-                        }
-                    }
-
-                    break;
-
-                case "Ferme.Anonymous":
-                    string[] anonAllowed = ["CacheRead", "CacheWrite"];
-                    foreach (var entry in section.Entries)
-                    {
-                        RejectDuplicate(section, fileName, seen, entry);
-                        switch (entry.Key)
-                        {
-                            case "CacheRead":
-                                anonRead = ParseBool(entry, fileName, "Ferme.Anonymous.CacheRead");
-                                presentKeys.Add("Ferme.Anonymous.CacheRead");
-                                break;
-                            case "CacheWrite":
-                                anonWrite = ParseBool(entry, fileName, "Ferme.Anonymous.CacheWrite");
-                                presentKeys.Add("Ferme.Anonymous.CacheWrite");
-                                break;
-                            default:
-                                throw UnknownKey(section, fileName, entry, anonAllowed);
-                        }
-                    }
-
-                    break;
-
-                case "Ferme.Storage":
-                    string[] storageAllowed = ["Directory", "MaxSize", "MaxBlobSize"];
-                    foreach (var entry in section.Entries)
-                    {
-                        RejectDuplicate(section, fileName, seen, entry);
-                        switch (entry.Key)
-                        {
-                            case "Directory":
-                                fermeDir = ResolvePath(entry, fileName, baseDir, "Ferme.Storage.Directory");
-                                presentKeys.Add("Ferme.Storage.Directory");
-                                break;
-                            case "MaxSize":
-                                fermeMaxSize = ParseSize(entry, fileName, "Ferme.Storage.MaxSize", 1, MaxStorageBytes);
-                                presentKeys.Add("Ferme.Storage.MaxSize");
-                                break;
-                            case "MaxBlobSize":
-                                fermeMaxBlob = ParseSize(entry, fileName, "Ferme.Storage.MaxBlobSize", 1, MaxStorageBytes);
-                                presentKeys.Add("Ferme.Storage.MaxBlobSize");
-                                break;
-                            default:
-                                throw UnknownKey(section, fileName, entry, storageAllowed);
-                        }
-                    }
-
-                    break;
-
-                case "Worker":
-                    string[] workerAllowed = ["Ferme", "TokenFile", "Name", "Slots"];
-                    foreach (var entry in section.Entries)
-                    {
-                        RejectDuplicate(section, fileName, seen, entry);
-                        switch (entry.Key)
-                        {
-                            case "Ferme":
-                                if (string.IsNullOrWhiteSpace(entry.Value.Text))
-                                {
-                                    throw new TazelSettingsException($"{fileName}:{entry.Line}: Worker.Ferme cannot be empty");
-                                }
-
-                                workerFerme = entry.Value.Text;
-                                presentKeys.Add("Worker.Ferme");
-                                break;
-                            case "TokenFile":
-                                workerTokenFile = ResolvePath(entry, fileName, baseDir, "Worker.TokenFile");
-                                presentKeys.Add("Worker.TokenFile");
-                                break;
-                            case "Name":
-                                if (string.IsNullOrWhiteSpace(entry.Value.Text))
-                                {
-                                    throw new TazelSettingsException($"{fileName}:{entry.Line}: Worker.Name cannot be empty");
-                                }
-
-                                workerName = entry.Value.Text;
-                                presentKeys.Add("Worker.Name");
-                                break;
-                            case "Slots":
-                                if (entry.Value.Text.Equals("Auto", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    workerSlots = null;
-                                    workerSlotsAuto = true;
-                                }
-                                else
-                                {
-                                    workerSlots = ParseInt(entry, fileName, "Worker.Slots", 1, 1024);
-                                    workerSlotsAuto = false;
-                                }
-
-                                presentKeys.Add("Worker.Slots");
-                                break;
-                            default:
-                                throw UnknownKey(section, fileName, entry, workerAllowed);
-                        }
-                    }
-
-                    break;
-
-                case "Worker.MicroVM":
-                    string[] vmAllowed = ["Memory", "CPUs"];
-                    foreach (var entry in section.Entries)
-                    {
-                        RejectDuplicate(section, fileName, seen, entry);
-                        switch (entry.Key)
-                        {
-                            case "Memory":
-                                workerMemory = ParseSize(entry, fileName, "Worker.MicroVM.Memory", MinMicroVMMemoryBytes, MaxMicroVMMemoryBytes);
-                                presentKeys.Add("Worker.MicroVM.Memory");
-                                break;
-                            case "CPUs":
-                                workerCpus = ParseInt(entry, fileName, "Worker.MicroVM.CPUs", 1, 256);
-                                presentKeys.Add("Worker.MicroVM.CPUs");
-                                break;
-                            default:
-                                throw UnknownKey(section, fileName, entry, vmAllowed);
-                        }
-                    }
-
-                    break;
-
-                case "Worker.Storage":
-                    string[] wStorageAllowed = ["Directory", "MaxSize", "MinFree"];
-                    foreach (var entry in section.Entries)
-                    {
-                        RejectDuplicate(section, fileName, seen, entry);
-                        switch (entry.Key)
-                        {
-                            case "Directory":
-                                workerDir = ResolvePath(entry, fileName, baseDir, "Worker.Storage.Directory");
-                                presentKeys.Add("Worker.Storage.Directory");
-                                break;
-                            case "MaxSize":
-                                workerMaxSize = ParseSize(entry, fileName, "Worker.Storage.MaxSize", 0, MaxStorageBytes);
-                                presentKeys.Add("Worker.Storage.MaxSize");
-                                break;
-                            case "MinFree":
-                                workerMinFree = ParseSize(entry, fileName, "Worker.Storage.MinFree", 0, MaxStorageBytes);
-                                presentKeys.Add("Worker.Storage.MinFree");
-                                break;
-                            default:
-                                throw UnknownKey(section, fileName, entry, wStorageAllowed);
-                        }
-                    }
-
-                    break;
-
-                case "Worker.Properties":
-                    foreach (var entry in section.Entries)
-                    {
-                        RejectDuplicate(section, fileName, seen, entry);
-                        if (entry.Value.Text.Contains(',', StringComparison.Ordinal))
-                        {
-                            throw new TazelSettingsException($"{fileName}:{entry.Line}: Worker.Properties.{entry.Key} cannot contain ','");
-                        }
-
-                        workerProps[entry.Key] = entry.Value.Text;
-                        presentKeys.Add($"Worker.Properties.{entry.Key}");
-                    }
-
-                    break;
-            }
+            reading.PresentKeys.Add(fullKey);
         }
-
-        if (fermeMaxSize is { } maxS && fermeMaxBlob is { } maxB && maxB > maxS)
-        {
-            throw new TazelSettingsException($"{fileName}: Ferme.Storage.MaxBlobSize cannot exceed Ferme.Storage.MaxSize");
-        }
-
-        if (anonWrite == true && anonRead != true)
-        {
-            throw new TazelSettingsException($"{fileName}: Ferme.Anonymous.CacheWrite=True requires Ferme.Anonymous.CacheRead=True");
-        }
-
-        return new FermeSettingsDocument(
-            hasFerme,
-            hasWorker,
-            new FermeServerSettings
-            {
-                Listen = listen,
-                Instance = instance,
-                Execution = execution,
-                Certificate = certificate,
-                CertificateKey = certificateKey,
-                AnonymousCacheRead = anonRead,
-                AnonymousCacheWrite = anonWrite,
-                StorageDirectory = fermeDir,
-                StorageMaxSizeBytes = fermeMaxSize,
-                StorageMaxBlobSizeBytes = fermeMaxBlob,
-            },
-            new FermeWorkerSettings
-            {
-                Ferme = workerFerme,
-                TokenFile = workerTokenFile,
-                Name = workerName,
-                Slots = workerSlots,
-                SlotsAuto = workerSlotsAuto,
-                MicroVMMemoryBytes = workerMemory,
-                MicroVMCpus = workerCpus,
-                StorageDirectory = workerDir,
-                StorageMaxSizeBytes = workerMaxSize,
-                StorageMinFreeBytes = workerMinFree,
-                Properties = workerProps,
-            },
-            presentKeys,
-            doc);
     }
+
+    private static void ReadProperty(Reading reading, IniEntry entry, string fullKey)
+    {
+        if (entry.Value.Text.Contains(',', StringComparison.Ordinal))
+        {
+            throw new TazelSettingsException($"{reading.FileName}:{entry.Line}: {fullKey} cannot contain ','");
+        }
+
+        reading.Properties[entry.Key] = entry.Value.Text;
+    }
+
+    private static void CheckTogether(Reading reading)
+    {
+        var server = reading.Server;
+        if (server.StorageMaxBlobSizeBytes > server.StorageMaxSizeBytes)
+        {
+            throw new TazelSettingsException($"{reading.FileName}: Ferme.Storage.MaxBlobSize cannot exceed Ferme.Storage.MaxSize");
+        }
+
+        if (server.AnonymousCacheWrite == true && server.AnonymousCacheRead != true)
+        {
+            throw new TazelSettingsException($"{reading.FileName}: Ferme.Anonymous.CacheWrite=True requires Ferme.Anonymous.CacheRead=True");
+        }
+    }
+
+    // What was read so far.
+    private sealed class Reading(string fileName, string baseDirectory)
+    {
+        public string FileName { get; } = fileName;
+
+        public string BaseDirectory { get; } = baseDirectory;
+
+        public FermeServerSettings Server { get; set; } = new();
+
+        public FermeWorkerSettings Worker { get; set; } = new();
+
+        public List<string> Listen { get; } = [];
+
+        public Dictionary<string, string> Properties { get; } = new(StringComparer.Ordinal);
+
+        public HashSet<string> PresentKeys { get; } = new(StringComparer.Ordinal);
+    }
+
+    // A key of a section, and what reads it.
+    private sealed record Key(string Name, Action<Reading, IniEntry, string> Read)
+    {
+        public static Key OfServer(string name, Func<FermeServerSettings, Reading, IniEntry, string, FermeServerSettings> read) =>
+            new(name, (reading, entry, key) => reading.Server = read(reading.Server, reading, entry, key));
+
+        public static Key OfWorker(string name, Func<FermeWorkerSettings, Reading, IniEntry, string, FermeWorkerSettings> read) =>
+            new(name, (reading, entry, key) => reading.Worker = read(reading.Worker, reading, entry, key));
+    }
+
+    private static readonly Dictionary<string, Key[]> Keys = new(StringComparer.Ordinal)
+    {
+        ["Ferme"] =
+        [
+            new("Listen", (r, entry, key) => r.Listen.Add(Filled(r, entry, key))),
+            Key.OfServer("Instance", (s, _, entry, _) => s with { Instance = entry.Value.Text }),
+            Key.OfServer("Execution", (s, r, entry, key) => s with { Execution = ParseBool(entry, r.FileName, key) }),
+        ],
+        ["Ferme.TLS"] =
+        [
+            Key.OfServer("Certificate", (s, r, entry, key) => s with { Certificate = ResolvePath(r, entry, key) }),
+            Key.OfServer("CertificateKey", (s, r, entry, key) => s with { CertificateKey = ResolvePath(r, entry, key) }),
+        ],
+        ["Ferme.Anonymous"] =
+        [
+            Key.OfServer("CacheRead", (s, r, entry, key) => s with { AnonymousCacheRead = ParseBool(entry, r.FileName, key) }),
+            Key.OfServer("CacheWrite", (s, r, entry, key) => s with { AnonymousCacheWrite = ParseBool(entry, r.FileName, key) }),
+        ],
+        ["Ferme.Storage"] =
+        [
+            Key.OfServer("Directory", (s, r, entry, key) => s with { StorageDirectory = ResolvePath(r, entry, key) }),
+            Key.OfServer("MaxSize", (s, r, entry, key) => s with { StorageMaxSizeBytes = ParseSize(entry, r.FileName, key, 1, MaxStorageBytes) }),
+            Key.OfServer("MaxBlobSize", (s, r, entry, key) => s with { StorageMaxBlobSizeBytes = ParseSize(entry, r.FileName, key, 1, MaxStorageBytes) }),
+        ],
+        ["Worker"] =
+        [
+            Key.OfWorker("Ferme", (w, r, entry, key) => w with { Ferme = Filled(r, entry, key) }),
+            Key.OfWorker("TokenFile", (w, r, entry, key) => w with { TokenFile = ResolvePath(r, entry, key) }),
+            Key.OfWorker("Name", (w, r, entry, key) => w with { Name = Filled(r, entry, key) }),
+            Key.OfWorker("Slots", (w, r, entry, key) => entry.Value.Text.Equals("Auto", StringComparison.OrdinalIgnoreCase)
+                ? w with { Slots = null, SlotsAuto = true }
+                : w with { Slots = ParseInt(entry, r.FileName, key, 1, 1024), SlotsAuto = false }),
+        ],
+        ["Worker.MicroVM"] =
+        [
+            Key.OfWorker("Memory", (w, r, entry, key) => w with
+            {
+                MicroVMMemoryBytes = ParseSize(entry, r.FileName, key, MinMicroVMMemoryBytes, MaxMicroVMMemoryBytes),
+            }),
+            Key.OfWorker("CPUs", (w, r, entry, key) => w with { MicroVMCpus = ParseInt(entry, r.FileName, key, 1, 256) }),
+        ],
+        ["Worker.Storage"] =
+        [
+            Key.OfWorker("Directory", (w, r, entry, key) => w with { StorageDirectory = ResolvePath(r, entry, key) }),
+            Key.OfWorker("MaxSize", (w, r, entry, key) => w with { StorageMaxSizeBytes = ParseSize(entry, r.FileName, key, 0, MaxStorageBytes) }),
+            Key.OfWorker("MinFree", (w, r, entry, key) => w with { StorageMinFreeBytes = ParseSize(entry, r.FileName, key, 0, MaxStorageBytes) }),
+        ],
+    };
 
     /// <summary>Reads <paramref name="file"/> as <c>ferme_settings.txt</c>.</summary>
     public static FermeSettingsDocument Read(string file)
@@ -555,16 +399,13 @@ internal static class FermeSettingsFile
         return Parse(text, full);
     }
 
-    private static string ResolvePath(IniEntry entry, string fileName, string baseDir, string fullKey)
-    {
-        if (string.IsNullOrWhiteSpace(entry.Value.Text))
-        {
-            throw new TazelSettingsException($"{fileName}:{entry.Line}: {fullKey} cannot be empty");
-        }
+    private static string Filled(Reading reading, IniEntry entry, string fullKey) => !string.IsNullOrWhiteSpace(entry.Value.Text) ? entry.Value.Text
+        : throw new TazelSettingsException($"{reading.FileName}:{entry.Line}: {fullKey} cannot be empty");
 
-        return IniValues.IsRelativePath(entry.Value.Text)
-            ? IniValues.ResolveRelativePath(entry.Value.Text, baseDir)
-            : Path.GetFullPath(entry.Value.Text);
+    private static string ResolvePath(Reading reading, IniEntry entry, string fullKey)
+    {
+        var path = Filled(reading, entry, fullKey);
+        return IniValues.IsRelativePath(path) ? IniValues.ResolveRelativePath(path, reading.BaseDirectory) : Path.GetFullPath(path);
     }
 
     private static void RejectDuplicate(IniSection section, string fileName, HashSet<string> seen, IniEntry entry)

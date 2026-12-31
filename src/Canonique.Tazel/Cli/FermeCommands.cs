@@ -31,6 +31,9 @@ internal sealed class FermeCommands(Reporter reporter, string workingDirectory, 
     // How long a server that was asked to stop may finish its calls.
     private static readonly TimeSpan StopTime = TimeSpan.FromSeconds(30);
 
+    /// <summary>What runs the worker of the server in the place of <see cref="FermeWorkerCommand"/>, for tests.</summary>
+    internal Func<IReadOnlyDictionary<string, string>, CancellationToken, Task<int>>? RunWorker { get; init; }
+
     /// <summary>Runs <paramref name="command"/> and returns the exit code of <c>tazel-ferme</c>.</summary>
     public async Task<int> RunAsync(FermeCommand command, CancellationToken cancel)
     {
@@ -54,29 +57,46 @@ internal sealed class FermeCommands(Reporter reporter, string workingDirectory, 
             return await RunProgramAsync(dotnet, program, Arguments(command, iniDoc, null), cancel).ConfigureAwait(false);
         }
 
+        var server = EffectiveServerSettings(command, iniDoc);
+        if (server.GetValueOrDefault("execution") == "false")
+        {
+            reporter.Warning("the [Worker] of ferme_settings.txt is not started, since the server runs no actions (Execution=False)");
+            return await RunProgramAsync(dotnet, program, Arguments(command, iniDoc, null), cancel).ConfigureAwait(false);
+        }
+
         // A name of its own for every start: the number of the process is the same each time in a container.
         var name = $"internal-worker-{Guid.NewGuid().ToString("N")[..8]}";
-        var directory = EffectiveServerSettings(command, iniDoc).GetValueOrDefault("directory") ?? Path.Combine(TazelHome.Directory(), "Ferme");
+        var directory = server.GetValueOrDefault("directory") ?? Path.Combine(TazelHome.Directory(), "Ferme");
         var tokenFile = Path.Combine(directory, name + ".token");
-        using var workerStop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         Task<int>? worker = null;
         try
         {
             await MakeInternalTokenAsync(dotnet, program, directory, name, tokenFile, cancel).ConfigureAwait(false);
             var socket = Path.Combine(directory, name + ".sock");
-            var listen = EffectiveServerSettings(command, iniDoc).GetValueOrDefault("listen", "");
+            var listen = server.GetValueOrDefault("listen", "");
             var overrides = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["listen"] = listen.Length == 0 ? $"grpc+unix://{socket}" : $"{listen}\ngrpc+unix://{socket}",
                 ["execution"] = "true",
             };
-            worker = RunInternalWorkerAsync(iniDoc, socket, tokenFile, workerStop.Token);
-            return await RunProgramAsync(dotnet, program, Arguments(command, iniDoc, overrides), cancel).ConfigureAwait(false);
+            worker = RunInternalWorkerAsync(iniDoc.Worker.ToCommandSettings(server.GetValueOrDefault("instance")), socket, tokenFile, stop.Token);
+            var serving = RunProgramAsync(dotnet, program, Arguments(command, iniDoc, overrides), stop.Token);
+            if (await Task.WhenAny(serving, worker).ConfigureAwait(false) == serving || cancel.IsCancellationRequested)
+            {
+                return await serving.ConfigureAwait(false);
+            }
+
+            // Without its worker the server would take actions that nobody runs, so it stops, and the worker says why.
+            await stop.CancelAsync().ConfigureAwait(false);
+            await serving.ConfigureAwait(false);
+            return await worker.ConfigureAwait(false);
         }
         finally
         {
-            await workerStop.CancelAsync().ConfigureAwait(false);
-            await EndOfAsync(worker).ConfigureAwait(false);
+            await stop.CancelAsync().ConfigureAwait(false);
+            // How it ended was said above, or does not matter once the server has ended.
+            await ((Task?)worker ?? Task.CompletedTask).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             // Not with the caller's token: it is cancelled when the server was asked to stop.
             await RunTokenCommandAsync(dotnet, program, ["token-revoke", $"directory={directory}", $"name={name}"], CancellationToken.None).ConfigureAwait(false);
             if (File.Exists(tokenFile))
@@ -165,30 +185,16 @@ internal sealed class FermeCommands(Reporter reporter, string workingDirectory, 
         return (process.ExitCode, (await output.ConfigureAwait(false)).Trim(), (await errors.ConfigureAwait(false)).Trim());
     }
 
-    private async Task<int> RunInternalWorkerAsync(FermeSettingsDocument document, string socket, string tokenFile, CancellationToken cancel)
+    private async Task<int> RunInternalWorkerAsync(Dictionary<string, string> settings, string socket, string tokenFile, CancellationToken cancel)
     {
-        var settings = document.Worker.ToCommandSettings(document.Server.Instance);
         settings["server"] = $"grpc+unix://{socket}";
         settings["token-file"] = tokenFile;
-        for (var tries = 0; tries < 100 && !File.Exists(socket); tries++)
+        while (!File.Exists(socket))
         {
             await Task.Delay(50, cancel).ConfigureAwait(false);
         }
 
-        return await new FermeWorkerCommand(reporter, tazelVersion).RunAsync(settings, cancel).ConfigureAwait(false);
-    }
-
-    // The worker ends when it is cancelled, which is no failure of the server.
-    private static async Task EndOfAsync(Task<int>? worker)
-    {
-        try
-        {
-            await (worker ?? Task.FromResult(0)).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            // Asked to stop before the server listened.
-        }
+        return await (RunWorker ?? new FermeWorkerCommand(reporter, tazelVersion).RunAsync)(settings, cancel).ConfigureAwait(false);
     }
 
     /// <summary>What <c>tazel-ferme</c> is given: the action, then every setting; the command line's win over the file's.</summary>

@@ -51,6 +51,13 @@ public sealed class WorkerSettingsTests : IDisposable
         Assert.Equal([new("gcc", "16"), new("pool", "large"), new KeyValuePair<string, string>("pool", "a=b")], settings.Offer.Properties.Skip(2));
     }
 
+    [Fact]
+    public void ASizeWithoutASuffixIsInBytes()
+    {
+        var settings = From("server=grpc+unix:///s token-file=/t max-size=5000000 min-free=7k");
+        Assert.Equal((5_000_000L, 7L << 10), (settings.MaxCacheBytes, settings.MinFreeBytes));
+    }
+
     [Theory]
     [InlineData("token-file=/t", "needs the address of its Ferme")]
     [InlineData("server=grpc://f:1 token-file=/t", "there is no grpc://")]

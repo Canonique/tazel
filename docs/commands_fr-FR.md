@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:121a9c554a5db947f839cf11975e16165a86bca95074cfc3cdaf44696fd0631c -->
+<!-- translation-of: commands.md sha256:2128082fd9b4d304e5bf990d18aba65a9e6b39ed303bed073e0bac3717084c3c -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -328,7 +328,7 @@ ses `Arguments` et ce qui suit `--`, et renvoie son code de sortie.
 
 ## tazel_settings.txt
 
-`tazel_settings.txt` remplace à la fois `tazel_options.txt` et `tazel_envs.txt` avec la syntaxe INI de Tazel (`Canonique.Tazel.INI`) : booléens `True`/`False` sensibles à la casse, commentaires et sections explicites. Un commentaire commence par `#`, ou par `;` en premier caractère d'une ligne ; ailleurs, `;` fait partie de la valeur :
+`tazel_settings.txt` remplace à la fois `tazel_options.txt` et `tazel_envs.txt` avec la syntaxe INI de Tazel (`Canonique.Tazel.INI`) : booléens `True`/`False` sensibles à la casse, commentaires et sections explicites. Un commentaire commence par `#`, ou par `;` en début de ligne ; après une valeur, `;` en fait partie :
 
 ```ini
 [Sandbox]

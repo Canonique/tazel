@@ -287,8 +287,8 @@ internal static class CommandLine
     }
 
     private static OutputOptions OutputOf(ScannedCommand scanned) => new(
-        ParseWhen(scanned.Last("color")) ?? When.Auto,
-        ParseWhen(scanned.Last("progress")) ?? When.Auto,
+        ParseWhen(scanned.Last("color")),
+        ParseWhen(scanned.Last("progress")),
         scanned.Has("quiet"),
         ParseFormat(scanned.Last("message-format")) ?? MessageFormat.RichStdio,
         ParseLanguage(scanned.Last("message-language")));
