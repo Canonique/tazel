@@ -60,6 +60,21 @@ public sealed class RegistryPortalProtocolTests
         Same<RegistryManifest>(manifest);
         Same<RegistryFileEntry>(manifest.GetProperty("$defs").GetProperty("file"));
         Same<RegistryDependency>(manifest.GetProperty("$defs").GetProperty("dependency"));
+
+        // What is not there is left out, never null, which the schemas refuse.
+        Assert.DoesNotContain("null", JsonSerializer.Serialize(
+            new RegistryIndexVersion("1.0.0", DateTimeOffset.UnixEpoch, false, null, null, [], new("versions/1.0.0/manifest.json", SampleSha)), RegistryProtocolJson.Options),
+            StringComparison.Ordinal);
+
+        // The patterns agree with the code.
+        static bool Takes(JsonElement property, string value) =>
+            System.Text.RegularExpressions.Regex.IsMatch(value, property.GetProperty("pattern").GetString()!);
+        var path = manifest.GetProperty("$defs").GetProperty("file").GetProperty("properties").GetProperty("path");
+        Assert.All(["a.tazel.tar.xz", "versions/0.1.0/manifest.json", "..a/b..", ".hidden"], value => Assert.True(Takes(path, value), value));
+        Assert.All(["../a", "a/../b", "a/..", ".", "./a", "/a", "a//b", "a/", "a\\b", "c:a", "a%2e"], value => Assert.False(Takes(path, value), value));
+        var repository = manifest.GetProperty("properties").GetProperty("gitRepository");
+        Assert.All(["https://example.com/a.git", "HTTPS://example.com", "https://example.com/@a"], value => Assert.True(Takes(repository, value), value));
+        Assert.All(["http://example.com", "https://user:secret@example.com/a.git", "https://", "https:///a"], value => Assert.False(Takes(repository, value), value));
     }
 
     [Fact]

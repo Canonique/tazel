@@ -143,7 +143,7 @@
             "path": {
               "description": "Where it is, from the directory of this file.",
               "type": "string",
-              "pattern": "^[^/\\\\?#:%][^\\\\?#:%]*$",
+              "pattern": "^(?!(.*/)?\\.{1,2}(/|$))[^/\\\\?#:%]+(/[^/\\\\?#:%]+)*$",
               "examples": [
                 "versions/0.1.0/manifest.json"
               ]

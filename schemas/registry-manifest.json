@@ -72,7 +72,7 @@
     "licenseFile": {
       "description": "The file of the license inside the archive, for a license that is not on the SPDX License List.",
       "type": "string",
-      "pattern": "^[^/\\\\?#:%][^\\\\?#:%]*$",
+      "pattern": "^(?!(.*/)?\\.{1,2}(/|$))[^/\\\\?#:%]+(/[^/\\\\?#:%]+)*$",
       "examples": [
         "LICENSE.txt"
       ]
@@ -90,13 +90,13 @@
       "description": "Its web page.",
       "type": "string",
       "format": "uri",
-      "pattern": "^[Hh][Tt][Tt][Pp][Ss]://"
+      "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/?#@]+([/?#].*)?$"
     },
     "gitRepository": {
       "description": "Its Git repository, without a name or password in the address.",
       "type": "string",
       "format": "uri",
-      "pattern": "^[Hh][Tt][Tt][Pp][Ss]://"
+      "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/?#@]+([/?#].*)?$"
     },
     "tazel": {
       "description": "The versions of Tazel it works with, as a NuGet version range.",
@@ -251,7 +251,7 @@
         "path": {
           "description": "Where it is, from the directory of this file.",
           "type": "string",
-          "pattern": "^[^/\\\\?#:%][^\\\\?#:%]*$",
+          "pattern": "^(?!(.*/)?\\.{1,2}(/|$))[^/\\\\?#:%]+(/[^/\\\\?#:%]+)*$",
           "examples": [
             "json-0.1.0.tazel.tar.xz"
           ]
