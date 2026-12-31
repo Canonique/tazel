@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -134,18 +132,6 @@ internal static class RegistryCredentials
         }
     }
 
-    /// <summary>Returns a redacted display form of a registry token so secrets are never printed to terminal output.</summary>
-    public static string Redact(string? token)
-    {
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            return "<empty>";
-        }
-
-        var trimmed = token.Trim();
-        return trimmed.Length > 8 ? $"{trimmed[..4]}..." : "<redacted>";
-    }
-
     internal static string BuildUnavailableMessage(RegistryEntry entry, string reason)
     {
         var hint = entry.TokenEnvironmentVariable is { } variable
@@ -166,17 +152,21 @@ internal static class RegistryCredentials
 /// <summary>
 /// OS-native keyring implementation:
 /// <list type="bullet">
-/// <item>Linux: <c>secret-tool</c> (freedesktop Secret Service / libsecret), passing secrets on stdin only.</item>
+/// <item>Linux: <see cref="SecretToolKeyring"/>.</item>
 /// <item>macOS: native <c>Security.framework</c> generic keychain items.</item>
 /// <item>Windows: native Win32 Credential Manager (<c>CredWriteW</c>/<c>CredReadW</c>/<c>CredDeleteW</c>).</item>
 /// </list>
 /// </summary>
-[ExcludeFromCodeCoverage(Justification = "OS-specific keyring P/Invoke and secret-tool driver; logic verified via IRegistryKeyring fakes.")]
+[ExcludeFromCodeCoverage(Justification = "The keyrings of macOS and Windows, which a test would have to change; what uses them is tested with IRegistryKeyring fakes.")]
 internal sealed partial class OsRegistryKeyring : IRegistryKeyring
 {
     public static OsRegistryKeyring Instance { get; } = new();
 
-    private const string ServiceName = "tazel-registry";
+    internal const string ServiceName = "tazel-registry";
+
+    // Long enough to type the password of a locked keyring.
+    private static readonly SecretToolKeyring SecretTool = new("secret-tool", TimeSpan.FromMinutes(2));
+
     private const uint CredTypeGeneric = 1;
     private const uint CredPersistLocalMachine = 2;
     private const int ErrorNotFound = 1168;
@@ -199,7 +189,7 @@ internal sealed partial class OsRegistryKeyring : IRegistryKeyring
 
         if (OperatingSystem.IsLinux())
         {
-            return ReadLinux(cacheKey);
+            return SecretTool.Read(cacheKey);
         }
 
         throw new KeyringUnavailableException("no system keyring integration is available on this operating system");
@@ -221,7 +211,7 @@ internal sealed partial class OsRegistryKeyring : IRegistryKeyring
 
         if (OperatingSystem.IsLinux())
         {
-            WriteLinux(cacheKey, registryName, token);
+            SecretTool.Write(cacheKey, registryName, token);
             return;
         }
 
@@ -242,131 +232,10 @@ internal sealed partial class OsRegistryKeyring : IRegistryKeyring
 
         if (OperatingSystem.IsLinux())
         {
-            return DeleteLinux(cacheKey);
+            return SecretTool.Delete(cacheKey);
         }
 
         throw new KeyringUnavailableException("no system keyring integration is available on this operating system");
-    }
-
-    // ------------------------------------------------------------------
-    // Linux: libsecret (secret-tool), stdin-only secret transfer
-    // ------------------------------------------------------------------
-
-    private static void EnsureLinuxDbus()
-    {
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS")))
-        {
-            throw new KeyringUnavailableException("no D-Bus session bus (DBUS_SESSION_BUS_ADDRESS is not set)");
-        }
-    }
-
-    private static string? ReadLinux(string cacheKey)
-    {
-        EnsureLinuxDbus();
-        var (exitCode, stdout, stderr) = RunSecretTool(null, "lookup", "service", ServiceName, "key", cacheKey);
-        if (exitCode == 0)
-        {
-            return stdout.Trim();
-        }
-
-        if (exitCode == 1 && string.IsNullOrWhiteSpace(stderr))
-        {
-            return null;
-        }
-
-        throw new KeyringUnavailableException(string.IsNullOrWhiteSpace(stderr) ? $"secret-tool exited with code {exitCode}" : stderr.Trim());
-    }
-
-    private static void WriteLinux(string cacheKey, string registryName, string token)
-    {
-        EnsureLinuxDbus();
-        var (exitCode, _, stderr) = RunSecretTool(
-            token,
-            "store",
-            $"--label=Tazel registry {registryName}",
-            "service",
-            ServiceName,
-            "key",
-            cacheKey);
-        if (exitCode != 0)
-        {
-            throw new KeyringUnavailableException(string.IsNullOrWhiteSpace(stderr) ? $"secret-tool store exited with code {exitCode}" : stderr.Trim());
-        }
-    }
-
-    private static bool DeleteLinux(string cacheKey)
-    {
-        EnsureLinuxDbus();
-        var existing = ReadLinux(cacheKey);
-        if (existing is null)
-        {
-            return false;
-        }
-
-        var (exitCode, _, stderr) = RunSecretTool(null, "clear", "service", ServiceName, "key", cacheKey);
-        if (exitCode != 0)
-        {
-            throw new KeyringUnavailableException(string.IsNullOrWhiteSpace(stderr) ? $"secret-tool clear exited with code {exitCode}" : stderr.Trim());
-        }
-
-        return true;
-    }
-
-    private static (int ExitCode, string Stdout, string Stderr) RunSecretTool(string? stdinText, params string[] arguments)
-    {
-        var start = new ProcessStartInfo("secret-tool")
-        {
-            UseShellExecute = false,
-            RedirectStandardInput = stdinText is not null,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        foreach (var arg in arguments)
-        {
-            start.ArgumentList.Add(arg);
-        }
-
-        Process? process;
-        try
-        {
-            process = Process.Start(start);
-        }
-        catch (Exception error) when (error is System.ComponentModel.Win32Exception or FileNotFoundException)
-        {
-            throw new KeyringUnavailableException("secret-tool (libsecret) is not installed", error);
-        }
-
-        if (process is null)
-        {
-            throw new KeyringUnavailableException("could not start secret-tool");
-        }
-
-        using (process)
-        {
-            if (stdinText is not null)
-            {
-                process.StandardInput.Write(stdinText);
-                process.StandardInput.Close();
-            }
-
-            var stdout = process.StandardOutput.ReadToEnd();
-            var stderr = process.StandardError.ReadToEnd();
-            if (!process.WaitForExit(10_000))
-            {
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch (InvalidOperationException)
-                {
-                    // Process exited concurrently.
-                }
-
-                throw new KeyringUnavailableException("secret-tool timed out waiting for the keyring");
-            }
-
-            return (process.ExitCode, stdout, stderr);
-        }
     }
 
     // ------------------------------------------------------------------

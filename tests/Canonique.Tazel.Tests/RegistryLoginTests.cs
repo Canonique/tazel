@@ -205,7 +205,7 @@ public sealed class RegistryLoginTests : IDisposable
         using var goodInput = new StringReader("secret_tok_123456\n");
         Assert.Equal(0, new AuthCommands(reporter, goodInput, moduleDir).Login(new LoginCommand(PlainOutput, null)));
         Assert.Contains("ours", sw.ToString(), StringComparison.Ordinal);
-        Assert.DoesNotContain("secret_tok_123456", sw.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("secr", sw.ToString(), StringComparison.Ordinal);
 
         var entryV1 = TazelRegistriesFile.Load(moduleDir).FindByName("ours")!;
         Assert.Equal("secret_tok_123456", RegistryCredentials.ResolveToken(entryV1));
@@ -254,10 +254,6 @@ public sealed class RegistryLoginTests : IDisposable
         Assert.Equal(1, new AuthCommands(unkRep, workingDirectory: moduleDir).Login(new LoginCommand(PlainOutput, null, "nonexistent")));
         Assert.Equal(1, new AuthCommands(unkRep, workingDirectory: moduleDir).Logout(new LogoutCommand(PlainOutput, null, "nonexistent")));
 
-        // Redaction helper edge cases.
-        Assert.Equal("<empty>", RegistryCredentials.Redact("  "));
-        Assert.Equal("<redacted>", RegistryCredentials.Redact("short"));
-        Assert.Equal("abcd...", RegistryCredentials.Redact("abcdefghij"));
         Assert.Throws<ArgumentException>(() => RegistryCredentials.SaveToken(entryV1, "   "));
     }
 
@@ -273,13 +269,99 @@ public sealed class RegistryLoginTests : IDisposable
             return response;
         });
 
-        using var files = new HttpRegistryFiles("ours", new Uri("https://ours.example.test"), handler, token: "top-secret-token");
+        using var files = new HttpRegistryFiles("ours", new Uri("https://ours.example.test"), handler, token: () => "top-secret-token");
         var error = await Assert.ThrowsAsync<ProjectException>(() =>
             files.ReadAsync("com.example/mod/index.json", etag: null, TestContext.Current.CancellationToken));
         Assert.Contains("302", error.Message, StringComparison.Ordinal);
         // Never followed the redirect to evil.example.test!
         Assert.Single(seenHosts);
         Assert.Equal("ours.example.test:top-secret-token", seenHosts[0]);
+    }
+
+    [Fact]
+    public void ARegistryThatIsNotAskedDoesNotOpenTheKeyring()
+    {
+        File.WriteAllText(Path.Combine(_root, TazelRegistriesFile.FileName), "[ours]\nMirror=https://ours.example.test\nPriority=80\n");
+        File.WriteAllText(Path.Combine(_root, "MODULE.csx"), TemporaryModule.ModuleFile);
+        var asked = 0;
+        using var scope = RegistryCredentials.OverrideForTests(new CountingKeyring(() => asked++), _ => null);
+
+        using var registries = Registries.For(_root, vendor: null, offline: false);
+
+        Assert.NotNull(registries.Find("ours"));
+        Assert.Equal(0, asked);
+    }
+
+    [Fact]
+    public void SecretToolGetsTheTokenOnItsInputAndFindsItAgain()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a shell script stands in for secret-tool");
+        using var bus = new EnvironmentVariable("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+        var keyring = new SecretToolKeyring(Script($"""
+            printf '%s\n' "$*" >> '{_root}/arguments'
+            case $1 in
+            store) cat > '{_root}/token' ;;
+            lookup) [ -f '{_root}/token' ] || exit 1; cat '{_root}/token' ;;
+            clear) rm '{_root}/token' ;;
+            esac
+            """), TimeSpan.FromSeconds(30));
+
+        Assert.Null(keyring.Read("k"));
+        Assert.False(keyring.Delete("k"));
+        keyring.Write("k", "ours", "top-secret");
+        Assert.Equal("top-secret", keyring.Read("k"));
+        Assert.True(keyring.Delete("k"));
+        Assert.Null(keyring.Read("k"));
+        Assert.DoesNotContain("top-secret", File.ReadAllText(Path.Combine(_root, "arguments")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AKeyringThatDoesNotWorkIsSaidToBeUnavailable()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a shell script stands in for secret-tool");
+        string Said(SecretToolKeyring keyring, Action<SecretToolKeyring> act) => Assert.Throws<KeyringUnavailableException>(() => act(keyring)).Message;
+        using (new EnvironmentVariable("DBUS_SESSION_BUS_ADDRESS", " "))
+        {
+            Assert.Contains("no D-Bus session bus", Said(new("secret-tool", TimeSpan.FromSeconds(30)), one => one.Read("k")), StringComparison.Ordinal);
+        }
+
+        using var bus = new EnvironmentVariable("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+        Assert.Contains("not installed", Said(new(Path.Combine(_root, "none"), TimeSpan.FromSeconds(30)), one => one.Read("k")), StringComparison.Ordinal);
+        var locked = new SecretToolKeyring(Script("echo 'the keyring is locked' >&2; exit 1"), TimeSpan.FromSeconds(30));
+        Assert.Equal("the keyring is locked", Said(locked, one => one.Read("k")));
+        Assert.Equal("the keyring is locked", Said(locked, one => one.Write("k", "ours", "t")));
+        Assert.Equal("secret-tool store exited with code 3", Said(new(Script("exit 3"), TimeSpan.FromSeconds(30)), one => one.Write("k", "ours", "t")));
+        Assert.Equal("secret-tool clear exited with code 4", Said(new(Script("[ $1 = lookup ] || exit 4"), TimeSpan.FromSeconds(30)), one => one.Delete("k")));
+        Assert.Equal("the keyring did not answer within 1 s", Said(new(Script("exec sleep 60"), TimeSpan.FromSeconds(1)), one => one.Read("k")));
+    }
+
+    private string Script(string text)
+    {
+        var file = Path.Combine(_root, "secret-tool-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(file, "#!/bin/sh\n" + text + "\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        return file;
+    }
+
+    private sealed class CountingKeyring(Action asked) : IRegistryKeyring
+    {
+        public string? Read(string cacheKey)
+        {
+            asked();
+            return null;
+        }
+
+        public void Write(string cacheKey, string registryName, string token) => asked();
+
+        public bool Delete(string cacheKey)
+        {
+            asked();
+            return false;
+        }
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler

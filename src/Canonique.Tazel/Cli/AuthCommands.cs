@@ -69,7 +69,7 @@ internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = n
             ? $" (note: {variable} is set and takes precedence while defined)"
             : "";
         reporter.Success(
-            $"signed in to registry '{entry.Name}' ({entry.Address.ToString().TrimEnd('/')}, {RegistryCredentials.Redact(token)}){envNote}");
+            $"signed in to registry '{entry.Name}' ({entry.Address.ToString().TrimEnd('/')}){envNote}");
         return 0;
     }
 
