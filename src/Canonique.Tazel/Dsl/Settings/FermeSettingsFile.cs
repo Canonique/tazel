@@ -64,7 +64,6 @@ internal sealed record FermeServerSettings
             {
                 (true, true) => "cache-read,cache-write",
                 (true, false) => "cache-read",
-                (false, true) => "cache-write",
                 _ => "none",
             };
         }

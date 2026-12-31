@@ -24,7 +24,7 @@ public sealed class IniParserTests
 
             [Compilation.LocalResources]
             CPU=host-cpus
-            Memory=512M # default is MiB
+            Memory=512M # explicit M suffix (unsuffixed is bytes)
 
             [Compilation]
             WorkingSet=src/app
@@ -160,14 +160,14 @@ public sealed class IniParserTests
 
     [Theory]
     [InlineData("0", 0L)]
-    [InlineData("512", 512L * 1024 * 1024)]
+    [InlineData("512", 512L)]
     [InlineData("512M", 512L * 1024 * 1024)]
     [InlineData("512m", 512L * 1024 * 1024)]
     [InlineData("10B", 10L)]
     [InlineData("4K", 4L * 1024)]
     [InlineData("2G", 2L * 1024 * 1024 * 1024)]
     [InlineData("1T", 1024L * 1024 * 1024 * 1024)]
-    public void ParsesSizesWithDefaultMiBAndSuffixes(string raw, long expectedBytes)
+    public void ParsesSizesWithDefaultBytesAndSuffixes(string raw, long expectedBytes)
     {
         var value = new IniValue(raw, false, '\0', 3, 8, raw.Length);
         Assert.Equal(expectedBytes, IniValues.ParseSizeBytes(value, "f.txt", "Memory"));

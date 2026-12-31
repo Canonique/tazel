@@ -382,7 +382,7 @@ internal static class TazelSettingsFile
     }
 
     /// <summary>Merges an ordered list of layers (lowest first) into effective <see cref="LayeredSettings"/>.</summary>
-    public static LayeredSettings MergeLayers(IReadOnlyList<Layer> layers)
+    public static LayeredSettings MergeLayers(IReadOnlyList<Layer> layers, IReadOnlySet<string>? knownShellOutputNames = null)
     {
         ArgumentNullException.ThrowIfNull(layers);
         var state = new MutableState();
@@ -532,6 +532,11 @@ internal static class TazelSettingsFile
 
         var merged = state.Build();
         var allShellKeys = new HashSet<string>(merged.ShellOutputs.Select(s => s.Name), StringComparer.Ordinal);
+        if (knownShellOutputNames is not null)
+        {
+            allShellKeys.UnionWith(knownShellOutputNames);
+        }
+
         ValidateCrossConstraints(merged, allShellKeys, layers.Count > 0 ? layers[^1].File : TazelSettings.FileName);
         return new LayeredSettings(merged, sandboxFile, origins, layers);
     }

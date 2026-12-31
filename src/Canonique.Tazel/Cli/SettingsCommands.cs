@@ -56,17 +56,17 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         new("Customize", "Progress", "Auto, Always, or Never", "Auto", "Interactive progress bar mode."),
         new("Customize", "Verbose", "True or False", "False", "Enable verbose diagnostic output. Cannot be True together with Customize.Quiet."),
         new("Customize", "Quiet", "True or False", "False", "Suppress non-error output. Cannot be True together with Customize.Verbose."),
-        new("DotNET", "GCHeapHardLimit", "size (unsuffixed = MiB; B, K, M, G, T)", ".NET default", "GC heap hard limit applied before CLR startup. User-only ($TAZEL_HOME/User/tazel_settings.txt)."),
+        new("DotNET", "GCHeapHardLimit", "size (unsuffixed = bytes; B, K, M, G, T)", ".NET default", "GC heap hard limit applied before CLR startup. User-only ($TAZEL_HOME/User/tazel_settings.txt)."),
         new("DotNET", "GCHeapHardLimitPercent", "integer 1..100", ".NET default", "GC heap hard limit percentage. User-only."),
         new("DotNET", "GCSettings.LatencyMode", "Batch, Interactive, LowLatency, or SustainedLowLatency", ".NET default", ".NET GC latency mode. User-only."),
         new("DotNET", "ThreadPool.MinWorkerThreads", "integer >= 1", ".NET default", "Minimum .NET ThreadPool worker threads. User-only."),
         new("DotNET", "ThreadPool.MaxWorkerThreads", "integer >= 1", ".NET default", "Maximum .NET ThreadPool worker threads. User-only."),
         new("Daemon", "AutoStart", "True or False", "True", "Automatically start the background daemon for build, test, and query. User-only."),
         new("Daemon", "IdleMinutes", "integer >= 0 (0 disables)", "180", "Idle timeout in minutes before the daemon exits. User-only."),
-        new("Daemon", "MaxHeap", "size (unsuffixed = MiB; B, K, M, G, T)", "2G (or DotNET.GCHeapHardLimit)", "Daemon heap hard limit. Precedence: TAZEL_DAEMON_MAX_HEAP > Daemon.MaxHeap > DotNET.GCHeapHardLimit. User-only."),
+        new("Daemon", "MaxHeap", "size (unsuffixed = bytes; B, K, M, G, T)", "2G (or DotNET.GCHeapHardLimit)", "Daemon heap hard limit. Precedence: TAZEL_DAEMON_MAX_HEAP > Daemon.MaxHeap > DotNET.GCHeapHardLimit. User-only."),
         new("Daemon", "Directory", "directory path", "$TAZEL_HOME/Daemon", "Directory holding daemon sockets and metadata. User-only."),
         new("Trash", "MaxAge", "integer days 0..36500", "30", "Automatic Trash GC age limit in days. User-only."),
-        new("Trash", "MaxSize", "size (unsuffixed = MiB; B, K, M, G, T)", "10240M", "Automatic Trash GC total size limit. User-only."),
+        new("Trash", "MaxSize", "size (unsuffixed = bytes; B, K, M, G, T)", "10240M", "Automatic Trash GC total size limit. User-only."),
         new("SetShellOutputs", "<Name>", "shell command string", "none", "Named shell command available to [SetEnvironment] via <Var>.GetShellOutput=<Name>. User-only; OS-specific sections: .OnlyUnix, .OnlyLinux, .OnlyMacOS, .OnlyWindows."),
         new("SetEnvironment", "<Name>", "string or <Name>.GetShellOutput=<ShellKey>", "none", "Named values read exclusively by GetEnvironment.From(...) in MODULE.csx / BUILD.csx. NOT OS/shell environment variables: never passed to shells, compilers, tests, child processes, or Environment.GetEnvironmentVariable."),
     ];
@@ -81,17 +81,17 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         new("Ferme.Anonymous", "CacheRead", "True or False", "False", "Allow unauthenticated clients to read the remote cache."),
         new("Ferme.Anonymous", "CacheWrite", "True or False", "False", "Allow unauthenticated clients to write the remote cache (requires CacheRead=True)."),
         new("Ferme.Storage", "Directory", "directory path", "$TAZEL_HOME/Ferme", "Directory storing blobs, action results, and tokens."),
-        new("Ferme.Storage", "MaxSize", "size (unsuffixed = MiB; B, K, M, G, T)", "10G", "Maximum total storage size of the Ferme cache."),
-        new("Ferme.Storage", "MaxBlobSize", "size (unsuffixed = MiB; B, K, M, G, T)", "min(MaxSize, 1G)", "Maximum size of a single cached blob."),
+        new("Ferme.Storage", "MaxSize", "size (unsuffixed = bytes; B, K, M, G, T)", "10G", "Maximum total storage size of the Ferme cache."),
+        new("Ferme.Storage", "MaxBlobSize", "size (unsuffixed = bytes; B, K, M, G, T)", "min(MaxSize, 1G)", "Maximum size of a single cached blob."),
         new("Worker", "Ferme", "grpcs:// or grpc+unix:// URI", "internal when [Ferme] is present", "Address of the Ferme server the worker connects to."),
         new("Worker", "TokenFile", "file path", "internal when [Ferme] is present", "File containing a worker-scoped bearer token."),
         new("Worker", "Name", "worker identifier", "machine hostname", "Worker name advertised to the Ferme scheduler."),
         new("Worker", "Slots", "Auto or integer 1..1024", "Auto", "Maximum concurrent actions executed by the worker."),
-        new("Worker.MicroVM", "Memory", "size (unsuffixed = MiB; 256M..1048576M)", "2048M", "RAM allocated to each action MicroVM."),
+        new("Worker.MicroVM", "Memory", "size (unsuffixed = bytes; 256M..1048576M)", "2048M", "RAM allocated to each action MicroVM."),
         new("Worker.MicroVM", "CPUs", "integer 1..256", "1", "vCPUs allocated to each action MicroVM."),
         new("Worker.Storage", "Directory", "directory path", "$TAZEL_HOME/FermeWorker", "Directory for worker input cache and scratch action trees."),
-        new("Worker.Storage", "MaxSize", "size (unsuffixed = MiB; B, K, M, G, T)", "10G", "Maximum size of the worker input cache."),
-        new("Worker.Storage", "MinFree", "size (unsuffixed = MiB; B, K, M, G, T)", "1G", "Minimum free disk space required to keep running actions."),
+        new("Worker.Storage", "MaxSize", "size (unsuffixed = bytes; B, K, M, G, T)", "10G", "Maximum size of the worker input cache."),
+        new("Worker.Storage", "MinFree", "size (unsuffixed = bytes; B, K, M, G, T)", "1G", "Minimum free disk space required to keep running actions."),
         new("Worker.Properties", "<Key>", "string (no commas)", "OSFamily=linux, ISA=x86-64", "Custom REAPI platform properties advertised by the worker."),
     ];
 
@@ -113,6 +113,17 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         _ => DeleteFerme(command.Target!, command.ExplicitFile),
     };
 
+    private static HashSet<string>? LoadUserShellKeys()
+    {
+        if (TryUserSettingsPath() is not { } userPath || !File.Exists(userPath))
+        {
+            return null;
+        }
+
+        var userParsed = TazelSettingsFile.Parse(File.ReadAllText(userPath), userPath, isUserLayer: true, validateCrossConstraints: false);
+        return new HashSet<string>(userParsed.Settings.ShellOutputs.Select(s => s.Name), StringComparer.Ordinal);
+    }
+
     private string Shown(string file) => ConfigurationCommands.ShownFrom(workingDirectory, file);
 
     private int ValidateTazel(string? explicitFile, LayerKind? scope)
@@ -127,13 +138,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
 
             var userPath = TryUserSettingsPath();
             var isUser = userPath is not null && string.Equals(full, Path.GetFullPath(userPath), StringComparison.OrdinalIgnoreCase);
-            IReadOnlySet<string>? userShellKeys = null;
-            if (!isUser && userPath is not null && File.Exists(userPath))
-            {
-                var userParsed = TazelSettingsFile.Parse(File.ReadAllText(userPath), userPath, isUserLayer: true, validateCrossConstraints: false);
-                userShellKeys = new HashSet<string>(userParsed.Settings.ShellOutputs.Select(s => s.Name), StringComparer.Ordinal);
-            }
-
+            var userShellKeys = isUser ? null : LoadUserShellKeys();
             TazelSettingsFile.Parse(File.ReadAllText(full), full, isUserLayer: isUser, knownShellOutputNames: userShellKeys);
             reporter.Plain($"valid: {Shown(full)}");
             return 0;
@@ -171,13 +176,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         {
             var layer = layers[0];
             var isUser = layer.Kind == LayerKind.User;
-            IReadOnlySet<string>? userShellKeys = null;
-            if (!isUser && TryUserSettingsPath() is { } up && File.Exists(up))
-            {
-                var userParsed = TazelSettingsFile.Parse(File.ReadAllText(up), up, isUserLayer: true, validateCrossConstraints: false);
-                userShellKeys = new HashSet<string>(userParsed.Settings.ShellOutputs.Select(s => s.Name), StringComparer.Ordinal);
-            }
-
+            var userShellKeys = isUser ? null : LoadUserShellKeys();
             TazelSettingsFile.Parse(File.ReadAllText(layer.File), layer.File, isUserLayer: isUser, knownShellOutputNames: userShellKeys);
             reporter.Plain($"valid: {Shown(layer.File)} ({layer.Description})");
         }
@@ -239,7 +238,8 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
                 return 0;
             }
 
-            layered = TazelSettingsFile.MergeLayers([new Layer(only, file)]);
+            var userShellKeys = only == LayerKind.User ? null : LoadUserShellKeys();
+            layered = TazelSettingsFile.MergeLayers([new Layer(only, file)], userShellKeys);
         }
         else
         {
@@ -720,7 +720,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
 
     private static void RejectReparsePoints(string canonicalPath)
     {
-        if (File.Exists(canonicalPath) && File.GetAttributes(canonicalPath).HasFlag(FileAttributes.ReparsePoint))
+        if (File.Exists(canonicalPath) && new FileInfo(canonicalPath).LinkTarget is not null)
         {
             throw new IOException($"refusing to write through symbolic link or reparse point '{canonicalPath}'");
         }
@@ -736,7 +736,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
 
             if (!IsMacSystemRootLink(current) &&
                 Directory.Exists(current) &&
-                File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+                new DirectoryInfo(current).LinkTarget is not null)
             {
                 throw new IOException($"refusing to write under symbolic link or reparse point directory '{current}'");
             }

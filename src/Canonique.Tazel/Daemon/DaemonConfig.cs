@@ -177,7 +177,7 @@ internal sealed record DaemonConfig(
             : DefaultIdleMinutes;
     }
 
-    /// <summary>Parses <c>TAZEL_DAEMON_MAX_HEAP</c> (unsuffixed = MiB; <c>B</c>, <c>K</c>, <c>M</c>, <c>G</c>, <c>T</c>).</summary>
+    /// <summary>Parses <c>TAZEL_DAEMON_MAX_HEAP</c> (unsuffixed = bytes; <c>B</c>, <c>K</c>, <c>M</c>, <c>G</c>, <c>T</c>).</summary>
     public static long ParseHeapSize(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -186,7 +186,7 @@ internal sealed record DaemonConfig(
         }
 
         var text = value.Trim().ToLowerInvariant();
-        long scale = 1024L * 1024;
+        long scale = 1L;
         if (text.EndsWith('t'))
         {
             scale = 1024L * 1024 * 1024 * 1024;

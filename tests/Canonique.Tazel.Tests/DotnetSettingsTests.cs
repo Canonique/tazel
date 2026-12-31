@@ -38,7 +38,7 @@ public sealed class DotnetSettingsTests
     }
 
     [Theory]
-    [InlineData("512")]
+    [InlineData("536870912")]
     [InlineData("536870912B")]
     [InlineData("524288K")]
     [InlineData("512M")]

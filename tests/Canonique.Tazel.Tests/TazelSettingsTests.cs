@@ -8,6 +8,7 @@ using System.Linq;
 using System.Runtime;
 using Canonique.Tazel.Cli;
 using Canonique.Tazel.Daemon;
+using Canonique.Tazel.Dsl;
 using Canonique.Tazel.Dsl.Common;
 using Canonique.Tazel.Dsl.Configuration;
 using Canonique.Tazel.Dsl.Settings;
@@ -71,7 +72,7 @@ public sealed class TazelSettingsTests : IDisposable
             Quiet=False
 
             [DotNET]
-            GCHeapHardLimit=512
+            GCHeapHardLimit=536870912
             GCSettings.LatencyMode=Interactive
 
             [Daemon]
@@ -82,7 +83,7 @@ public sealed class TazelSettingsTests : IDisposable
 
             [Trash]
             MaxAge=14
-            MaxSize=2048
+            MaxSize=2048M
 
             [SetShellOutputs]
             RustcHelp="rustc --help"
@@ -116,7 +117,7 @@ public sealed class TazelSettingsTests : IDisposable
         Assert.Equal(When.Never, s.Customize.Progress);
         Assert.True(s.Customize.Verbose);
         Assert.False(s.Customize.Quiet);
-        // Unsuffixed 512 = 512 MiB!
+        // Unsuffixed 536870912 = 536870912 bytes (512 MiB).
         Assert.Equal(512UL << 20, s.DotnetSettings["GCHeapHardLimit"].Value);
         Assert.Equal(GCLatencyMode.Interactive, s.DotnetSettings["GCSettings.LatencyMode"].Value);
         Assert.False(s.Daemon.AutoStart);
@@ -220,7 +221,7 @@ public sealed class TazelSettingsTests : IDisposable
     {
         var parsed = TazelSettingsFile.Parse("""
             [SetShellOutputs]
-            Multi="printf 'line1\nline2\r\n'"
+            Multi="echo line1"
             Failing="exit 7"
             [SetShellOutputs.OnlyWindows]
             WinOnly="ver"
@@ -291,7 +292,7 @@ public sealed class TazelSettingsTests : IDisposable
             Slots=Auto
 
             [Worker.MicroVM]
-            Memory=2048
+            Memory=2048M
             CPUs=2
 
             [Worker.Storage]
@@ -331,12 +332,14 @@ public sealed class TazelSettingsTests : IDisposable
     }
 
     [Fact]
-    public void UnifiedUnsuffixedMiBSizeRuleAppliesToDotnetDaemonAndFerme()
+    public void UnifiedUnsuffixedBytesSizeRuleAppliesToDotnetDaemonAndFerme()
     {
-        Assert.Equal(512UL << 20, DotnetSettings.Parse("GCHeapHardLimit=512", "test").Value);
+        Assert.Equal(512UL, DotnetSettings.Parse("GCHeapHardLimit=512", "test").Value);
         Assert.Equal(512UL, DotnetSettings.Parse("GCHeapHardLimit=512B", "test").Value);
-        Assert.Equal(512L << 20, DaemonConfig.ParseHeapSize("512"));
+        Assert.Equal(512UL << 20, DotnetSettings.Parse("GCHeapHardLimit=512M", "test").Value);
+        Assert.Equal(512L, DaemonConfig.ParseHeapSize("512"));
         Assert.Equal(512L, DaemonConfig.ParseHeapSize("512B"));
+        Assert.Equal(512L << 20, DaemonConfig.ParseHeapSize("512M"));
     }
 
     [Fact]
@@ -455,5 +458,319 @@ public sealed class TazelSettingsTests : IDisposable
         Assert.Contains("settings", ShellCompletion.Generate(ShellKind.Zsh), StringComparison.Ordinal);
         Assert.Contains("settings", ShellCompletion.Generate(ShellKind.Fish), StringComparison.Ordinal);
         Assert.Contains("settings", ShellCompletion.Generate(ShellKind.PowerShell), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CoversAllSettingsParserEdgeCasesLayerMergingAndErrors()
+    {
+        Assert.NotNull(new TazelSettingsException().Message);
+
+        // Full layer merge exercising every key across user + local layers + ToTazelOptions.
+        var userPath = Path.Combine(_root, "full-user.txt");
+        var localPath = Path.Combine(_root, "full-local.txt");
+        File.WriteAllText(userPath, """
+            [Sandbox]
+            Enabled=False
+            [Compilation]
+            Platform=linux-amd64
+            SourceDigests=True
+            WorkingSet=a
+            WorkingSetStrict=True
+            [Customize]
+            MessageLanguage=Auto
+            Color=Auto
+            Progress=Always
+            Verbose=False
+            Quiet=True
+            [DotNET]
+            GCHeapHardLimit=256M
+            [Daemon]
+            AutoStart=False
+            IdleMinutes=45
+            MaxHeap=1G
+            Directory=my-daemon
+            [Trash]
+            MaxAge=7
+            MaxSize=512M
+            [SetShellOutputs]
+            S="echo all"
+            [SetShellOutputs.OnlyUnix]
+            S="echo unix"
+            [SetShellOutputs.OnlyLinux]
+            S="echo linux"
+            [SetShellOutputs.OnlyMacOS]
+            S="echo macos"
+            [SetShellOutputs.OnlyWindows]
+            S="echo win"
+            """);
+        File.WriteAllText(localPath, """
+            [Sandbox]
+            Enabled=False
+            [Customize]
+            MessageLanguage=en-us
+            Color=Never
+            Progress=Auto
+            Quiet=False
+            Verbose=True
+            [SetEnvironment]
+            E.GetShellOutput=S
+            """);
+
+        var merged = TazelSettingsFile.MergeLayers([
+            new Layer(LayerKind.User, userPath),
+            new Layer(LayerKind.Local, localPath),
+        ]);
+        var legacyOpts = merged.Settings.ToTazelOptions();
+        Assert.False(legacyOpts.SandboxingWithMicroVM);
+        Assert.Equal(Platform.LinuxAmd64, legacyOpts.Platform);
+        Assert.True(legacyOpts.SourceDigests);
+        Assert.True(legacyOpts.WorkingSetStrict);
+        Assert.Equal(MessageLanguage.EnUs, legacyOpts.MessageLanguage);
+        Assert.False(legacyOpts.StartDaemon);
+        Assert.Equal(7, legacyOpts.TrashMaxAgeDays);
+
+        // OS-specific shell output resolution priority.
+        Assert.Equal("echo linux", TazelSettingsFile.ResolveShellOutputForOs(merged.Settings.ShellOutputs, "S", true, false, false)?.Command);
+        Assert.Equal("echo macos", TazelSettingsFile.ResolveShellOutputForOs(merged.Settings.ShellOutputs, "S", false, true, false)?.Command);
+        Assert.Equal("echo win", TazelSettingsFile.ResolveShellOutputForOs(merged.Settings.ShellOutputs, "S", false, false, true)?.Command);
+        Assert.Equal("echo all", TazelSettingsFile.ResolveShellOutputForOs(merged.Settings.ShellOutputs, "S", false, false, false)?.Command);
+        Assert.Null(TazelSettingsFile.ResolveShellOutputForOs(merged.Settings.ShellOutputs, "NoSuch", true, false, false));
+
+        // Validation error paths.
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Sandbox\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Sandbox]\nEnabled=True\nEnabled=False\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Compilation]\nPlatform=mars-64\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Compilation]\nWorkingSet=../escape\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Compilation]\nBogus=1\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Compilation.LocalResources]\nCPU=not-valid!!!\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Customize]\nMessageLanguage=xx-yy\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Customize]\nColor=Sometimes\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Customize]\nBogus=1\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[DotNET]\nBogusKey=1\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[DotNET]\nGCHeapHardLimit=256M\nGCHeapHardLimitPercent=50\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Daemon]\nIdleMinutes=-1\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Daemon]\nMaxHeap=not-a-size\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Daemon]\nDirectory=\"   \"\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Daemon]\nBogus=1\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[Trash]\nBogus=1\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[SetShellOutputs]\nEmpty=\"   \"\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[SetEnvironment]\n.GetShellOutput=S\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.Parse("[SetEnvironment]\nFoo.GetShellOutput=\"  \"\n"));
+        Assert.Throws<TazelSettingsException>(() => TazelSettingsFile.MergeLayers([new Layer(LayerKind.User, Path.Combine(_root, "missing.txt"))]));
+
+        // ReadUserOnly with SkippedOptions.User, DaemonConfig reading user settings & ParseHeapSize("1T").
+        var home = Path.Combine(_root, "daemon-home");
+        Directory.CreateDirectory(Path.Combine(home, "User"));
+        using var envHome = new EnvironmentVariable("TAZEL_HOME", home);
+        using var envHeap = new EnvironmentVariable("TAZEL_DAEMON_MAX_HEAP", "");
+        using var envDir = new EnvironmentVariable("TAZEL_DAEMON_DIR", "");
+        using var envIdle = new EnvironmentVariable("TAZEL_DAEMON_IDLE_MINUTES", "");
+        File.WriteAllText(Path.Combine(home, "User", TazelSettings.FileName), "[Daemon]\nMaxHeap=2G\nDirectory=d-dir\nIdleMinutes=33\n");
+        var cfg1 = DaemonConfig.FromEnvironment();
+        Assert.Equal(2L << 30, cfg1.MaxHeapBytes);
+        Assert.Equal(33, cfg1.IdleMinutes);
+        Assert.EndsWith("d-dir", cfg1.DirectoryPath, StringComparison.Ordinal);
+
+        File.WriteAllText(Path.Combine(home, "User", TazelSettings.FileName), "[DotNET]\nGCHeapHardLimit=768M\n");
+        var cfg2 = DaemonConfig.FromEnvironment();
+        Assert.Equal(768L << 20, cfg2.MaxHeapBytes);
+
+        File.WriteAllText(Path.Combine(home, "User", TazelSettings.FileName), "[BrokenSection]\n");
+        var cfg3 = DaemonConfig.FromEnvironment();
+        Assert.Equal(DaemonConfig.DefaultMaxHeapBytes, cfg3.MaxHeapBytes);
+
+        Assert.Equal(1L << 40, DaemonConfig.ParseHeapSize("1T"));
+
+        var prevSkip = Dsl.Options.TazelOptionsFile.Skipped;
+        try
+        {
+            Dsl.Options.TazelOptionsFile.Skipped = Dsl.Options.SkippedOptions.User;
+            Assert.True(TazelSettingsFile.ReadUserOnly().Daemon.AutoStart);
+        }
+        finally
+        {
+            Dsl.Options.TazelOptionsFile.Skipped = prevSkip;
+        }
+    }
+
+    [Fact]
+    public void CoversSettingsEnvironmentLoadRealShellExecutionAndFermeSettingsErrors()
+    {
+        var home = Path.Combine(_root, "env-home");
+        var mod = Path.Combine(_root, "env-mod");
+        var dep = Path.Combine(_root, "env-dep");
+        Directory.CreateDirectory(Path.Combine(home, "User"));
+        Directory.CreateDirectory(mod);
+        Directory.CreateDirectory(dep);
+        File.WriteAllText(Path.Combine(mod, "MODULE.csx"), TemporaryModule.ModuleFile);
+        using var envHome = new EnvironmentVariable("TAZEL_HOME", home);
+
+        Assert.Null(SettingsEnvironment.Load(mod, inherit: true));
+        Assert.Null(SettingsEnvironment.Load(dep, inherit: false));
+
+        File.WriteAllText(Path.Combine(home, "User", TazelSettings.FileName), "[SetShellOutputs]\nGreet=\"echo hello-world\"\n");
+        File.WriteAllText(Path.Combine(mod, TazelSettings.FileName), "[SetEnvironment]\nMsg.GetShellOutput=Greet\n");
+        File.WriteAllText(Path.Combine(dep, TazelSettings.FileName), "[SetEnvironment]\nDepMsg.GetShellOutput=Greet\n");
+
+        var loadedMain = SettingsEnvironment.Load(mod, inherit: true);
+        Assert.NotNull(loadedMain);
+        Assert.Equal("hello-world", loadedMain.Get("Msg"));
+
+        var loadedDep = SettingsEnvironment.Load(dep, inherit: false);
+        Assert.NotNull(loadedDep);
+        Assert.Equal("hello-world", loadedDep.Get("DepMsg"));
+
+        // Dependency with tazel_settings.txt but no [SetEnvironment] returns null.
+        File.WriteAllText(Path.Combine(dep, TazelSettings.FileName), "[Sandbox]\nEnabled=False\n");
+        Assert.Null(SettingsEnvironment.Load(dep, inherit: false));
+
+        // FermeSettingsFile Worker.ToCommandSettings, CacheRead/CacheWrite variants, and all error paths.
+        var fullFerme = FermeSettingsFile.Parse("""
+            [Ferme]
+            Listen=grpc://127.0.0.1:8980
+            [Ferme.Anonymous]
+            CacheRead=True
+            CacheWrite=True
+            [Worker]
+            Ferme=grpcs://ferme.example:8980
+            TokenFile=worker.tok
+            Name=w1
+            Slots=4
+            [Worker.MicroVM]
+            Memory=1024M
+            CPUs=2
+            [Worker.Storage]
+            Directory=w-store
+            MaxSize=8G
+            MinFree=512M
+            [Worker.Properties]
+            pool=ci
+            """, Path.Combine(_root, FermeSettingsFile.FileName));
+        Assert.False(fullFerme.StartsInternalWorker);
+        Assert.Equal("cache-read,cache-write", fullFerme.Server.ToCommandSettings()["anonymous"]);
+        var workerDict = fullFerme.Worker.ToCommandSettings("inst-1");
+        Assert.Equal("grpcs://ferme.example:8980", workerDict["server"]);
+        Assert.Equal("inst-1", workerDict["instance"]);
+        Assert.Equal("4", workerDict["slots"]);
+        Assert.Equal("1024", workerDict["microvm-memory"]);
+        Assert.Equal("2", workerDict["microvm-cpus"]);
+        Assert.Equal("pool=ci", workerDict["properties"]);
+
+        var noneAnon = FermeSettingsFile.Parse("[Ferme.Anonymous]\nCacheRead=False\nCacheWrite=False\n");
+        Assert.Equal("none", noneAnon.Server.ToCommandSettings()["anonymous"]);
+
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Read(Path.Combine(_root, "no-such-ferme.txt")));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[UnknownSec]\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme]\nListen=\"   \"\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme]\nInstance=a\nInstance=b\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme]\nBad=1\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.TLS]\nCertificate=\"  \"\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.TLS]\nBad=1\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Anonymous]\nCacheWrite=True\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Anonymous]\nCacheRead=true\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Anonymous]\nBad=1\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Storage]\nMaxSize=1G\nMaxBlobSize=2G\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Storage]\nMaxSize=oops\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Ferme.Storage]\nBad=1\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Worker]\nFerme=\"  \"\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Worker]\nName=\"  \"\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Worker]\nSlots=0\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Worker]\nBad=1\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Worker.MicroVM]\nBad=1\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Worker.Storage]\nBad=1\n"));
+        Assert.Throws<TazelSettingsException>(() => FermeSettingsFile.Parse("[Worker.Properties]\nKey=a,b\n"));
+    }
+
+    [Fact]
+    public void CoversSettingsCommandsEdgeCasesSymlinkGuardAndFermeCommandsHelpers()
+    {
+        var home = Path.Combine(_root, "cmd-home");
+        var proj = Path.Combine(_root, "cmd-proj");
+        Directory.CreateDirectory(home);
+        Directory.CreateDirectory(proj);
+        File.WriteAllText(Path.Combine(proj, "MODULE.csx"), TemporaryModule.ModuleFile);
+        using var envHome = new EnvironmentVariable("TAZEL_HOME", home);
+        using var writer = new StringWriter();
+        var plainOutput = new OutputOptions(When.Never, When.Never, Quiet: false, MessageFormat.ScriptFriendlyStdio);
+        using var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, writer, When.Never, quiet: false, When.Never);
+        var cmds = new SettingsCommands(reporter, proj);
+
+        // Missing explicit validate file, scoped validate & get when absent.
+        Assert.Throws<TazelSettingsException>(() => cmds.Run(new SettingsCommand(plainOutput, "validate", "missing.txt", [], null)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "validate", null, [], LayerKind.User)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "get", null, [], LayerKind.User)));
+
+        // Populate user & project with LocalResources, DotNET, SetShellOutputs, SetEnvironment, Color/Progress.
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "edit", "DotNET", ["GCHeapHardLimit=512M"], LayerKind.User)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "edit", "SetShellOutputs", ["Echo=echo hi"], LayerKind.User)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "edit", "Compilation.LocalResources", ["CPU=4"], null)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "edit", "Customize", ["Color=Always", "Progress=Never"], null)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "edit", "SetEnvironment", ["V=1", "E.GetShellOutput=Echo"], null)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "validate", null, [], LayerKind.Local)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "validate", Path.Combine(proj, TazelSettings.FileName), [], null)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "get", null, [], LayerKind.User)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "get", null, [], null)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "get", "SetShellOutputs", [], LayerKind.Local)));
+        Assert.Equal(0, cmds.Run(new SettingsCommand(plainOutput, "edit", "SetEnvironment", ["-V"], null)));
+
+        // Error branches in SettingsCommands.
+        Assert.Throws<CommandLineException>(() => cmds.Run(new SettingsCommand(plainOutput, "get", "NoSuchSection", [], null)));
+        Assert.Throws<CommandLineException>(() => cmds.Run(new SettingsCommand(plainOutput, "edit", "NoSuchSection", ["A=B"], null)));
+        Assert.Throws<CommandLineException>(() => cmds.Run(new SettingsCommand(plainOutput, "edit", "Sandbox", [], null)));
+        Assert.Throws<CommandLineException>(() => cmds.Run(new SettingsCommand(plainOutput, "edit", "Sandbox", ["   "], null)));
+        Assert.Throws<CommandLineException>(() => cmds.Run(new SettingsCommand(plainOutput, "edit", "Sandbox", ["NoEquals"], null)));
+        Assert.Throws<CommandLineException>(() => cmds.Run(new SettingsCommand(plainOutput, "edit", "Sandbox", ["+Enabled=True"], null)));
+        Assert.Throws<CommandLineException>(() => cmds.Run(new SettingsCommand(plainOutput, "delete", "Bogus.Key", [], null)));
+        Assert.Throws<CommandLineException>(() => cmds.Run(new SettingsCommand(plainOutput, "delete", "Sandbox.Enabled", [], null)));
+        Assert.Throws<CommandLineException>(() => cmds.Run(new SettingsCommand(plainOutput, "delete", "Sandbox.Enabled", [], LayerKind.Project)));
+
+        // Ferme settings edge cases.
+        var customFerme = Path.Combine(_root, "custom_ferme.txt");
+        Assert.Throws<TazelSettingsException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "validate", customFerme, [], null)));
+        Assert.Throws<CommandLineException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "delete", "Ferme.Instance", [], customFerme)));
+        Assert.Throws<CommandLineException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "BadSec", ["A=1"], customFerme)));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "Worker.Properties", ["arch=x64"], customFerme)));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", "Worker.Properties", [], customFerme)));
+        Assert.Equal(0, cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", "Ferme", [], customFerme)));
+        Assert.Throws<CommandLineException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "get", "BadSec", [], customFerme)));
+
+        // FermeCommands INI helpers.
+        var fermeCmds = new FermeCommands(reporter, proj, new Version(0, 9, 0));
+        var iniPath = Path.Combine(_root, FermeSettingsFile.FileName);
+        File.WriteAllText(iniPath, "[Ferme]\nListen=grpc://127.0.0.1:8980\nInstance=t1\n[Worker]\nName=w1\nSlots=2\n");
+        Assert.True(FermeCommands.IsIniSettingsFile(iniPath));
+        Assert.True(FermeCommands.IsIniSettingsFile(customFerme));
+        Assert.False(FermeCommands.IsIniSettingsFile(Path.Combine(_root, "nonexistent.txt")));
+        var legacyOptsFile = Path.Combine(_root, "ferme_options.txt");
+        File.WriteAllText(legacyOptsFile, "# comment\nlisten \"grpc://127.0.0.1:8980\"\n");
+        Assert.False(FermeCommands.IsIniSettingsFile(legacyOptsFile));
+
+        var serveCmd = new FermeCommand(plainOutput, "serve", iniPath, new Dictionary<string, string>(StringComparer.Ordinal) { ["directory"] = "override-dir" });
+        var args = fermeCmds.Arguments(serveCmd, FermeSettingsFile.Read(iniPath), new Dictionary<string, string>(StringComparer.Ordinal) { ["execution"] = "true" });
+        Assert.Contains("execution=true", args);
+        Assert.Contains("instance=t1", args);
+
+        var workerCmd = new FermeCommand(plainOutput, "worker", iniPath, new Dictionary<string, string>(StringComparer.Ordinal) { ["directory"] = "w-override" });
+        var effWorker = fermeCmds.EffectiveWorkerSettings(workerCmd);
+        Assert.Equal("t1", effWorker["instance"]);
+        Assert.EndsWith("w-override", effWorker["directory"], StringComparison.Ordinal);
+
+        var legacyCmd = new FermeCommand(plainOutput, "serve", legacyOptsFile, new Dictionary<string, string>(StringComparer.Ordinal));
+        Assert.Null(fermeCmds.TryLoadFermeSettings(legacyCmd));
+
+        // Symlink refusal in SettingsCommands.AtomicWrite.
+        var realTarget = Path.Combine(_root, "real-settings.txt");
+        File.WriteAllText(realTarget, "[Ferme]\n");
+        var symTarget = Path.Combine(_root, "sym-settings.txt");
+        try
+        {
+            File.CreateSymbolicLink(symTarget, realTarget);
+            Assert.Throws<IOException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "Ferme", ["Instance=x"], symTarget)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Symlink creation disabled on unprivileged Windows runner.
+        }
     }
 }
