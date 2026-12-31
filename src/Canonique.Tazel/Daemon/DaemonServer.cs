@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -20,6 +21,8 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
 
     internal string? ActiveCommand { get; set; }
 
+    internal Func<Socket, bool> PeerCheck { get; set; } = DaemonPeerCredentials.IsSameUser;
+
     /// <inheritdoc/>
     public void Dispose() => _turn.Dispose();
 
@@ -27,15 +30,15 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks", Justification = "monitor is awaited in finally before stop is disposed.")]
     public async Task<int> RunAsync(CancellationToken cancel)
     {
+        RejectReparsePointPath(config.DirectoryPath);
         config.EnsureDirectory();
+        RejectReparsePointPath(config.SocketPath);
+
         DeleteIfExists(config.SocketPath);
 
         using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         listener.Bind(new UnixDomainSocketEndPoint(config.SocketPath));
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(config.SocketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
+        DaemonPeerCredentials.RestrictToCurrentUser(config.SocketPath);
 
         listener.Listen(16);
         WriteMetadata();
@@ -116,6 +119,11 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
         {
             try
             {
+                if (!PeerCheck(client))
+                {
+                    return;
+                }
+
                 using var clientTimeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 clientTimeout.CancelAfter(ClientTimeout);
                 var cancel = clientTimeout.Token;
@@ -206,11 +214,46 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
             config.MaxHeapBytes);
         var json = JsonSerializer.Serialize(meta, MetadataJsonOptions);
         File.WriteAllText(config.MetadataPath, json);
-        if (!OperatingSystem.IsWindows())
+        DaemonPeerCredentials.RestrictToCurrentUser(config.MetadataPath);
+    }
+
+    /// <summary>
+    /// Rejects any existing path component (leaf or ancestor) that is a symbolic link or directory junction,
+    /// so intermediate links cannot redirect daemon directory creation or socket binding.
+    /// Uses <see cref="FileSystemInfo.LinkTarget"/> rather than raw <see cref="FileAttributes.ReparsePoint"/>
+    /// because Windows <c>AF_UNIX</c> socket files are themselves NTFS reparse points (<c>IO_REPARSE_TAG_AF_UNIX</c>).
+    /// </summary>
+    internal static void RejectReparsePointPath(string path)
+    {
+        var current = Path.GetFullPath(path);
+        while (!string.IsNullOrEmpty(current))
         {
-            File.SetUnixFileMode(config.MetadataPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var parent = Path.GetDirectoryName(current);
+            if (parent is null)
+            {
+                break;
+            }
+
+            if (!IsMacSystemRootLink(current) && IsSymbolicLinkOrJunction(current))
+            {
+                throw new IOException($"refusing to use daemon path '{path}' because '{current}' is a symbolic link");
+            }
+
+            current = parent;
         }
     }
+
+    private static bool IsSymbolicLinkOrJunction(string path) =>
+        Directory.Exists(path)
+            ? new DirectoryInfo(path).LinkTarget is not null
+            : File.Exists(path) && new FileInfo(path).LinkTarget is not null;
+
+    [ExcludeFromCodeCoverage(Justification = "macOS system root firmlinks (/tmp, /var, /etc -> /private/*).")]
+    private static bool IsMacSystemRootLink(string path) =>
+        OperatingSystem.IsMacOS() &&
+        (string.Equals(path, "/tmp", StringComparison.Ordinal) ||
+         string.Equals(path, "/var", StringComparison.Ordinal) ||
+         string.Equals(path, "/etc", StringComparison.Ordinal));
 
     private static void DeleteIfExists(string path)
     {

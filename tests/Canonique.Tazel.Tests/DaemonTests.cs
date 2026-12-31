@@ -88,6 +88,12 @@ public sealed class DaemonTests
                 status = await DaemonClient.TryStatusAsync(config, cts.Token);
                 if (status is null)
                 {
+                    if (runTask.IsCompleted)
+                    {
+                        // Its own error says more than that there is no daemon.
+                        await runTask;
+                    }
+
                     await Task.Delay(25, cts.Token);
                 }
             }
@@ -248,7 +254,7 @@ public sealed class DaemonTests
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            DeleteDirectoryWithRetry(dir);
         }
     }
 
@@ -290,7 +296,117 @@ public sealed class DaemonTests
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            DeleteDirectoryWithRetry(dir);
+        }
+    }
+
+    private static void DeleteDirectoryWithRetry(string path)
+    {
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, recursive: true);
+                }
+
+                return;
+            }
+            catch (IOException) when (attempt < 19)
+            {
+                Thread.Sleep(50);
+            }
+        }
+    }
+
+    [Fact]
+    public void DaemonSecurityAndProtocolHelpersWork()
+    {
+        Assert.True(DaemonServer.IsQueryCommand(["query", "//..."]));
+        Assert.True(DaemonServer.IsQueryCommand(["--color", "never", "query", "//..."]));
+        Assert.True(DaemonServer.IsQueryCommand(["--color=never", "--progress:never", "--quiet", "query", "//..."]));
+        Assert.False(DaemonServer.IsQueryCommand(["build", "//pkg:query"]));
+        Assert.False(DaemonServer.IsQueryCommand(["--", "query"]));
+        Assert.False(DaemonServer.IsQueryCommand([]));
+
+        Assert.False(string.IsNullOrWhiteSpace(DaemonPeerCredentials.CurrentUserTag()));
+        Assert.Equal("user", DaemonPeerCredentials.SanitizeUserTag(null));
+        Assert.Equal("user", DaemonPeerCredentials.SanitizeUserTag("   "));
+        Assert.Equal("alice_01-bob_c", DaemonPeerCredentials.SanitizeUserTag("alice_01-bob c"));
+        Assert.True(DaemonPeerCredentials.IsUidMatch(0, 1000, 1000));
+        Assert.False(DaemonPeerCredentials.IsUidMatch(0, 1000, 2000));
+        Assert.False(DaemonPeerCredentials.IsUidMatch(-1, 1000, 1000));
+
+        Assert.True(DaemonPeerCredentials.TryParseWindowsPeerPid([0x39, 0x05, 0x00, 0x00], out var pid));
+        Assert.Equal(1337u, pid);
+        Assert.False(DaemonPeerCredentials.TryParseWindowsPeerPid([0, 0, 0, 0], out _));
+        Assert.False(DaemonPeerCredentials.TryParseWindowsPeerPid([1, 2], out _));
+
+        // Idempotent outside an active daemon command.
+        DaemonServer.NotifyAccepted();
+
+        var fallbackDir = DaemonConfig.ResolveDirectory(null, null, "");
+        Assert.Contains($"tazel-daemon-{DaemonPeerCredentials.CurrentUserTag()}", fallbackDir, StringComparison.Ordinal);
+
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows())
+        {
+            using var unconnected = new System.Net.Sockets.Socket(
+                System.Net.Sockets.AddressFamily.Unix,
+                System.Net.Sockets.SocketType.Stream,
+                System.Net.Sockets.ProtocolType.Unspecified);
+            Assert.False(DaemonPeerCredentials.IsSameUser(unconnected));
+        }
+    }
+
+    [Fact]
+    public async Task AConnectionOfThisProcessIsOfTheSameUser()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"tz-p-{Guid.NewGuid():N}"[..16]);
+        try
+        {
+            using var listener = new System.Net.Sockets.Socket(
+                System.Net.Sockets.AddressFamily.Unix,
+                System.Net.Sockets.SocketType.Stream,
+                System.Net.Sockets.ProtocolType.Unspecified);
+            listener.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(path));
+            listener.Listen(1);
+            using var client = new System.Net.Sockets.Socket(
+                System.Net.Sockets.AddressFamily.Unix,
+                System.Net.Sockets.SocketType.Stream,
+                System.Net.Sockets.ProtocolType.Unspecified);
+            await client.ConnectAsync(new System.Net.Sockets.UnixDomainSocketEndPoint(path), cancel);
+            using var accepted = await listener.AcceptAsync(cancel);
+            Assert.True(DaemonPeerCredentials.IsSameUser(accepted));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WhatIsRestrictedToTheUserIsStillReadByTheUser()
+    {
+        var directory = Directory.CreateTempSubdirectory("tz-acl-").FullName;
+        try
+        {
+            DaemonPeerCredentials.RestrictToCurrentUser(directory, isDirectory: true);
+            var file = Path.Combine(directory, "record");
+            File.WriteAllText(file, "inherited");
+            Assert.True(File.Exists(file));
+            Assert.Equal("inherited", File.ReadAllText(file));
+
+            DaemonPeerCredentials.RestrictToCurrentUser(file);
+            Assert.True(File.Exists(file));
+            File.WriteAllText(file, "its own");
+            Assert.Equal("its own", File.ReadAllText(file));
+            Assert.Equal([file], Directory.GetFiles(directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
         }
     }
 }
