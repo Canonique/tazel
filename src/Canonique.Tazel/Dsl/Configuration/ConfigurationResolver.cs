@@ -11,6 +11,7 @@ using Canonique.Tazel.Dsl.Custom.Lexer;
 using Canonique.Tazel.Output;
 
 namespace Canonique.Tazel.Dsl.Configuration;
+using Canonique.Tazel.Runtime;
 
 /// <summary>The kind of a text file, which names its Include directory: Options, Custom or Envs.</summary>
 public enum ConfigurationFamily
@@ -40,7 +41,7 @@ public sealed record ConfigurationContext(SystemFacts Host, SystemFacts? Target,
     /// <summary>This machine and the environment of this process, with no platform chosen yet.</summary>
     public static ConfigurationContext ForThisMachine()
     {
-        var environment = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var environment = new Dictionary<string, string>(EnvironmentNames.Comparer);
         foreach (DictionaryEntry entry in System.Environment.GetEnvironmentVariables())
         {
             environment[(string)entry.Key] = entry.Value as string ?? "";

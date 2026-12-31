@@ -56,14 +56,11 @@ internal sealed record DaemonConfig(
             ParseHeapSize(Environment.GetEnvironmentVariable("TAZEL_DAEMON_MAX_HEAP")));
     }
 
-    /// <summary>Ensures the daemon directory exists with user-only (0700) permissions on Unix.</summary>
+    /// <summary>Ensures the daemon directory exists with user-only permissions (0700 on Unix, protected user-only DACL on Windows).</summary>
     public void EnsureDirectory()
     {
         Directory.CreateDirectory(DirectoryPath);
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(DirectoryPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
+        DaemonPeerCredentials.RestrictToCurrentUser(DirectoryPath, isDirectory: true);
     }
 
     /// <summary>
@@ -176,27 +173,30 @@ internal sealed record DaemonConfig(
         return DefaultMaxHeapBytes;
     }
 
-    private static string ResolveDirectory()
+    private static string ResolveDirectory() =>
+        ResolveDirectory(
+            Environment.GetEnvironmentVariable("TAZEL_DAEMON_DIR"),
+            Environment.GetEnvironmentVariable("TAZEL_HOME"),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+    internal static string ResolveDirectory(string? explicitDir, string? tazelHome, string? local)
     {
-        var explicitDir = Environment.GetEnvironmentVariable("TAZEL_DAEMON_DIR");
         if (!string.IsNullOrWhiteSpace(explicitDir))
         {
             return Path.GetFullPath(explicitDir.Trim());
         }
 
-        var tazelHome = Environment.GetEnvironmentVariable("TAZEL_HOME");
         if (!string.IsNullOrWhiteSpace(tazelHome))
         {
             return Path.Combine(Path.GetFullPath(tazelHome.Trim()), "Daemon");
         }
 
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (!string.IsNullOrWhiteSpace(local))
         {
             return Path.Combine(local, "Tazel", "Daemon");
         }
 
-        return Path.Combine(Path.GetTempPath(), "tazel-daemon");
+        return Path.Combine(Path.GetTempPath(), $"tazel-daemon-{DaemonPeerCredentials.CurrentUserTag()}");
     }
 
     private static string ResolveExecutable()
