@@ -9,8 +9,11 @@
  * DaemonRunRequest and DaemonFrames.
  */
 
-#define _DEFAULT_SOURCE
-#define _DARWIN_C_SOURCE
+#ifdef __APPLE__
+#    define _DARWIN_C_SOURCE
+#else
+#    define _DEFAULT_SOURCE
+#endif
 
 #include <errno.h>
 #include <limits.h>
@@ -747,6 +750,8 @@ TryDaemon(const char*  aIn_pProgram,
 
         (void) fcntl(descriptor, F_SETFD, FD_CLOEXEC);
 
+        int length = 0;
+
         if(connect(descriptor, (const struct sockaddr*) &address, sizeof(address)) != 0
            || !AppendRequest(&text, build, aIn_ppWords))
                 goto gotoClose;
@@ -758,7 +763,7 @@ TryDaemon(const char*  aIn_pProgram,
         action.sa_handler = SIG_IGN;
         (void) sigaction(SIGPIPE, &action, &brokenPipe);
 
-        int length = snprintf(line, sizeof(line), "run " TAZEL_CLIENT_VERSION " %zu\n", text.size);
+        length = snprintf(line, sizeof(line), "run " TAZEL_CLIENT_VERSION " %zu\n", text.size);
 
         if(WriteAll(descriptor, line, (size_t) length)
            && WriteAll(descriptor, text.pData, text.size))
@@ -824,7 +829,7 @@ SkipsUserSettings(char* const* aIn_ppWords)
 }
 
 /**
- * @brief Parses a Tazel size value (unsuffixed = MiB; B, K, M, G, T) into bytes.
+ * @brief Parses a Tazel size value (unsuffixed = bytes; B, K, M, G, T) into bytes.
  *
  * @param[in]  aIn_pText   The value text.
  * @param[out] aOut_pBytes Parsed byte count.
@@ -838,7 +843,7 @@ ParseSizeBytes(const char* aIn_pText, uint64_t* aOut_pBytes)
         if(length == 0U)
                 return (false);
 
-        uint64_t multiplier = 1024ULL * 1024ULL;
+        uint64_t multiplier = 1ULL;
         char     last       = aIn_pText[ length - 1U ];
 
         if(last == 'B' || last == 'b')
@@ -984,7 +989,7 @@ ApplyDotnetSetting(const char* aIn_pKey, const char* aIn_pValue)
 
                 if(ParseSizeBytes(aIn_pValue, &bytes))
                 {
-                        (void) snprintf(envName, sizeof(envName), "DOTNET_%s", aIn_pKey);
+                        (void) snprintf(envName, sizeof(envName), "DOTNET_%s", spByteKeys[ index ]);
                         (void) snprintf(hexValue,
                                         sizeof(hexValue),
                                         "%llX",
@@ -1005,7 +1010,10 @@ ApplyDotnetSetting(const char* aIn_pKey, const char* aIn_pValue)
 
                 if(pEnd != aIn_pValue && *pEnd == '\x00' && percent >= 1ULL && percent <= 100ULL)
                 {
-                        (void) snprintf(envName, sizeof(envName), "DOTNET_%s", aIn_pKey);
+                        (void) snprintf(envName,
+                                        sizeof(envName),
+                                        "DOTNET_%s",
+                                        spPercentKeys[ index ]);
                         (void) snprintf(hexValue, sizeof(hexValue), "%llX", percent);
                         (void) setenv(envName, hexValue, 0);
                 }
@@ -1027,7 +1035,7 @@ PreReadUserSettings(char* const* aIn_ppWords)
                 return;
 
         char userDir[ PATH_MAX ];
-        char path[ PATH_MAX ];
+        char path[ PATH_MAX + sizeof("/tazel_settings.txt") ];
 
         const char* pTazelHome = FindVariable("TAZEL_HOME");
         int         dirLength  = -1;
@@ -1132,18 +1140,33 @@ PreReadUserSettings(char* const* aIn_ppWords)
                         ApplyDotnetSetting(pCursor, value);
                 } else if(section == 2 && strcmp(pCursor, "Directory") == 0 && value[ 0 ] != '\x00')
                 {
-                        int written = value[ 0 ] == '/' ? snprintf(gsDaemonDirectory,
-                                                                   sizeof(gsDaemonDirectory),
-                                                                   "%s",
-                                                                   value)
-                                                        : snprintf(gsDaemonDirectory,
-                                                                   sizeof(gsDaemonDirectory),
-                                                                   "%s/%s",
-                                                                   userDir,
-                                                                   value);
+                        size_t valueLength = strlen(value);
 
-                        if(written <= 0 || (size_t) written >= sizeof(gsDaemonDirectory))
-                                gsDaemonDirectory[ 0 ] = '\x00';
+                        if(value[ 0 ] == '/')
+                        {
+                                if(valueLength < sizeof(gsDaemonDirectory))
+                                {
+                                        memcpy(gsDaemonDirectory, value, valueLength + 1U);
+                                } else
+                                {
+                                        gsDaemonDirectory[ 0 ] = '\x00';
+                                }
+                        } else
+                        {
+                                size_t userDirLength = (size_t) dirLength;
+
+                                if(userDirLength + 1U + valueLength < sizeof(gsDaemonDirectory))
+                                {
+                                        memcpy(gsDaemonDirectory, userDir, userDirLength);
+                                        gsDaemonDirectory[ userDirLength ] = '/';
+                                        memcpy(gsDaemonDirectory + userDirLength + 1U,
+                                               value,
+                                               valueLength + 1U);
+                                } else
+                                {
+                                        gsDaemonDirectory[ 0 ] = '\x00';
+                                }
+                        }
                 }
         }
 

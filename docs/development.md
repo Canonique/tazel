@@ -17,10 +17,14 @@ Every warning of the compiler and of the .NET analyzers is an error. Packages an
 `Directory.Packages.props`; the tools (SharpFuzz, DocFX) are in `dotnet-tools.json`, restored by `dotnet tool restore`.
 
 On Linux and macOS, `dotnet publish src/Canonique.Tazel -r <rid>` also compiles the client in C (`src/Canonique.Tazel.Client`)
-with `cc`, puts it in the place of `tazel` and calls the .NET program `tazel-net`. `-p:TazelClientCompiler="zig cc -target
-aarch64-linux-musl -static"` takes another compiler, which another platform needs, and `-p:TazelClient=false` leaves the client out.
+with `cc`, puts it in the place of `tazel` and calls the .NET program `tazel-net`. `-p:TazelClientCompiler="clang --target=aarch64-linux-musl -fuse-ld=lld -static"` takes another compiler, which another platform needs, and `-p:TazelClient=false` leaves the client out.
 `dotnet build` and `dotnet run` do without it. The client follows the
 [Canonique CoreC Coding Standards](https://github.com/Canonique/coding-standards); its `.clang-format` needs clang-format 23.
+
+A top-level GNU `Makefile` is also provided as an internal helper on Linux and macOS (`make help`) to build the C11 client
+incrementally (`make client`, `make client-check`, `make client-format`) and drive MSBuild/.NET tasks (`make build`, `make test`,
+`make coverage`, `make publish`, `make pack`, `make docs`, `make check-translations`). `BSDmakefile` directs BSD `make` users
+to run GNU Make (`gmake`).
 
 ## Tests
 

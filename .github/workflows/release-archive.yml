@@ -32,7 +32,7 @@ env:
 jobs:
   archive:
     name: Archive
-    runs-on: ubuntu-26.04
+    runs-on: ${{ startsWith(inputs.rid, 'osx-') && 'macos-26' || (startsWith(inputs.rid, 'linux-') && endsWith(inputs.rid, '-arm64')) && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,11 +49,15 @@ jobs:
           version=$(dotnet msbuild src/Canonique.Tazel -getProperty:Version)
           test "tazel-$version" = "$TAG" || { echo "the tag $TAG is not tazel-$version" >&2; exit 1; }
 
-      # Zig compiles the client (src/Canonique.Tazel.Client) for Linux and macOS from here. For Linux it does so against
-      # musl and without shared libraries, so one program runs on every distribution. For arm64 Macs it signs the
-      # program, as the .NET SDK signs its launcher; they start nothing that is not signed.
-      - uses: $/.github/actions/zig
-        if: ${{ !startsWith(inputs.rid, 'win-') }}
+      # Clang compiles the C11 client (src/Canonique.Tazel.Client) directly: statically against musl with LLD on
+      # Linux (so one binary runs on glibc and musl distributions alike), and with Apple Clang on macOS (universal SDK
+      # for both arm64 and x86_64).
+      - name: Install Clang and musl
+        if: ${{ startsWith(inputs.rid, 'linux-') }}
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld musl-dev
 
       # Framework-dependent: the archive runs on the .NET 10 runtime of the machine. ReadyToRun: the assemblies carry
       # machine code for the RID beside their IL, so a command does not wait for the JIT to compile Tazel and its
@@ -64,15 +68,23 @@ jobs:
           RID: ${{ inputs.rid }}
         run: |
           case "$RID" in
-            linux-*arm64) compiler="zig cc -target aarch64-linux-musl -static -s" ;;
-            linux-*x64) compiler="zig cc -target x86_64-linux-musl -static -s" ;;
+            linux-*)
+              arch=$(uname -m)
+              resource_dir=$(clang -print-resource-dir)
+              compiler="clang --target=${arch}-linux-musl -fuse-ld=lld -static -Wl,-s -nostdinc -isystem /usr/include/${arch}-linux-musl -isystem ${resource_dir}/include -B/usr/lib/${arch}-linux-musl -L/usr/lib/${arch}-linux-musl"
+              ;;
             # The oldest macOS that .NET 10 supports.
-            osx-arm64) compiler="zig cc -target aarch64-macos.14.0 -s" ;;
-            osx-x64) compiler="zig cc -target x86_64-macos.14.0 -s" ;;
+            osx-arm64) compiler="clang -target arm64-apple-macos14.0" ;;
+            osx-x64) compiler="clang -target x86_64-apple-macos14.0" ;;
             *) compiler="" ;; # Windows has the .NET client.
           esac
           dotnet publish src/Canonique.Tazel -c Release -r "$RID" --self-contained false -p:PublishReadyToRun=true \
             ${compiler:+"-p:TazelClientCompiler=$compiler"} -o "artifacts/$TAG-$RID"
+          if [[ "$RID" == osx-* ]]; then
+            strip "artifacts/$TAG-$RID/tazel"
+          elif [[ "$RID" == linux-* ]]; then
+            file "artifacts/$TAG-$RID/tazel" | grep -q "statically linked" || { file "artifacts/$TAG-$RID/tazel" >&2; exit 1; }
+          fi
           cd artifacts
           if [[ "$RID" == win-* ]]; then
             zip -qr "$TAG-$RID.zip" "$TAG-$RID"
