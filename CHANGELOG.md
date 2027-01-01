@@ -9,19 +9,10 @@
 - **A `BUILD.csx` reads build settings of every module it may name, whichever loads first.** It failed when a dependency read a setting
   of its own dependency, and `tazel fetch` with targets failed for a setting of any dependency. A module of a registry whose setting is
   read is fetched for that.
-- The linker of a directory given as `-B directory`, or as one that is not absolute, is the one that links again when it changed.
-- **Security:** `tazel ferme token revoke` stops a worker that is connected. It went on getting leases and bringing results for as long as
-  its connection lasted.
-- **Security:** an HTTP remote cache with a client certificate, a proxy or `--remote-max-connections` followed redirects, and took the
-  headers of `--remote-header` and the certificate to the other host. Tazel follows no redirect of a remote cache now.
 - **A `BUILD.csx` reads build settings of other packages whichever file runs first.** It failed with `E0500` when the other package had
   not run yet, which changed from run to run. Packages that read settings of each other are an error that names both.
 - **`PublicKey` and `DecryptionKey` of a remote cache take several keys**, so a key can be replaced without losing what the last one
   signed or sealed. One key is written as before. A sealed result names the pair it is for, and those of an older Tazel are not taken.
-- A client that leaves before the daemon takes its connection no longer ends the daemon, and neither does a wait that Windows gives up.
-- **A compiler, archiver or linker that changed in place makes its outputs again.** After an update by a package manager everything
-  stayed current, and the old program ran. The keys of shared caches know the version and the linker too; they knew the file of the
-  compiler only. The first build with this Tazel therefore compiles everything once, and takes nothing that an older one shared.
 - **`tazel push` puts a module into a registry that is a directory.** It checks what `MODULE.csx` says, the lockfile and that
   every file is committed, builds and tests the unpacked archive in release, and writes the archive, a CycloneDX SBOM and the
   manifest. `--dry-run`, `--noverify` and `--allow-dirty` are its options.
@@ -86,6 +77,17 @@
   - `sudo tazel` and `nice tazel` do not use the daemon, which has another user or priority.
   - `--io-priority` no longer holds for the commands after it in the daemon.
   - The same version of Tazel installed again gets a new daemon. The old one declined every command until it was idle for three hours.
+
+## 0.8.7 - 2027-01-01
+
+- **Security: `tazel ferme token revoke` stops a worker that is connected.** It went on getting leases and bringing results for as long
+  as its connection lasted.
+- **Security: Tazel follows no redirect of an HTTP remote cache.** With a client certificate, a proxy or `--remote-max-connections` it did,
+  and took the headers of `--remote-header` and the certificate to the other host.
+- **A compiler, archiver or linker that changed in place builds again.** After an update of Clang or GCC by the system, Tazel took the
+  results of the one before, and a program could link objects of two compilers. The first build with 0.8.7 compiles everything once,
+  and entries of a remote cache are made anew.
+- The daemon goes on after an error of one connection. On Windows it could end when a thread of it did.
 
 ## 0.8.6 - 2026-12-28
 

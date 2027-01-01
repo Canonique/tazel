@@ -1,4 +1,4 @@
-<!-- translation-of: README.md sha256:dc1076031de81404c3b2d3235daf90b4153313990df20d54d9b19ab18f19545e -->
+<!-- translation-of: README.md sha256:4439cdeafe8e22488d9b11114d7d80ccae631d640728d83357d9ea039e171c90 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: MIT -->
@@ -60,9 +60,9 @@ Linux (`linux-x64`, `linux-arm64`, et `linux-musl-x64`, `linux-musl-arm64` pour 
 (`osx-arm64`, `osx-x64`) et Windows (`win-x64`, `win-arm64`), et un fichier `.sha256sums` pour les vérifier :
 
 ```text
-sha256sum --check --ignore-missing tazel-0.8.6.sha256sums
-tar -xJf tazel-0.8.6-linux-x64.tar.xz
-tazel-0.8.6-linux-x64/tazel version
+sha256sum --check --ignore-missing tazel-0.8.7.sha256sums
+tar -xJf tazel-0.8.7-linux-x64.tar.xz
+tazel-0.8.7-linux-x64/tazel version
 ```
 
 Ajoutez le répertoire extrait au `PATH`. Sous Windows, extrayez le `.zip` et lancez `tazel.exe`.
