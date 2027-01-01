@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.tazel.net/registry-index.json",
+  "title": "Index of a package in a Tazel registry",
+  "description": "The index.json of a module or plugin, at <registry>/<group>/<name>/index.json: the versions there are.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "kind",
+    "group",
+    "name",
+    "versions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "description": "This schema: https://schemas.tazel.net/registry-index.json.",
+      "type": "string",
+      "format": "uri"
+    },
+    "schemaVersion": {
+      "description": "The version of this format.",
+      "const": 1
+    },
+    "kind": {
+      "description": "What the package is.",
+      "enum": [
+        "module",
+        "plugin"
+      ]
+    },
+    "group": {
+      "description": "The reverse-DNS group.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "examples": [
+        "com.example"
+      ]
+    },
+    "name": {
+      "description": "The name of the package.",
+      "type": "string",
+      "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_+.-]+$",
+      "examples": [
+        "json"
+      ]
+    },
+    "versions": {
+      "description": "The versions. No version stands here twice.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/version"
+      }
+    }
+  },
+  "$defs": {
+    "dependency": {
+      "type": "object",
+      "required": [
+        "group",
+        "name",
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "group": {
+          "description": "The reverse-DNS group.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "examples": [
+            "com.example"
+          ]
+        },
+        "name": {
+          "description": "The name of the package.",
+          "type": "string",
+          "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_+.-]+$",
+          "examples": [
+            "json"
+          ]
+        },
+        "version": {
+          "description": "A NuGet version, range or floating version.",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "1.2.*"
+          ]
+        }
+      }
+    },
+    "version": {
+      "type": "object",
+      "required": [
+        "version",
+        "manifest"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "description": "A NuGet version.",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "0.1.0"
+          ]
+        },
+        "pushed": {
+          "description": "When it was published.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "yanked": {
+          "description": "Whether new resolutions leave it out. A lock that has it keeps it.",
+          "type": "boolean",
+          "default": false
+        },
+        "yankedAt": {
+          "description": "When it was yanked.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "yankReason": {
+          "description": "Why it was yanked, for everybody to read.",
+          "type": "string"
+        },
+        "dependencies": {
+          "description": "The packages this version depends on.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dependency"
+          }
+        },
+        "manifest": {
+          "description": "The manifest.json of this version.",
+          "type": "object",
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "description": "Where it is, from the directory of this file.",
+              "type": "string",
+              "pattern": "^(?!(.*/)?\\.{1,2}(/|$))[^/\\\\?#:%]+(/[^/\\\\?#:%]+)*$",
+              "examples": [
+                "versions/0.1.0/manifest.json"
+              ]
+            },
+            "sha256": {
+              "description": "The SHA-256 of its bytes.",
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      }
+    }
+  }
+}
