@@ -9,6 +9,8 @@ using System.Linq;
 using Canonique.Tazel.Dsl.Common;
 using Canonique.Tazel.Dsl.Options;
 using Canonique.Tazel.Output;
+using Canonique.Tazel.Portal.RegistryProtocol;
+using NuGet.Versioning;
 
 namespace Canonique.Tazel.Cli;
 
@@ -58,6 +60,7 @@ internal static class CommandMakers
         ["trace"] = (scanned, output) => Bare(scanned, new TraceCommand(output, scanned.Last("output"))),
         ["package"] = (scanned, output) => Bare(scanned, new PackageCommand(output, scanned.Has("list"), scanned.Has("allow-dirty"), scanned.Last("output-dir"))),
         ["push"] = (scanned, output) => Bare(scanned, new PushCommand(output, scanned.Last("registry"), scanned.Has("allow-dirty"), scanned.Has("noverify"), scanned.Has("dry-run"))),
+        ["yank"] = MakeYank,
         ["custom"] = (scanned, output) => scanned.Positional.Count == 0
             ? throw new CommandLineException("tazel custom needs the name of a command of tazel_custom.txt")
             : new CustomCommandLine(output, scanned.Positional),
@@ -1309,6 +1312,36 @@ internal static class CommandMakers
             ApiAddress: ParseOptionalApiUri(scanned.Last("api")),
             ManifestPath: scanned.Last("manifest"),
             SbomPath: scanned.Last("sbom"));
+    }
+
+    private static YankCommand MakeYank(ScannedCommand scanned, OutputOptions output)
+    {
+        var undo = scanned.Has("undo");
+        var reason = scanned.Last("reason");
+        if (scanned.Positional is not [var spec] || spec.Split('@') is not [var module, var version] || module.Split(':') is not [var group, var name])
+        {
+            throw new CommandLineException("tazel yank takes one version of a module: <group>:<name>@<version>, such as com.example:json@1.4.2");
+        }
+
+        if (!NuGetVersion.TryParseStrict(version, out var parsed))
+        {
+            throw new CommandLineException($"'{version}' is no version such as 1.4.2");
+        }
+
+        try
+        {
+            // They become directories of the registry.
+            RegistryProtocolValidation.ValidateGroup(group);
+            RegistryProtocolValidation.ValidateName(name);
+        }
+        catch (RegistryProtocolException error)
+        {
+            throw new CommandLineException(error.Message, error);
+        }
+
+        return undo == string.IsNullOrWhiteSpace(reason)
+            ? new YankCommand(output, scanned.Last("registry"), group, name, parsed, undo ? null : reason!.Trim())
+            : throw new CommandLineException(undo ? "--undo takes no --reason" : "tazel yank needs --reason <text>, which everybody can read who has the version");
     }
 
     private static PluginsCommand MakePluginsYank(ScannedCommand scanned, OutputOptions output, bool isYank)

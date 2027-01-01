@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:b45e6938404fc24d634aecf4b2346a91708b3e794d16791a7d1705a50529f668 -->
+<!-- translation-of: commands.md sha256:8d6947df925fda8f3d3e1aa06fabf74124dab95375aab8618f0696fb37360f20 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -39,6 +39,7 @@
 | `tazel cache repair [--remote]` | supprime les enregistrements abîmés ; avec `--remote`, stocke de nouveau ce qui manque au cache distant |
 | `tazel package [--list] [--allow-dirty] [--output-dir <dir>]` | écrit `.tazel/package/$group.$module-$version.tazel.tar.xz` et son `.sha256sums` (`--list` montre les fichiers et leurs tailles sans rien écrire) ; les fichiers compilés sont refusés, de même que ceux qui ne sont dans aucun commit de Git, sauf avec `--allow-dirty` |
 | `tazel push [--registry <name>] [--allow-dirty] [--noverify] [--dry-run]` | met le module dans un registre qui est un répertoire, une fois que l'archive se construit et réussit ses tests à elle seule : [Publier un module](#publier-un-module) |
+| `tazel yank [--registry <name>] (--reason <text> \| --undo) <group>:<name>@<version>` | retire une version d'un module, ou annule ce retrait : [Retirer une version](#retirer-une-version) |
 | `tazel custom <name> [arguments]` | lance une commande du `tazel_custom.txt` du répertoire courant |
 | `tazel version [-V\|--verbose] [-o\|--output text\|json]`, `tazel help [command] [--short\|--long]` | affichent la version (au besoin détaillée ou en JSON), ou ce que fait Tazel ou une commande (longueur moyenne par défaut, `--short` bref, `--long` complet) |
 | `tazel explain <code> [--short\|--long]` | explique un code d'erreur (`--short` en une ligne, moyen par défaut, `--long` complet avec des exemples et les codes voisins) |
@@ -798,6 +799,24 @@ Ces vérifications viennent d'abord, dans cet ordre. La première qui échoue te
 
 Ensuite la version est écrite : l'archive, son SBOM CycloneDX et `manifest.json`, et en dernier sa ligne dans `index.json`. Une
 publication interrompue ne montre à personne une version incomplète.
+
+### Retirer une version
+
+Une version publiée ne change jamais et n'est jamais supprimée, car les constructions qui l'utilisent ne marcheraient plus. Une
+version défectueuse est marquée :
+
+```sh
+tazel yank com.example:json@1.4.2 --reason "Crashes on start"
+tazel yank com.example:json@1.4.2 --undo
+```
+
+Tazel ne choisit plus cette version, sauf pour un module qui l'a déjà dans `LOCK.sqlite3`. Une telle construction continue. Elle
+avertit en donnant la raison quand Tazel lit le registre, c'est-à-dire quand il résout ou télécharge des modules ; une construction
+qui a tout ne demande rien à aucun registre et ne dit rien. `tazel update` prend une autre version, s'il y en a une qui convient. Le
+registre est choisi comme pour `tazel push`.
+
+Les fichiers restent dans le registre. Un secret qui s'est glissé dans une archive doit être remplacé là où il sert : retirer la
+version ne retire pas les copies.
 
 ## Travailler sans réseau
 

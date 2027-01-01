@@ -119,6 +119,7 @@ internal static class ShellCompletion
         ("dist", "Build reproducible release archives and SBOMs"),
         ("package", "Create a module archive"),
         ("push", "Put the module into a registry"),
+        ("yank", "Take a version of a module back"),
         ("custom", "Run a custom command from tazel_custom.txt"),
         ("exec", "Run a command through the platform shell"),
         ("cache", "Manage remote cache keys and validate or repair caches"),

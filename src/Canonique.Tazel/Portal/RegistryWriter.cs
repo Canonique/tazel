@@ -58,6 +58,51 @@ internal sealed class RegistryWriter(string name, string root)
         }
 
         var package = Path.Combine(root, manifest.Group, manifest.Name);
+        await WithLockAsync(package, async () =>
+        {
+            OwnPaths.RejectLinks(Path.Combine(package, "versions", manifest.Version, "manifest.json"), root);
+            var others = await IndexWithoutAsync(manifest.Group, manifest.Name, NuGetVersion.Parse(manifest.Version), cancel).ConfigureAwait(false);
+            var digest = await WriteFilesAsync(package, manifest, files, cancel).ConfigureAwait(false);
+            WriteIndex(package, manifest.Group, manifest.Name, others.Append(new RegistryIndexVersion(
+                manifest.Version, pushed, Yanked: false, YankedAt: null, YankReason: null, manifest.Dependencies,
+                new RegistryManifestReference(VersionDirectory(manifest.Version) + "/manifest.json", digest))));
+            return true;
+        }, cancel).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Marks a version so that nobody chooses it any more who does not have it already, or takes the mark away. Its files stay.
+    /// </summary>
+    /// <param name="group">The group of the module.</param>
+    /// <param name="module">Its name.</param>
+    /// <param name="version">The version.</param>
+    /// <param name="reason">Why, for everybody to read, or null to take the mark away.</param>
+    /// <param name="now">When it is marked.</param>
+    /// <param name="cancel">Stops before the index is written.</param>
+    /// <returns>Whether the version was not so already.</returns>
+    /// <exception cref="ProjectException">The registry does not have the version, or cannot be written.</exception>
+    public Task<bool> YankAsync(string group, string module, NuGetVersion version, string? reason, DateTimeOffset now, CancellationToken cancel)
+    {
+        var package = Path.Combine(root, group, module);
+        return WithLockAsync(package, async () =>
+        {
+            var versions = await VersionsAsync(group, module, cancel).ConfigureAwait(false);
+            var old = versions.FirstOrDefault(entry => NuGetVersion.Parse(entry.Version) == version) ?? throw new ProjectException(
+                $"the registry {name} has no {group}:{module} {version.ToNormalizedString()}" +
+                (versions.Count > 0 ? $"; it has {string.Join(", ", versions.Select(entry => entry.Version))}" : ""));
+            if (reason is null ? !old.Yanked : old.Yanked && old.YankReason == reason)
+            {
+                return false;
+            }
+
+            var changed = old with { Yanked = reason is not null, YankedAt = reason is null ? null : now, YankReason = reason };
+            WriteIndex(package, group, module, versions.Select(entry => ReferenceEquals(entry, old) ? changed : entry));
+            return true;
+        }, cancel);
+    }
+
+    private async Task<bool> WithLockAsync(string package, Func<Task<bool>> write, CancellationToken cancel)
+    {
         try
         {
             // A drive that is not mounted is no empty registry.
@@ -71,20 +116,7 @@ internal sealed class RegistryWriter(string name, string root)
             {
                 // Before anything is written or removed: a link could lead out of the registry.
                 OwnPaths.RejectLinks(Path.Combine(package, "index.json"), root);
-                OwnPaths.RejectLinks(Path.Combine(package, "versions", manifest.Version, "manifest.json"), root);
-                var version = NuGetVersion.Parse(manifest.Version);
-                var others = await IndexWithoutAsync(manifest.Group, manifest.Name, version, cancel).ConfigureAwait(false);
-                var digest = await WriteFilesAsync(package, manifest, files, cancel).ConfigureAwait(false);
-                RegistryIndexVersion[] versions =
-                [
-                    .. others.Append(new RegistryIndexVersion(
-                        manifest.Version, pushed, Yanked: false, YankedAt: null, YankReason: null, manifest.Dependencies,
-                        new RegistryManifestReference(VersionDirectory(manifest.Version) + "/manifest.json", digest)))
-                        .OrderBy(entry => NuGetVersion.Parse(entry.Version)),
-                ];
-                WriteJson(Path.Combine(package, "index.json"), new RegistryIndex(
-                    RegistryProtocolConstants.IndexSchema, RegistryProtocolConstants.CurrentSchemaVersion, RegistryProtocolConstants.ModuleKind,
-                    manifest.Group, manifest.Name, versions));
+                return await write().ConfigureAwait(false);
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -93,11 +125,21 @@ internal sealed class RegistryWriter(string name, string root)
         }
     }
 
+    private static void WriteIndex(string package, string group, string module, IEnumerable<RegistryIndexVersion> versions) =>
+        WriteJson(Path.Combine(package, "index.json"), new RegistryIndex(
+            RegistryProtocolConstants.IndexSchema, RegistryProtocolConstants.CurrentSchemaVersion, RegistryProtocolConstants.ModuleKind,
+            group, module, [.. versions.OrderBy(entry => NuGetVersion.Parse(entry.Version))]));
+
+    private async Task<IReadOnlyList<RegistryIndexVersion>> VersionsAsync(string group, string module, CancellationToken cancel)
+    {
+        using var client = new RegistryClient(name, new Uri(Path.GetFullPath(root)), new DirectoryRegistryFiles(name, root));
+        return await client.IndexAsync(group, module, cancel).ConfigureAwait(false) is var (index, _) ? index.Versions : [];
+    }
+
     // The versions that are there, of which the given one must not be one.
     private async Task<IReadOnlyList<RegistryIndexVersion>> IndexWithoutAsync(string group, string module, NuGetVersion version, CancellationToken cancel)
     {
-        using var client = new RegistryClient(name, new Uri(Path.GetFullPath(root)), new DirectoryRegistryFiles(name, root));
-        var versions = await client.IndexAsync(group, module, cancel).ConfigureAwait(false) is var (index, _) ? index.Versions : [];
+        var versions = await VersionsAsync(group, module, cancel).ConfigureAwait(false);
         return versions.Any(entry => NuGetVersion.Parse(entry.Version) == version)
             ? throw new ProjectException(
                 $"the registry {name} has {group}:{module} {version.ToNormalizedString()} already, and a version that was pushed never changes; push another version")

@@ -90,6 +90,11 @@ internal sealed class ModulesCommands(Reporter reporter, string workingDirectory
         {
             var resolved = await Workspace.ResolveLockAsync(workingDirectory, tazelVersion, registries, refresh, CancellationToken.None)
                 .ConfigureAwait(false);
+            foreach (var yanked in registries.Yanked)
+            {
+                reporter.Warning(yanked);
+            }
+
             reporter.Success($"wrote {Lockfile.FileName} ({resolved.Modules.Count} module{(resolved.Modules.Count == 1 ? "" : "s")})");
             return 0;
         }

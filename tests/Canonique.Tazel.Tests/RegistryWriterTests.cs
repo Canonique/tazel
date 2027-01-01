@@ -107,6 +107,36 @@ public sealed class RegistryWriterTests : IDisposable
     }
 
     [Fact]
+    public async Task AVersionIsMarkedAndUnmarkedAndItsFilesStay()
+    {
+        await AddAsync("1.0.0");
+        await AddAsync("1.1.0");
+        Task<bool> YankAsync(string version, string? reason) => Writer.YankAsync("com.example", "json", NuGetVersion.Parse(version), reason, Now, Cancel);
+        async Task<RegistryIndexVersion> ReadAsync()
+        {
+            using var client = Client();
+            return (await client.IndexAsync("com.example", "json", Cancel))!.Value.Index.Versions[1];
+        }
+
+        Assert.True(await YankAsync("1.1.0", "crashes"));
+        Assert.False(await YankAsync("1.1", "crashes"));
+        var marked = await ReadAsync();
+        Assert.Equal(("1.1.0", true, Now, "crashes"), (marked.Version, marked.Yanked, marked.YankedAt, marked.YankReason));
+        Assert.True(await YankAsync("1.1.0", "crashes on start"));
+        Assert.True(File.Exists(Path.Combine(Package, "versions", "1.1.0", ArchiveOf("1.1.0"))));
+        await Assert.ThrowsAsync<ProjectException>(() => AddAsync("1.1.0"));
+
+        Assert.True(await YankAsync("1.1.0", null));
+        Assert.False(await YankAsync("1.1.0", null));
+        var plain = await ReadAsync();
+        Assert.Equal((false, null, null), (plain.Yanked, plain.YankedAt, plain.YankReason));
+
+        Assert.EndsWith("has no com.example:json 2.0.0; it has 1.0.0, 1.1.0", (await Assert.ThrowsAsync<ProjectException>(() => YankAsync("2.0.0", "x"))).Message, StringComparison.Ordinal);
+        Assert.EndsWith("has no com.example:other 1.0.0", (await Assert.ThrowsAsync<ProjectException>(
+            () => Writer.YankAsync("com.example", "other", NuGetVersion.Parse("1.0.0"), "x", Now, Cancel))).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task TwoPushesAtOnceBothCount()
     {
         string[] versions = [.. Enumerable.Range(0, 8).Select(minor => $"1.{minor}.0")];
