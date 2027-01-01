@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- **Security:** an HTTP remote cache with a client certificate, a proxy or `--remote-max-connections` followed redirects, and took the
+  headers of `--remote-header` and the certificate to the other host. Tazel follows no redirect of a remote cache now.
 - **`PublicKey` and `DecryptionKey` of a remote cache take several keys**, so a key can be replaced without losing what the last one
   signed or sealed. One key is written as before. A sealed result names the pair it is for, and those of an older Tazel are not taken.
 - A client that leaves before the daemon takes its connection no longer ends the daemon, and neither does a wait that Windows gives up.
