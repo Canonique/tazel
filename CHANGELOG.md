@@ -6,6 +6,9 @@
 
 ## Unreleased
 
+- **A `BUILD.csx` reads build settings of every module it may name, whichever loads first.** It failed when a dependency read a setting
+  of its own dependency, and `tazel fetch` with targets failed for a setting of any dependency. A module of a registry whose setting is
+  read is fetched for that.
 - The linker of a directory given as `-B directory`, or as one that is not absolute, is the one that links again when it changed.
 - **Security:** `tazel ferme token revoke` stops a worker that is connected. It went on getting leases and bringing results for as long as
   its connection lasted.
