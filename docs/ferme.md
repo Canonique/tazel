@@ -92,7 +92,8 @@ anonymous: cache-read;
   [execution](#workers). One with `cache-write` alone can store, and ask what is
   missing, but reads no file and no result. `tazel ferme token create <name>` prints a new one; the Ferme
   keeps its SHA-256 only. `tazel ferme token list` shows names, scopes and times, and `tazel ferme token revoke <name>`
-  stops one at once, while the server runs. These commands take `--directory`, as `serve` does.
+  stops one at once, while the server runs. A worker that is connected with it gets no more leases, and its results are not taken.
+  These commands take `--directory`, as `serve` does.
 - **`grpcs://`** is TLS. Use it wherever others share the network.
 - **`grpc+unix://`** is a socket only your own user can open.
 - **`grpc://`** has no TLS, so clients send no token there, and `anonymous` has to say what everybody on that network may
