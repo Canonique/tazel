@@ -85,13 +85,44 @@ public sealed class ProblemTests
     {
         Assert.Equal(
             [new("error", "; expected", "BUILD.csx", 3, 9, "CS1002"), new("error", "no such name\nDepends takes labels", "lib/BUILD.csx", 4, 1, "CS0103")],
-            Problem.OfProject("BUILD.csx:3:9: CS1002: ; expected\nlib/BUILD.csx:4:1: CS0103: no such name\nDepends takes labels"));
+            Problem.OfProject("BUILD.csx:3:9: CS1002: ; expected\nlib/BUILD.csx:4:1: CS0103: no such name\n\nDepends takes labels"));
         Assert.Equal(new Problem("error", "InvalidOperationException: x", "lib/BUILD.csx", 2),
             Assert.Single(Problem.OfProject("lib/BUILD.csx: 2: InvalidOperationException: x")));
         Assert.Equal(new Problem("error", "//:a is not declared", "BUILD.csx", 2), Assert.Single(Problem.OfProject("BUILD.csx:2: //:a is not declared")));
         Assert.Equal(new Problem("error", "sets no name", "MODULE.csx"), Assert.Single(Problem.OfProject("MODULE.csx: sets no name")));
         Assert.Empty(Problem.OfProject("no package //nope\nsee MODULE.csx: there"));
     }
+
+    [Theory]
+    [InlineData(nameof(MessageFormat.Jsonl))]
+    [InlineData(nameof(MessageFormat.Xml))]
+    public void AProblemWithoutAPlaceOrACodeLeavesThemOut(string format)
+    {
+        var written = new System.IO.StringWriter();
+        using (var reporter = new Reporter(Enum.Parse<MessageFormat>(format), written, When.Never, quiet: false, When.Never))
+        {
+            reporter.ActionFailed("Linking app", ["cc"], "/usr/bin/ld: cannot find -lnope: No such file or directory\n", "//:app");
+            reporter.ProjectError("E0500", "BUILD.csx:2: //:a is not declared");
+        }
+
+        var output = written.ToString();
+        if (format == nameof(MessageFormat.Xml))
+        {
+            var found = System.Xml.Linq.XDocument.Parse(output).Root!.Elements("diagnostic").ToList();
+            Assert.Equal(["severity", "message", "target"], found[0].Elements().Select(field => field.Name.LocalName));
+            Assert.Equal(["severity", "code", "message", "file", "line"], found[1].Elements().Select(field => field.Name.LocalName));
+            return;
+        }
+
+        var problems = Of(output, "diagnostic");
+        Assert.Equal(["kind", "severity", "message", "target"], problems[0].EnumerateObject().Select(field => field.Name));
+        Assert.Equal(["kind", "severity", "code", "message", "file", "line"], problems[1].EnumerateObject().Select(field => field.Name));
+        Assert.Equal("E0500", problems[1].GetProperty("code").GetString());
+    }
+
+    private static JsonElement[] Of(string output, string kind) =>
+        [.. output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonDocument.Parse(line).RootElement)
+            .Where(message => message.GetProperty("kind").GetString() == kind)];
 
     [Fact]
     public async Task ProgramsGetEachProblemWithItsTarget()
@@ -126,9 +157,5 @@ public sealed class ProblemTests
         Assert.Equal([("CS0103", 2, 9), ("CS0103", 3, 9)], Of(output, "diagnostic").Select(found =>
             (found.GetProperty("code").GetString()!, found.GetProperty("line").GetInt32(), found.GetProperty("column").GetInt32())));
         Assert.Equal("E0500", Of(output, "error").Single().GetProperty("code").GetString());
-
-        static JsonElement[] Of(string output, string kind) =>
-            [.. output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonDocument.Parse(line).RootElement)
-                .Where(message => message.GetProperty("kind").GetString() == kind)];
     }
 }

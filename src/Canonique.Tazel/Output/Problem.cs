@@ -85,7 +85,8 @@ internal sealed partial record Problem(
         }
 
         // GNU ld writes no severity; of its lines, these two tell of a place in a source, and the third of a library.
-        return GnuLinker().Match(line) is { Success: true } linked
+        var linked = GnuLinker().Match(line);
+        return linked.Success
             ? new Problem("error", linked.Groups["text"].Value, FileOf(linked), Number(linked, "line"))
             : null;
     }
@@ -97,7 +98,8 @@ internal sealed partial record Problem(
     // LLD and mold name the places of a problem in the lines after it; the first one is taken, in its longer form.
     private static void AddPlace(List<Problem> problems, string line)
     {
-        if (problems.Count > 0 && problems[^1].File is null && LinkerPlace().Match(line) is { Success: true } match)
+        var match = LinkerPlace().Match(line);
+        if (match.Success && problems.Count > 0 && problems[^1].File is null)
         {
             problems[^1] = problems[^1] with { File = FileOf(match), Line = Number(match, "line") };
         }
@@ -113,7 +115,7 @@ internal sealed partial record Problem(
     private static string? FileOf(Match match) =>
         Value(match, "file") is { } file && file.StartsWith("./", StringComparison.Ordinal) ? file[2..] : Value(match, "file");
 
-    private static string? Value(Match match, string group) => match.Groups[group] is { Success: true } found ? found.Value : null;
+    private static string? Value(Match match, string group) => match.Groups[group].Success ? match.Groups[group].Value : null;
 
     private static int? Number(Match match, string group) =>
         int.TryParse(match.Groups[group].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
