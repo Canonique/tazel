@@ -30,7 +30,7 @@ internal sealed partial class IncludeScan
     private sealed record Found(IReadOnlyList<string> Files, bool IsComputed);
 
     // include, include_next, __has_include, import, embed, .incbin and @import, @embedFile and @cInclude of Zig, each with its name.
-    [GeneratedRegex("""(?:include(?:_next)?|import|embed(?:File)?|incbin)(?:\s|\(|/\*.*?\*/)*(?:"(?<quoted>[^"\r\n]+)"|<(?<angled>[^>\r\n]+)>)""",
+    [GeneratedRegex("""(?:include(?:_next)?|import|embed(?:File)?|incbin)(?:\s|\(|/\*.*?\*/)*(?:"(?<quoted>[^"\r\n\0]+)"|<(?<angled>[^>\r\n\0]+)>)""",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex Named();
 
@@ -104,7 +104,7 @@ internal sealed partial class IncludeScan
     private IEnumerable<string> StandsFor(string from, string name, bool isQuoted)
     {
         var parts = name.Split(['/', '\\']).Where(part => part is not ("." or "")).ToArray();
-        if (parts.Length == 0 || name.Contains('\0', StringComparison.Ordinal))
+        if (parts.Length == 0)
         {
             return [];
         }

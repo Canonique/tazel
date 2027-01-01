@@ -170,6 +170,18 @@ public sealed class SinceTests : IDisposable
     }
 
     [Fact]
+    public async Task AnIncludeThatCannotBeReadCountsAsAffected()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "links need a privilege there");
+        _module.Write("lone/lone.c", "#include <deep/gone.h>\n");
+        _module.Write("app/main.c", "#include \".\"\n");
+        File.CreateSymbolicLink(Path.Combine(_module.Root, "include/deep/gone.h"), "nowhere.h");
+        Commit();
+        _module.Write("README.md", "changed");
+        await AssertAsync("//lone:lone", "HEAD");
+    }
+
+    [Fact]
     public async Task WhatAProgramReadsCountsToo()
     {
         _module.Write("app/BUILD.csx", """
