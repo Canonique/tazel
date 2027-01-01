@@ -881,10 +881,17 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         // Tests that were stopped did not fail either; what ended before has its line above.
         cancel.ThrowIfCancellationRequested();
         reporter.TestSummary(allOutcomes, slices.Count > 0 ? slices[0].Options.Test.Summary : TestSummaryMode.Short);
-        var passed = allOutcomes.All(outcome =>
-            outcome.Status is TestStatus.Passed or TestStatus.Cached or TestStatus.Flaky or TestStatus.NotTested);
-        return passed && allReported ? 0 : 1;
+        return TestStatusOf(allOutcomes, allReported);
     }
+
+    /// <summary>
+    /// The exit status of <c>tazel test</c> and <c>tazel coverage</c>: 1 when something was not built or not written, and 3, as
+    /// Bazel has it, when everything was built and a test failed.
+    /// </summary>
+    private static int TestStatusOf(IReadOnlyList<TestOutcome> outcomes, bool reported) =>
+        !reported || outcomes.Any(outcome => outcome.Status == TestStatus.NotBuilt) ? 1
+        : outcomes.All(outcome => outcome.Status is TestStatus.Passed or TestStatus.Cached or TestStatus.Flaky or TestStatus.NotTested) ? 0
+        : 3;
 
     // The monitor of the machine's load under --cpu-load-scheduling or --memory-load-scheduling; null without them, or
     // where the load is not measured, which is said.
@@ -1269,11 +1276,9 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             .RunAsync(tests, cancel).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         reporter.TestSummary(outcomes, built.Options.Test.Summary);
-        var passed = outcomes.All(outcome =>
-            outcome.Status is TestStatus.Passed or TestStatus.Cached or TestStatus.Flaky or TestStatus.NotTested);
         var reported = kind != BuildKind.Coverage ||
             await CoverageReport.WriteAsync(built.Planner, tests, reporter, cancel).ConfigureAwait(false);
-        return passed && reported ? 0 : 1;
+        return TestStatusOf(outcomes, reported);
     }
 
     private int RunAfter(Action release, Built built, RunCommand? run)

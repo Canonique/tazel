@@ -7,7 +7,7 @@
 | Command | What it does |
 | --- | --- |
 | `tazel build [labels]` | builds the targets of the labels; without a label, those of the package of the current directory |
-| `tazel test [labels]` | builds the tests of the labels and runs them |
+| `tazel test [labels]` | builds the tests of the labels and runs them; exit status 3 when everything was built and a test failed, 1 when something was not built |
 | `tazel run <label> [-- arguments]` | builds one executable or test and runs it |
 | `tazel coverage [labels]` | runs the tests with LLVM coverage and writes `coverage/coverage.lcov` in the coverage configuration |
 | `tazel query <expression>` | answers about the targets and what they depend on |
@@ -237,6 +237,9 @@ such as the labels of `tazel query`, is an `output` message.
   | `diagnostic` | `error[<code>]: <file>:<line>:<column>: <message>`, then `here: <label>` and `help: <help>` |
   | `warning` | `warning: <message>` |
   | `success` | `SUCCESS <message>` |
+  | `test-plan` | `INFO tests to run or to look up: <number>` |
+  | `test-started` | `STARTED <label>` |
+  | `program` | `directory: <directory>`, `environment: <NAME=value>` for each variable, `command: <command line>` |
   | `test` | `PASSED`, `CACHED`, `FAILED`, `TIMED-OUT`, `FLAKY`, `FLAKY-FAILED`, `NOT-BUILT`, `BUILT-NOT-TESTED` or `NOT-RUN`, then `<label> <seconds> s` |
   | `test-summary` | `TESTS <passed> passed, <failed> failed, <total> in all` |
   | `test-log` | `LOG <label>` |
@@ -296,7 +299,8 @@ an error that names both actions, and nothing runs.
 
 A test runs in its runfiles directory, `<program>.runfiles`, where its `RuntimeData` is at its path in the module. Its
 environment is `PATH`, its `InheritedEnvironmentVariables`, `TEST_TMPDIR`, `TEST_SRCDIR`, `TEST_TARGET`, the shard
-variables and its `EnvironmentVariables`. Its log is `testlogs/<key>/test.log` in the configuration directory, beside
+variables, `XML_OUTPUT_FILE`, `BAZEL_TEST=1` and its `EnvironmentVariables`. The last two are the names that frameworks know
+from Bazel: GoogleTest and Catch3 write their cases to that file, as JUnit XML, and run only their shard. Its log is `testlogs/<key>/test.log` in the configuration directory, beside
 a `label` file; the key is the label made readable followed by 16 hexadecimal digits of the SHA-256 of the label, so
 `//a_b:c` and `//a:b_c` never share one. `tazel log what-ran` lists the runs of every configuration, and the
 actions of the last build, newest first. `waited` says how long one was ready and waited: an action for one of `--jobs` or

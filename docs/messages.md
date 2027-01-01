@@ -68,9 +68,12 @@ of an `output` message, which then has `"format":"json"`. To get the document al
 | `diagnostic` | `joke` | a light line, for people |
 | `warning` | `message` | what to look at |
 | `success` | `message` | what has worked |
+| `test-plan` | `total` | how many tests will run or be looked up; with several platforms one message for each, to be added up |
+| `test-started` | `label` | the label of a test that begins to run; a cached one does not |
 | `test` | `label` | the label of the test |
 | `test` | `status` | `passed`, `cached`, `failed`, `timed-out`, `flaky`, `flaky-failed`, `not-built`, `built-not-tested` or `not-run` |
 | `test` | `seconds` | how long it ran |
+| `test` | `reports` | the JUnit XML files with the cases of the test, a list, when its framework writes them |
 | `test-output` | `label` | the label of the test |
 | `test-output` | `text` | a line it printed, with `--test-output=streamed` |
 | `test-log` | `label` | the label of the test |

@@ -31,8 +31,12 @@ public sealed class MessageFormatTests
                 "here", "add ';'", "another joke"));
             reporter.Warning("careful");
             reporter.Success("built 2 targets");
-            reporter.TestSummary([new TestOutcome("//:t", TestStatus.Passed, TimeSpan.FromSeconds(1.25), ""),
-                new TestOutcome("//:u", TestStatus.TimedOut, TimeSpan.FromSeconds(3), "")]);
+            TestOutcome[] outcomes = [new("//:t", TestStatus.Passed, TimeSpan.FromSeconds(1.25), "") { Reports = ["/logs/test.xml"] },
+                new("//:u", TestStatus.TimedOut, TimeSpan.FromSeconds(3), "")];
+            reporter.TestPlan(outcomes.Length);
+            reporter.TestStarted("//:t");
+            Assert.All(outcomes, reporter.TestEnded);
+            reporter.TestSummary(outcomes);
             reporter.TestLog("//:u", "line one\nline two\n");
             reporter.TestLine("//:u", "as it came");
             reporter.Json("{}");
@@ -85,6 +89,8 @@ public sealed class MessageFormatTests
               help: add ';'
             warning: careful
             SUCCESS built 2 targets
+            INFO tests to run or to look up: 2
+            STARTED //:t
             PASSED //:t 1.3 s
             TIMED-OUT //:u 3.0 s
             TESTS 1 passed, 1 failed, 2 in all
@@ -108,7 +114,7 @@ public sealed class MessageFormatTests
     {
         var lines = Everything(MessageFormat.Jsonl).TrimEnd('\n').Split('\n');
         var kinds = lines.Select(line => JsonDocument.Parse(line).RootElement.GetProperty("kind").GetString()).ToList();
-        Assert.Equal(["start", "status", "action", "action", "action-failed", "error", "diagnostic", "warning", "success", "test",
+        Assert.Equal(["start", "status", "action", "action", "action-failed", "error", "diagnostic", "warning", "success", "test-plan", "test-started", "test",
             "test", "test-summary", "test-log", "test-output", "output", "output", "output", "table"], kinds);
         var diagnostic = JsonDocument.Parse(lines[6]).RootElement;
         Assert.Equal(2, diagnostic.GetProperty("line").GetInt32());
@@ -118,9 +124,11 @@ public sealed class MessageFormatTests
         Assert.False(JsonDocument.Parse(lines[3]).RootElement.TryGetProperty("output", out _));
         Assert.Equal(["cc", "-c", "b c.c"],
             JsonDocument.Parse(lines[4]).RootElement.GetProperty("command").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal(1.25, JsonDocument.Parse(lines[9]).RootElement.GetProperty("seconds").GetDouble());
-        Assert.Equal("timed-out", JsonDocument.Parse(lines[10]).RootElement.GetProperty("status").GetString());
-        Assert.Equal("0.9.0 yanked", JsonDocument.Parse(lines[17]).RootElement.GetProperty("rows")[1][0].GetString());
+        Assert.Equal(1.25, JsonDocument.Parse(lines[11]).RootElement.GetProperty("seconds").GetDouble());
+        Assert.Equal("/logs/test.xml", JsonDocument.Parse(lines[11]).RootElement.GetProperty("reports")[0].GetString());
+        Assert.False(JsonDocument.Parse(lines[12]).RootElement.TryGetProperty("reports", out _));
+        Assert.Equal("timed-out", JsonDocument.Parse(lines[12]).RootElement.GetProperty("status").GetString());
+        Assert.Equal("0.9.0 yanked", JsonDocument.Parse(lines[19]).RootElement.GetProperty("rows")[1][0].GetString());
     }
 
     [Fact]
@@ -172,6 +180,10 @@ public sealed class MessageFormatTests
             .Select(cells => (Kind: cells[1].Trim(' ', '`'), Field: cells[2].Trim(' ', '`'))).ToLookup(row => row.Kind, row => row.Field);
         Assert.Equal(sent.Keys.Order(StringComparer.Ordinal), written.Select(rows => rows.Key).Order(StringComparer.Ordinal));
         Assert.All(sent, kind => Assert.Equal(kind.Value, written[kind.Key].Order(StringComparer.Ordinal)));
+
+        // jsonl and xml write any kind; the lines of script-friendly-stdio know each by name, and one they lack ends Tazel.
+        using var lines = new ScriptFriendlyWriter(new StringWriter());
+        Assert.All(sent.Keys.Where(kind => kind != "start"), kind => Assert.True(lines.Knows(kind), kind));
     }
 
     [Fact]
@@ -191,7 +203,7 @@ public sealed class MessageFormatTests
     {
         var document = XDocument.Parse(Everything(MessageFormat.Xml));
         Assert.Equal("tazel", document.Root!.Name.LocalName);
-        Assert.Equal(17, document.Root.Elements().Count());
+        Assert.Equal(19, document.Root.Elements().Count());
         Assert.Equal(("1", Commands.TazelVersion.ToString(3)), (document.Root.Attribute("protocol")!.Value, document.Root.Attribute("version")!.Value));
         var failed = document.Root.Element("action-failed")!;
         Assert.Equal(["cc", "-c", "b c.c"], failed.Element("command")!.Elements("item").Select(e => e.Value));

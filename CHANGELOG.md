@@ -6,6 +6,12 @@
 
 ## Unreleased
 
+- **`tazel test` ends with 3 when everything was built and a test failed**, as Bazel does, and with 1 when something was not built. Both were 1.
+  `tazel coverage` does the same.
+- **Programs hear of tests while they run:** `test-plan` has their number, `test-started` comes when one begins, and `test` when it ends, not
+  after all of them. `test` has the JUnit XML files that the framework wrote, with the cases.
+- **`ShardCount` and `--test-filter` work with Catch3.** Tests get `BAZEL_TEST=1`, without which Catch3 ignores both, so every shard ran all
+  cases. They get `XML_OUTPUT_FILE` too, where GoogleTest and Catch3 write their cases.
 - **`tazel run --print-command` builds a program and says how to start it, without starting it:** its file, arguments, directory and the
   variables it gets besides those of Tazel. An IDE can start it in its debugger or its own console.
 - **The messages of `--message-format=jsonl` and `xml` have a version.** `jsonl` begins with `{"kind":"start","protocol":1,"tazel":"…"}`, and `<tazel>`

@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:8e9eebbb36e439bb70e171c9729d3cc0609836de7a2741a6ce685abe1832353b -->
+<!-- translation-of: commands.md sha256:7ac1a2e406df30e2d8f9c7ffc39c6285ac3031e1b9fcf3498ed643a2886bb8a9 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -10,7 +10,7 @@
 | Commande | Ce qu'elle fait |
 | --- | --- |
 | `tazel build [labels]` | construit les cibles des étiquettes ; sans étiquette, celles du paquet du répertoire courant |
-| `tazel test [labels]` | construit les tests des étiquettes et les lance |
+| `tazel test [labels]` | construit les tests des étiquettes et les lance ; statut de sortie 3 quand tout est construit et qu'un test échoue, 1 quand quelque chose n'est pas construit |
 | `tazel run <label> [-- arguments]` | construit un exécutable ou un test et le lance |
 | `tazel coverage [labels]` | lance les tests avec la couverture LLVM et écrit `coverage/coverage.lcov` dans la configuration de couverture |
 | `tazel query <expression>` | répond sur les cibles et sur ce dont elles dépendent |
@@ -241,6 +241,9 @@ exemple les étiquettes de `tazel query`, est un message `output`.
   | `diagnostic` | `error[<code>]: <file>:<line>:<column>: <message>`, puis `here: <label>` et `help: <help>` |
   | `warning` | `warning: <message>` |
   | `success` | `SUCCESS <message>` |
+  | `test-plan` | `INFO tests to run or to look up: <nombre>` |
+  | `test-started` | `STARTED <étiquette>` |
+  | `program` | `directory: <répertoire>`, `environment: <NOM=valeur>` pour chaque variable, `command: <ligne de commande>` |
   | `test` | `PASSED`, `CACHED`, `FAILED`, `TIMED-OUT`, `FLAKY`, `FLAKY-FAILED`, `NOT-BUILT`, `BUILT-NOT-TESTED` ou `NOT-RUN`, puis `<label> <seconds> s` |
   | `test-summary` | `TESTS <passed> passed, <failed> failed, <total> in all` |
   | `test-log` | `LOG <label>` |
@@ -301,8 +304,9 @@ diffèrent que par la casse (sur tous les hôtes, pour qu'un module se construis
 d'une autre sont chacune une erreur qui nomme les deux actions, et rien ne s'exécute.
 
 Un test s'exécute dans son répertoire de runfiles, `<program>.runfiles`, où ses `RuntimeData` sont à leur chemin dans le module. Son
-environnement est `PATH`, ses `InheritedEnvironmentVariables`, `TEST_TMPDIR`, `TEST_SRCDIR`, `TEST_TARGET`, les variables de répartition
-et ses `EnvironmentVariables`. Son journal est `testlogs/<key>/test.log` dans le répertoire de la configuration, à côté d'un fichier
+environnement est `PATH`, ses `InheritedEnvironmentVariables`, `TEST_TMPDIR`, `TEST_SRCDIR`, `TEST_TARGET`, les variables de répartition,
+`XML_OUTPUT_FILE`, `BAZEL_TEST=1` et ses `EnvironmentVariables`. Les frameworks connaissent ces deux noms par Bazel : GoogleTest et Catch3
+écrivent leurs cas dans ce fichier, en XML JUnit, et ne lancent que leur part. Son journal est `testlogs/<key>/test.log` dans le répertoire de la configuration, à côté d'un fichier
 `label` ; la clé est l'étiquette rendue lisible, suivie de 16 chiffres hexadécimaux du SHA-256 de l'étiquette : `//a_b:c` et `//a:b_c`
 n'en partagent donc jamais une. `tazel log what-ran` liste les exécutions de toutes les configurations et les actions du dernier build,
 de la plus récente à la plus ancienne. `waited` dit combien de temps l'une d'elles était prête et a attendu : une action, l'une des
