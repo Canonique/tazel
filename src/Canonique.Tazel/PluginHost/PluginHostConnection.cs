@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -175,7 +176,7 @@ internal sealed class PluginHostConnection : IAsyncDisposable
                     throw new OperationCanceledException(failure.Message, cancel);
                 }
 
-                throw new PluginHostFailure(failure.Kind, failure.Message);
+                throw new PluginHostFailure(failure.Kind, failure.Message) { MissingSettings = failure.MissingSettings ?? [] };
             }
 
             return reply.Body;
@@ -415,6 +416,9 @@ internal sealed class PluginHostFailure : Exception
     /// <summary>A failure of a kind.</summary>
     public PluginHostFailure(FailureKind kind, string message)
         : base(message) => Kind = kind;
+
+    /// <summary>The labels of the build settings that the project file read and nobody has declared.</summary>
+    public IReadOnlyCollection<string> MissingSettings { get; init; } = [];
 
     /// <summary>Nothing to say.</summary>
     public PluginHostFailure()
