@@ -49,7 +49,7 @@ internal static class Tools
         // Another program may stand before the compiler, such as ccache.
         tools.AddRange(action.Command.Skip(1).TakeWhile(part => Path.IsPathFullyQualified(part) &&
             !action.Inputs.Contains(part, StringComparer.Ordinal) && !action.Outputs.Contains(part, StringComparer.Ordinal)));
-        if (action.Kind == ActionKind.Link && tools.Count > 0 && LinkerOf(action.Command, tools[^1], which) is { } linker)
+        if (action.Kind == ActionKind.Link && tools.Count > 0 && LinkerOf(action, tools[^1], which) is { } linker)
         {
             tools.Add(linker);
         }
@@ -84,8 +84,9 @@ internal static class Tools
 
     // The linker that the compiler starts, as far as its command and its name say. A compiler for another platform, such as
     // aarch64-linux-gnu-g++, takes the linker of that name.
-    private static string? LinkerOf(IReadOnlyList<string> command, string compiler, Func<string, string?> which)
+    private static string? LinkerOf(BuildAction action, string compiler, Func<string, string?> which)
     {
+        var command = action.Command;
         // The last one counts.
         string? Last(string option) => command.LastOrDefault(part => part.StartsWith(option, StringComparison.Ordinal))?[option.Length..];
         var choice = Last("--ld-path=") ?? Last("-fuse-ld=");
@@ -98,10 +99,30 @@ internal static class Tools
         // Without the version at the end of a name such as g++-15.
         var name = Path.GetFileName(compiler).TrimEnd("0123456789.".ToCharArray()).TrimEnd('-');
         var platform = name[..(name.LastIndexOf('-') + 1)];
-        // Directories given with -B come first.
-        return command.Where(part => part.StartsWith("-B", StringComparison.Ordinal) && Path.IsPathFullyQualified(part[2..]))
-            .SelectMany(part => names.Select(linker => Path.Combine(part[2..], linker))).FirstOrDefault(File.Exists)
+        // What -B gives comes first.
+        // A place that is no directory is how the path begins, as in -B/opt/bin/x-.
+        return PlacesOf(command).Select(action.Full).SelectMany(place => names.Select(linker => Directory.Exists(place) ? Path.Combine(place, linker) : place + linker))
+            .FirstOrDefault(Host.IsProgram)
             ?? names.Select(linker => platform + linker).Concat(names).Select(which).FirstOrDefault(found => found is not null);
+    }
+
+    // What -B gives, written as -Bplace or as -B place, in the order it is searched.
+    private static IEnumerable<string> PlacesOf(IReadOnlyList<string> command)
+    {
+        var next = false;
+        foreach (var part in command)
+        {
+            if (next)
+            {
+                yield return part;
+            }
+            else if (part.Length > 2 && part.StartsWith("-B", StringComparison.Ordinal))
+            {
+                yield return part[2..];
+            }
+
+            next = !next && part == "-B";
+        }
     }
 
     private static string? Read(string program)

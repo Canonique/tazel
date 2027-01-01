@@ -45,8 +45,14 @@ internal static class Host
             : [""];
         return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .SelectMany(directory => extensions.Prepend("").Select(extension => Path.Combine(directory, name + extension)))
-            .FirstOrDefault(candidate => File.Exists(candidate) && (IsWindows || IsExecutable(candidate)));
+            .FirstOrDefault(IsProgram);
     }
+
+    /// <summary>Whether a file is there and may be started.</summary>
+    internal static Func<string, bool> IsProgram { get; } = ProgramsOf(IsWindows);
+
+    /// <summary>What tells a program from another file: on Windows its name does, elsewhere its mode.</summary>
+    internal static Func<string, bool> ProgramsOf(bool windows) => windows ? File.Exists : file => File.Exists(file) && IsExecutable(file);
 
     private static bool IsExecutable(string file) =>
         !OperatingSystem.IsWindows() && (File.GetUnixFileMode(file) & UnixFileMode.UserExecute) != UnixFileMode.None;
