@@ -141,15 +141,17 @@ internal sealed partial class Commands
 
     private bool EncryptionKeysMatch(Dsl.Module.Prelude.RemoteSettings settings)
     {
-        if (settings.EncryptionKey is not { Length: > 0 } encryptionText || settings.DecryptionKey.Items.Count == 0)
+        var encryptionText = settings.EncryptionKey;
+        var (seals, opens) = (!string.IsNullOrEmpty(encryptionText), settings.DecryptionKey.Items.Count > 0);
+        if (!seals || !opens)
         {
-            reporter.Plain(settings.EncryptionKey is { Length: > 0 } || settings.DecryptionKey.Items.Count > 0
-                ? "remote cache sealing: one key of the pair here; results are sealed or opened, as it says"
-                : "remote cache sealing: none; results are stored plain");
+            reporter.Plain(seals == opens
+                ? "remote cache sealing: none; results are stored plain"
+                : "remote cache sealing: one key of the pair here; results are sealed or opened, as it says");
             return true;
         }
 
-        var encryptionKey = Cache.CacheEncryptionKey.ParseEncryption(encryptionText, "the EncryptionKey of the remote cache");
+        var encryptionKey = Cache.CacheEncryptionKey.ParseEncryption(encryptionText!, "the EncryptionKey of the remote cache");
         // Every one is read, so that a broken one is said.
         var decryptionKeys = settings.DecryptionKey.Items.Select(text => Cache.CacheEncryptionKey.ParseDecryption(text, "the DecryptionKey of the remote cache")).ToList();
         var (encapsulation, key) = encryptionKey.Encapsulate("tazel cache validate");
