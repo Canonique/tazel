@@ -266,6 +266,11 @@ Each action is a command started directly, without a shell, in the root of the m
 record in `.tazel/state.sqlite3`; it runs again only when its command line, its environment, an input or an output
 changed by content. The headers a compilation read come from its depfile.
 
+The programs count as well: the compiler, the archiver, and the linker that a compiler starts. Another version under the same
+path, as a package manager installs it, compiles and links again. A program is told from another version of itself by its file
+and by what it answers to `--version`, so the same version installed again changes nothing. A program that loads another build of
+a library under the same version is not noticed; `tazel clean` helps there.
+
 Outputs go to `.tazel/out/<platform>-<mode>/<fingerprint>/`. The fingerprint is 16 hexadecimal digits of the SHA-256
 of what on the command line changes outputs: the platform, the mode, coverage, the features turned on and off, and the
 option lists (`--compiler-options` and the others). `--jobs`, `--keep-going`, `--recompile` and `--nocache` leave it
@@ -286,7 +291,7 @@ another's object only through the link or archive that declares it.
 
 Between commands Tazel keeps the actions of the module as a Cadre Celeste graph in `.tazel/graph/graph.sqlite3`. An
 action depends there on its command line, directory and environment, on the actions it reads, and on every file it read
-(its inputs and the headers its depfile names) or wrote. A file is checked by its stamp, and read only when the stamp
+(its inputs and the headers its depfile names) or wrote, and on the programs that made its outputs. A file is checked by its stamp, and read only when the stamp
 moved: size and modification time everywhere, and on Linux and Windows also its change time and its identity (device
 and inode, volume and file index), so `cp -p`, `touch -r` or a file replaced by another is noticed too. A file
 changed in the two seconds before it was checked is read the next time whatever its stamp says. An action whose dependencies are all unchanged is current without a file being read, and the build says
