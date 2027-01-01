@@ -141,19 +141,22 @@ internal sealed partial class Commands
 
     private bool EncryptionKeysMatch(Dsl.Module.Prelude.RemoteSettings settings)
     {
-        if (settings.EncryptionKey is not { Length: > 0 } encryptionText || settings.DecryptionKey is not { Length: > 0 } decryptionText)
+        var encryptionText = settings.EncryptionKey;
+        var (seals, opens) = (!string.IsNullOrEmpty(encryptionText), settings.DecryptionKey.Items.Count > 0);
+        if (!seals || !opens)
         {
-            reporter.Plain(settings.EncryptionKey is { Length: > 0 } || settings.DecryptionKey is { Length: > 0 }
-                ? "remote cache sealing: one key of the pair here; results are sealed or opened, as it says"
-                : "remote cache sealing: none; results are stored plain");
+            reporter.Plain(seals == opens
+                ? "remote cache sealing: none; results are stored plain"
+                : "remote cache sealing: one key of the pair here; results are sealed or opened, as it says");
             return true;
         }
 
-        var encryptionKey = Cache.CacheEncryptionKey.ParseEncryption(encryptionText, "the EncryptionKey of the remote cache");
-        var decryptionKey = Cache.CacheEncryptionKey.ParseDecryption(decryptionText, "the DecryptionKey of the remote cache");
+        var encryptionKey = Cache.CacheEncryptionKey.ParseEncryption(encryptionText!, "the EncryptionKey of the remote cache");
+        // Every one is read, so that a broken one is said.
+        var decryptionKeys = settings.DecryptionKey.Items.Select(text => Cache.CacheEncryptionKey.ParseDecryption(text, "the DecryptionKey of the remote cache")).ToList();
         var (encapsulation, key) = encryptionKey.Encapsulate("tazel cache validate");
-        if (decryptionKey.Decapsulate(encapsulation, "tazel cache validate") is { } opened &&
-            CryptographicOperations.FixedTimeEquals(opened, key))
+        if (decryptionKeys.Exists(own => own.Decapsulate(encapsulation, "tazel cache validate") is { } opened &&
+            CryptographicOperations.FixedTimeEquals(opened, key)))
         {
             reporter.Plain($"remote cache sealing: the DecryptionKey opens what the EncryptionKey seals ({Cache.CacheEncryptionKey.Scheme})");
             return true;
@@ -167,20 +170,21 @@ internal sealed partial class Commands
 
     private bool SigningKeysMatch(Dsl.Module.Prelude.RemoteSettings settings)
     {
-        if (settings.PublicKey is not { Length: > 0 } publicText || settings.SigningKey is not { Length: > 0 } signingText)
+        if (settings.PublicKey.Items.Count == 0 || settings.SigningKey is not { Length: > 0 } signingText)
         {
-            reporter.Plain(settings.PublicKey is { Length: > 0 }
+            reporter.Plain(settings.PublicKey.Items.Count > 0
                 ? "remote cache keys: a PublicKey; results are taken only with its signature"
                 : "remote cache keys: none; results are taken unsigned");
             return true;
         }
 
         var message = RandomNumberGenerator.GetBytes(64);
-        var publicKey = Cache.CacheKey.ParsePublic(publicText, "the PublicKey of the remote cache");
+        var publicKeys = settings.PublicKey.Items.Select(text => Cache.CacheKey.ParsePublic(text, "the PublicKey of the remote cache")).ToList();
         var signingKey = Cache.CacheKey.ParseSigning(signingText, "the SigningKey of the remote cache");
-        if (publicKey.Algorithm == signingKey.Algorithm && publicKey.Verify(message, signingKey.Sign(message)))
+        var signature = signingKey.Sign(message);
+        if (publicKeys.Exists(own => own.Algorithm == signingKey.Algorithm && own.Verify(message, signature)))
         {
-            reporter.Plain($"remote cache keys: the SigningKey signs what the PublicKey verifies ({Cache.CacheKey.NameOf(publicKey.Algorithm)})");
+            reporter.Plain($"remote cache keys: the SigningKey signs what the PublicKey verifies ({Cache.CacheKey.NameOf(signingKey.Algorithm)})");
             return true;
         }
 
