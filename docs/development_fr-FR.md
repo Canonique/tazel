@@ -1,4 +1,4 @@
-<!-- translation-of: development.md sha256:85588aa7b163932a14cfbd9dba7bc552984d2f33e0d7acc4217cf5f8c08b4f2a -->
+<!-- translation-of: development.md sha256:916c49fe21451173780e3a763a2c9f9035fe3d55077757b3cf4c544ad1f8f25e -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -21,7 +21,7 @@ outils (SharpFuzz, DocFX) sont dans `dotnet-tools.json`, restaurés par `dotnet 
 
 Sous Linux et macOS, `dotnet publish src/Canonique.Tazel -r <rid>` compile aussi le client en C (`src/Canonique.Tazel.Client`) avec `cc`, le met à la
 place de `tazel` et nomme le programme .NET `tazel-net`. `-p:TazelClientCompiler="clang --target=aarch64-linux-musl -fuse-ld=lld -static"` prend un autre
-compilateur, dont une autre plateforme a besoin, et `-p:TazelClient=false` omet le client. `dotnet build` et `dotnet run` s'en passent. Le client suit
+compilateur, dont une autre plateforme a besoin, et `-p:TazelClient=false` omet le client. `dotnet build` et `dotnet run` s'en passent. Pour Windows, c'est MSVC qui le compile, et `helpers/publish-windows.ps1 -Rid win-x64 -Output <répertoire>` prépare son environnement et publie ; le programme .NET s'y appelle `tazel-net.exe`. Le client suit
 les [Canonique CoreC Coding Standards](https://github.com/Canonique/coding-standards) ; son `.clang-format` demande clang-format 23.
 
 Un `Makefile` GNU à la racine sert également d'assistant interne sous Linux et macOS (`make help`) pour compiler le client C11 de façon

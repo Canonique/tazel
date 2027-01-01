@@ -71,12 +71,73 @@ public sealed class NativeClient : IDisposable
     {
         if (OperatingSystem.IsWindows())
         {
+            if (Msvc() is { } environment)
+            {
+                Program = Path.Combine(_directory, "client.exe");
+                var sources = Directory.EnumerateFiles(Path.Combine(Repository(), "src", "Canonique.Tazel.Client"), "*.c");
+                CompileWithMsvc(environment, Program, sources.Where(file => !file.EndsWith(".Posix.c", StringComparison.Ordinal)));
+                // What stands in the place of tazel-net: it says its words as the script elsewhere does.
+                var itself = Path.Combine(_directory, "itself.c");
+                File.WriteAllText(itself, $$"""
+                    #include <stdio.h>
+                    #include <windows.h>
+                    int wmain(int count, wchar_t** words)
+                    {
+                        char text[1024];
+                        fputs("itself:", stdout);
+                        for (int index = 1; index < count; index++)
+                        {
+                            if (WideCharToMultiByte(CP_UTF8, 0, words[index], -1, text, sizeof(text), NULL, NULL) > 0)
+                                printf(" <%s>", text);
+                        }
+                        return {{NativeClientTests.LeftToTazel}};
+                    }
+                    """);
+                Itself = Path.Combine(_directory, "itself.exe");
+                CompileWithMsvc(environment, Itself, [itself]);
+            }
+
             return;
         }
 
         Program = Path.Combine(_directory, "client");
         CompileWithStrictWarnings("cc", Program);
     }
+
+    // The script that sets up the environment of MSVC, or null without MSVC. CI has to have it.
+    private static string? Msvc()
+    {
+        var installer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft Visual Studio", "Installer", "vswhere.exe");
+        var found = File.Exists(installer)
+            ? RunTool(installer, ["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"]).Trim()
+            : "";
+        Assert.True(found.Length > 0 || Environment.GetEnvironmentVariable("CI") is not { Length: > 0 }, "CI has no MSVC");
+        return found.Length == 0 ? null : Path.Combine(found, "VC", "Auxiliary", "Build", "vcvars64.bat");
+    }
+
+    private void CompileWithMsvc(string environment, string output, IEnumerable<string> sources)
+    {
+        var script = output + ".cmd";
+        var objects = Directory.CreateDirectory(output + ".obj").FullName.Replace('\\', '/');
+        File.WriteAllText(script, $"""
+            @call "{environment}" >nul || exit /b 1
+            @cl /nologo /std:c11 /utf-8 /W4 /WX /O2 /MT /Fo"{objects}/" /Fe"{output}" {string.Join(' ', sources.Order(StringComparer.Ordinal).Select(file => $"\"{file}\""))} ws2_32.lib
+            """.ReplaceLineEndings("\r\n"));
+        RunTool("cmd.exe", ["/d", "/c", script]);
+        Assert.True(File.Exists(output), output);
+    }
+
+    private static string RunTool(string program, string[] arguments)
+    {
+        using var tool = Process.Start(new ProcessStartInfo(program, arguments) { RedirectStandardOutput = true, UseShellExecute = false })!;
+        var said = tool.StandardOutput.ReadToEnd();
+        tool.WaitForExit();
+        Assert.True(tool.ExitCode == 0, $"{program} failed:\n{said}");
+        return said;
+    }
+
+    /// <summary>What stands in the place of <c>tazel-net.exe</c> on Windows.</summary>
+    public string Itself { get; } = "";
 
     internal static void CompileWithStrictWarnings(string compilerPath, string outputPath)
     {
@@ -92,7 +153,7 @@ public sealed class NativeClient : IDisposable
             args.AddRange(GccExtraWarnings);
         }
 
-        args.AddRange(["-O2", "-o", outputPath, .. Directory.EnumerateFiles(sources, "*.c").Order(StringComparer.Ordinal)]);
+        args.AddRange(["-O2", "-o", outputPath, .. Directory.EnumerateFiles(sources, "*.c").Where(file => !file.EndsWith(".Windows.c", StringComparison.Ordinal)).Order(StringComparer.Ordinal)]);
         using var compiler = Process.Start(new ProcessStartInfo(compilerPath, args)
         { RedirectStandardError = true, UseShellExecute = false })!;
         var said = compiler.StandardError.ReadToEnd();
@@ -143,7 +204,7 @@ public sealed class NativeClient : IDisposable
 public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifetime
 {
     // What the script answers when the client leaves a command to Tazel itself.
-    private const int LeftToTazel = 42;
+    internal const int LeftToTazel = 42;
 
     // Its real path, as the client sees it: the temporary directory of macOS is behind a symbolic link.
     private readonly string _directory = RealPath(Directory.CreateTempSubdirectory("tzn").FullName);
@@ -156,16 +217,19 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
 
     public NativeClientTests(NativeClient client)
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has the .NET client");
-        _tazel = Path.Combine(_directory, "tazel");
+        Assert.SkipWhen(client.Program.Length == 0, "this machine has no MSVC");
+        _tazel = Path.Combine(_directory, OperatingSystem.IsWindows() ? "tazel.exe" : "tazel");
         File.Copy(client.Program, _tazel);
         File.WriteAllText(Path.Combine(_directory, "tazel.dll"), "an assembly");
+        if (OperatingSystem.IsWindows())
+        {
+            File.Copy(client.Itself, Path.Combine(_directory, "tazel-net.exe"));
+            return;
+        }
+
         var itself = Path.Combine(_directory, "tazel-net");
         File.WriteAllText(itself, $"#!/bin/sh\nprintf 'itself:'\nprintf ' <%s>' \"$@\"\nexit {LeftToTazel}\n");
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(itself, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
+        File.SetUnixFileMode(itself, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -262,6 +326,7 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
     [Fact]
     public async Task ACommandWithAnotherPriorityKeepsIt()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "only a daemon of Unix has the priority of who started it");
         await ServeAsync((_, _, _, _, _) => Task.FromResult(0));
         Assert.Equal(0, (await RunAsync(["build"])).Status);
         Assert.Equal(LeftToTazel, (await RunAsync(["-n", "5", _tazel, "build"], program: "nice")).Status);
@@ -277,7 +342,8 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
         Assert.Equal(LeftToTazel, (await RunAsync(["build"], new() { ["TAZEL_DAEMON"] = "off" })).Status);
         Assert.Equal(LeftToTazel, (await RunAsync(["build"], new() { ["TAZEL_DAEMON"] = " Off\t" })).Status);
         Assert.Equal(0, (await RunAsync(["build"], new() { ["TAZEL_DAEMON"] = "offline" })).Status);
-        Assert.Equal(LeftToTazel, (await RunAsync(["build"], new() { ["LC_ALL"] = "tr_TR.ISO-8859-9" })).Status);
+        // Windows has no such variable; text goes to its console as UTF-16.
+        Assert.Equal(OperatingSystem.IsWindows() ? 0 : LeftToTazel, (await RunAsync(["build"], new() { ["LC_ALL"] = "tr_TR.ISO-8859-9" })).Status);
         Assert.Equal(0, (await RunAsync(["build"], new() { ["LC_ALL"] = "tr_TR.utf8@x" })).Status);
         Assert.Equal(0, (await RunAsync(["build"], new() { ["LC_ALL"] = "C" })).Status);
         Assert.Equal(LeftToTazel, (await RunAsync(["build"], new() { ["TAZEL_DAEMON_DIR"] = "relative" })).Status);
@@ -294,18 +360,20 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
     [InlineData("TAZEL_HOME", "Daemon")]
     [InlineData("XDG_DATA_HOME", "Tazel/Daemon")]
     [InlineData("HOME", ".local/share/Tazel/Daemon")]
+    [InlineData("LOCALAPPDATA", "Tazel/Daemon")]
     public async Task TheDaemonIsWhereTheDotnetClientLooksForIt(string variable, string below)
     {
-        Assert.SkipUnless(OperatingSystem.IsLinux() || variable == "TAZEL_HOME", "macOS has a directory of its own");
+        Assert.SkipUnless(variable == "TAZEL_HOME" || (variable == "LOCALAPPDATA" ? OperatingSystem.IsWindows() : OperatingSystem.IsLinux()),
+            "another system has this one");
         var home = Path.Combine(_directory, "h");
-        var daemon = Path.Combine(home, below);
+        var daemon = Path.GetFullPath(Path.Combine(home, below));
         await ServeAsync((_, _, _, _, _) => Task.FromResult(5), Config with
         {
             DirectoryPath = daemon,
             SocketPath = Path.Combine(daemon, Path.GetFileName(Config.SocketPath)),
             MetadataPath = Path.Combine(daemon, "d.json"),
         });
-        var unset = new Dictionary<string, string?> { ["TAZEL_DAEMON_DIR"] = null, ["TAZEL_HOME"] = null, ["XDG_DATA_HOME"] = null, [variable] = home };
+        var unset = new Dictionary<string, string?> { ["TAZEL_DAEMON_DIR"] = null, ["TAZEL_HOME"] = null, ["XDG_DATA_HOME"] = null, ["LOCALAPPDATA"] = null, [variable] = home };
         Assert.Equal(5, (await RunAsync(["build"], unset)).Status);
     }
 
@@ -491,6 +559,12 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
         start.Environment["TAZEL_DAEMON_DIR"] = _directory;
         start.Environment["LC_ALL"] = "en_US.UTF-8";
         start.Environment.Remove("TAZEL_DAEMON");
+        if (OperatingSystem.IsWindows())
+        {
+            // Ctrl+Break can be sent to one group of processes alone.
+            start.CreateNewProcessGroup = true;
+        }
+
         foreach (var (name, value) in environment ?? [])
         {
             start.Environment[name] = value;
@@ -509,8 +583,19 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
         return (client.ExitCode, await output, await errors);
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
+    private static extern int GenerateConsoleCtrlEvent(uint kind, uint group);
+
     private static async Task InterruptAsync(Process process)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            const uint CtrlBreak = 1;
+            Assert.NotEqual(0, GenerateConsoleCtrlEvent(CtrlBreak, (uint)process.Id));
+            return;
+        }
+
         using var kill = Process.Start("kill", ["-INT", process.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         await kill.WaitForExitAsync(Cancel);
         Assert.Equal(0, kill.ExitCode);
@@ -519,6 +604,7 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
     [Fact]
     public void CompilesCleanlyWithStrictWarningsOnAvailableCompilers()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "MSVC compiles it there with /W4 /WX");
         foreach (var name in new[] { "gcc", "clang" })
         {
             if (Canonique.Tazel.Driver.Host.Which(name) is { } path)
@@ -528,6 +614,10 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
         }
     }
 
+    // Without a symbolic link of macOS, and without a short name of Windows such as RUNNER~1: the client knows its real path.
     private static string RealPath(string path) =>
-        OperatingSystem.IsMacOS() && path.StartsWith("/var/", StringComparison.Ordinal) ? "/private" + path : path;
+        OperatingSystem.IsMacOS() && path.StartsWith("/var/", StringComparison.Ordinal) ? "/private" + path
+        : OperatingSystem.IsWindows() && Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp", Path.GetFileName(path))
+            is var real && Directory.Exists(real) ? real
+        : path;
 }

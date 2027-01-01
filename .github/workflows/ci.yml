@@ -69,6 +69,10 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      - name: Build the client with the Makefile
+        if: runner.os == 'Linux'
+        run: make client
+
       - name: Run the built Tazel
         run: dotnet src/Canonique.Tazel/bin/Release/net10.0/tazel.dll version
 
@@ -85,6 +89,32 @@ jobs:
           directory: artifacts/coverage
           flags: ${{ runner.os }}
           fail_ci_if_error: true
+
+  windows-client:
+    name: Client in C (windows-2025, MSVC)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/dotnet
+
+      - name: Publish for ARM
+        shell: pwsh
+        run: ./helpers/publish-windows.ps1 -Rid win-arm64 -Output artifacts/arm64
+
+      - name: Publish for x64
+        shell: pwsh
+        run: ./helpers/publish-windows.ps1 -Rid win-x64 -Output artifacts/x64
+
+      # The installed Tazel with its real daemon, and the time that the .NET client takes for the same command.
+      - name: Run a command in the daemon
+        shell: pwsh
+        env:
+          TAZEL_DAEMON: start
+        run: ./helpers/try-windows-client.ps1 -Tazel (Resolve-Path artifacts/x64)
 
   reference:
     name: DocFX

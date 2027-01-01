@@ -258,12 +258,12 @@ static size_t
 FindUserDirectory(char* aOut_pDirectory)
 {
         const char* pBase = Tazel_Platform_FindVariable("TAZEL_HOME");
-        const char* pRest = "/User";
+        const char* pRest = TAZEL_PLATFORM_SEPARATOR "User";
 
         if(pBase == NULL)
         {
                 pBase = Tazel_Platform_FindVariable(TAZEL_PLATFORM_HOME);
-                pRest = "/.Tazel/User";
+                pRest = TAZEL_PLATFORM_SEPARATOR ".Tazel" TAZEL_PLATFORM_SEPARATOR "User";
         }
 
         if(pBase == NULL || !Tazel_Platform_IsAbsolute(pBase))
@@ -347,7 +347,7 @@ KeepDaemonDirectory(const char* aIn_pUserDirectory,
         if(before > 0U)
         {
                 memcpy(aOut_pKept, aIn_pUserDirectory, aLength);
-                aOut_pKept[ aLength ] = '/';
+                aOut_pKept[ aLength ] = TAZEL_PLATFORM_SEPARATOR[ 0 ];
         }
 
         memcpy(aOut_pKept + before, aIn_pValue, length + 1U);

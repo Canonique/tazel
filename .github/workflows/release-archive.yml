@@ -32,7 +32,7 @@ env:
 jobs:
   archive:
     name: Archive
-    runs-on: ${{ startsWith(inputs.rid, 'osx-') && 'macos-26' || (startsWith(inputs.rid, 'linux-') && endsWith(inputs.rid, '-arm64')) && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    runs-on: ${{ startsWith(inputs.rid, 'osx-') && 'macos-26' || startsWith(inputs.rid, 'win-') && 'windows-2025' || (startsWith(inputs.rid, 'linux-') && endsWith(inputs.rid, '-arm64')) && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +63,7 @@ jobs:
       # machine code for the RID beside their IL, so a command does not wait for the JIT to compile Tazel and its
       # libraries first; on another runtime the IL runs as it is.
       - name: Publish
+        if: ${{ !startsWith(inputs.rid, 'win-') }}
         shell: bash
         env:
           RID: ${{ inputs.rid }}
@@ -76,21 +77,29 @@ jobs:
             # The oldest macOS that .NET 10 supports.
             osx-arm64) compiler="clang -target arm64-apple-macos14.0" ;;
             osx-x64) compiler="clang -target x86_64-apple-macos14.0" ;;
-            *) compiler="" ;; # Windows has the .NET client.
+            *) echo "no compiler for $RID" >&2; exit 1 ;;
           esac
           dotnet publish src/Canonique.Tazel -c Release -r "$RID" --self-contained false -p:PublishReadyToRun=true \
-            ${compiler:+"-p:TazelClientCompiler=$compiler"} -o "artifacts/$TAG-$RID"
+            "-p:TazelClientCompiler=$compiler" -o "artifacts/$TAG-$RID"
           if [[ "$RID" == osx-* ]]; then
             strip "artifacts/$TAG-$RID/tazel"
           elif [[ "$RID" == linux-* ]]; then
             file "artifacts/$TAG-$RID/tazel" | grep "statically linked" || { file "artifacts/$TAG-$RID/tazel" >&2; exit 1; }
           fi
           cd artifacts
-          if [[ "$RID" == win-* ]]; then
-            zip -qr "$TAG-$RID.zip" "$TAG-$RID"
-          else
-            tar -cJf "$TAG-$RID.tar.xz" "$TAG-$RID"
-          fi
+          tar -cJf "$TAG-$RID.tar.xz" "$TAG-$RID"
+
+      # MSVC compiles the client there, with the C library in the program. For ARM it does so on this x64 machine.
+      - name: Publish for Windows
+        if: startsWith(inputs.rid, 'win-')
+        shell: pwsh
+        env:
+          RID: ${{ inputs.rid }}
+        run: |
+          ./helpers/publish-windows.ps1 -Rid $env:RID -Output "artifacts/$env:TAG-$env:RID"
+          Set-Location artifacts
+          7z a -tzip "$env:TAG-$env:RID.zip" "$env:TAG-$env:RID" | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

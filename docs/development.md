@@ -18,7 +18,7 @@ Every warning of the compiler and of the .NET analyzers is an error. Packages an
 
 On Linux and macOS, `dotnet publish src/Canonique.Tazel -r <rid>` also compiles the client in C (`src/Canonique.Tazel.Client`)
 with `cc`, puts it in the place of `tazel` and calls the .NET program `tazel-net`. `-p:TazelClientCompiler="clang --target=aarch64-linux-musl -fuse-ld=lld -static"` takes another compiler, which another platform needs, and `-p:TazelClient=false` leaves the client out.
-`dotnet build` and `dotnet run` do without it. The client follows the
+`dotnet build` and `dotnet run` do without it. For Windows, MSVC compiles it, and `helpers/publish-windows.ps1 -Rid win-x64 -Output <directory>` sets up its environment and publishes; the .NET program is `tazel-net.exe` there. The client follows the
 [Canonique CoreC Coding Standards](https://github.com/Canonique/coding-standards); its `.clang-format` needs clang-format 23.
 
 A top-level GNU `Makefile` is also provided as an internal helper on Linux and macOS (`make help`) to build the C11 client
