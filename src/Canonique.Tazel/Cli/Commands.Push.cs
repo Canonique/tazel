@@ -136,9 +136,10 @@ internal sealed partial class Commands
     private async Task<int> VerifyArchiveAsync(string archive, string destination, ResolvedRegistries registries, OutputOptions output, CancellationToken cancel)
     {
         var unpacked = ModuleArchive.Unpack(archive, destination);
-        if (registries.Entries.Any(entry => entry.Mirrors.Any(mirror => mirror.IsFile)))
+        if (registries.Entries.Any(entry => entry.IsRelative))
         {
-            // An address such as ../registry counts from the module, and the copy is somewhere else.
+            // An address such as ../registry counts from the module, and the copy is somewhere else. Nobody who depends on the
+            // module reads this file, and the archive keeps the one of the module.
             await File.WriteAllTextAsync(Path.Combine(unpacked, TazelRegistriesFile.FileName), TazelRegistriesFile.Render(registries.Entries, destination), cancel).ConfigureAwait(false);
         }
 

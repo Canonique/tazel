@@ -24,6 +24,9 @@ namespace Canonique.Tazel.Portal;
 /// <param name="root">Its directory, which has to be there.</param>
 internal sealed class RegistryWriter(string name, string root)
 {
+    // In the registry itself, for everybody who may write there.
+    private const string LockFile = ".push.lock";
+
     private static readonly TimeSpan LockPatience = TimeSpan.FromMinutes(1);
 
     /// <summary>The directory of a version below its module.</summary>
@@ -57,10 +60,18 @@ internal sealed class RegistryWriter(string name, string root)
         var package = Path.Combine(root, manifest.Group, manifest.Name);
         try
         {
-            OwnPaths.RejectLinks(Path.Combine(package, "index.json"), root);
-            var held = await PathLock.TakeAsync("registry", package, LockPatience, cancel).ConfigureAwait(false);
+            // A drive that is not mounted is no empty registry.
+            if (!Directory.Exists(root))
+            {
+                throw new ProjectException($"the registry {name}: there is no directory {root}");
+            }
+
+            var held = await PathLock.TakeAsync(Path.Combine(root, LockFile), LockPatience, cancel).ConfigureAwait(false);
             await using (held.ConfigureAwait(false))
             {
+                // Before anything is written or removed: a link could lead out of the registry.
+                OwnPaths.RejectLinks(Path.Combine(package, "index.json"), root);
+                OwnPaths.RejectLinks(Path.Combine(package, "versions", manifest.Version, "manifest.json"), root);
                 var version = NuGetVersion.Parse(manifest.Version);
                 var others = await IndexWithoutAsync(manifest.Group, manifest.Name, version, cancel).ConfigureAwait(false);
                 var digest = await WriteFilesAsync(package, manifest, files, cancel).ConfigureAwait(false);

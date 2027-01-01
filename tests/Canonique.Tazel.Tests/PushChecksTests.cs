@@ -75,7 +75,7 @@ public sealed class PushChecksTests : IDisposable
     public async Task GitNamesWhatIsInNoCommit()
     {
         Assert.SkipWhen(Host.Which("git") is null, "there is no git here");
-        string[] files = ["changed.c", "ignored.c", "kept.c", "new name.c", "staged.c", "çay.c"];
+        string[] files = ["built/deep/made.c", "changed.c", "ignored.c", "kept.c", "new name.c", "staged.c", "çay.c"];
         Assert.Null(await GitState.OfAsync(_module.Root, files, Cancel));
 
         var inner = Path.Combine(_module.Root, "libs", "json");
@@ -84,7 +84,7 @@ public sealed class PushChecksTests : IDisposable
             _module.Write("libs/json/" + name, name);
         }
 
-        _module.Write("libs/json/.gitignore", "ignored.c\n");
+        _module.Write("libs/json/.gitignore", "ignored.c\nbuilt/\n");
         Git("init", "--quiet");
         var empty = (await GitState.OfAsync(inner, files, Cancel))!;
         Assert.Equal((null, "changed.c kept.c"), (empty.Revision, string.Join(' ', empty.Uncommitted)));
@@ -93,6 +93,7 @@ public sealed class PushChecksTests : IDisposable
 
         _module.Write("libs/json/changed.c", "other");
         _module.Write("libs/json/ignored.c", "");
+        _module.Write("libs/json/built/deep/made.c", "");
         _module.Write("libs/json/staged.c", "");
         _module.Write("libs/json/çay.c", "");
         _module.Write("elsewhere.c", "");
@@ -101,7 +102,7 @@ public sealed class PushChecksTests : IDisposable
 
         var state = (await GitState.OfAsync(inner, files, Cancel))!;
         Assert.Matches("^[0-9a-f]{40,64}$", state.Revision);
-        Assert.Equal(["changed.c", "ignored.c", "new name.c", "staged.c", "çay.c"], state.Uncommitted);
+        Assert.Equal(["built/deep/made.c", "changed.c", "ignored.c", "new name.c", "staged.c", "çay.c"], state.Uncommitted);
         Assert.Empty((await GitState.OfAsync(inner, ["kept.c"], Cancel))!.Uncommitted);
     }
 

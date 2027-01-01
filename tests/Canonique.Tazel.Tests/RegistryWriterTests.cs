@@ -132,14 +132,58 @@ public sealed class RegistryWriterTests : IDisposable
     [Fact]
     public async Task ALockIsWaitedForAndThenGivenUp()
     {
-        var path = Path.Combine(_root, "a");
-        await using (await PathLock.TakeAsync("test", path, TimeSpan.Zero, Cancel))
+        var file = Path.Combine(_root, "a");
+        await using (await PathLock.TakeAsync(file, TimeSpan.Zero, Cancel))
         {
-            await Assert.ThrowsAnyAsync<IOException>(() => PathLock.TakeAsync("test", path, TimeSpan.FromMilliseconds(200), Cancel));
-            await (await PathLock.TakeAsync("other", path, TimeSpan.Zero, Cancel)).DisposeAsync();
+            await Assert.ThrowsAnyAsync<IOException>(() => PathLock.TakeAsync(file, TimeSpan.FromMilliseconds(200), Cancel));
         }
 
-        await (await PathLock.TakeAsync("test", path, TimeSpan.Zero, Cancel)).DisposeAsync();
+        await (await PathLock.TakeAsync(file, TimeSpan.Zero, Cancel)).DisposeAsync();
+        await Assert.ThrowsAsync<DirectoryNotFoundException>(() => PathLock.TakeAsync(Path.Combine(_root, "none", "a"), TimeSpan.FromMinutes(5), Cancel));
+    }
+
+    [Theory]
+    [InlineData("com.example")]
+    [InlineData("com.example/json")]
+    [InlineData("com.example/json/versions")]
+    [InlineData("com.example/json/versions/1.0.0")]
+    public async Task NothingIsWrittenThroughALink(string link)
+    {
+        var elsewhere = Directory.CreateDirectory(Path.Combine(_root, "elsewhere")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(elsewhere, "kept"), "", Cancel);
+        var path = Path.Combine(_registry, link);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try
+        {
+            Directory.CreateSymbolicLink(path, elsewhere);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip("this user may not make symbolic links");
+        }
+
+        Assert.Contains("is a symbolic link", (await Assert.ThrowsAsync<ProjectException>(() => AddAsync("1.0.0"))).Message, StringComparison.Ordinal);
+        Assert.Equal(["kept"], Directory.GetFileSystemEntries(elsewhere).Select(Path.GetFileName));
+    }
+
+    [Theory]
+    [InlineData("a.o", "7F454C46", true)]
+    [InlineData("a", "CFFAEDFE", true)]
+    [InlineData("a.dylib", "CAFEBABE", true)]
+    [InlineData("a.lib", "213C617263683E0A", true)]
+    [InlineData("a.a", "213C7468696E3E0A", true)]
+    [InlineData("a.exe", "4D5A9000", true)]
+    [InlineData("a.obj", "6486", true)]
+    [InlineData("a.obj", "4C01", true)]
+    [InlineData("a.obj", "64AA", true)]
+    [InlineData("a.OBJ", "0000FFFF", true)]
+    [InlineData("a.txt", "4D5A9000", false)]
+    [InlineData("a.txt", "6486", false)]
+    [InlineData("a.o", "", false)]
+    public void WhatACompilerWroteIsToldByItsFirstBytes(string file, string bytes, bool compiled)
+    {
+        File.WriteAllBytes(Path.Combine(_root, file), Convert.FromHexString(bytes));
+        Assert.Equal(compiled, ModuleArchive.Compiled(_root, [file]).Count == 1);
     }
 
     private RegistryClient Client() => new("ours", new Uri(_registry), new DirectoryRegistryFiles("ours", _registry));

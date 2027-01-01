@@ -28,7 +28,8 @@ internal sealed record GitState(string? Revision, IReadOnlyList<string> Uncommit
                 : throw new ProjectException($"git cannot say whether the files of {root} are committed: {errors.Trim()}");
         }
 
-        // Ignored files too: one that goes into the archive is in no commit either.
+        // Ignored files too: one that goes into the archive is in no commit either. With all untracked files Git names every
+        // file in an ignored directory, and not the directory.
         (code, var status, errors) = await GitAsync(root, cancel,
             "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=traditional", "--", ".").ConfigureAwait(false);
         if (code != 0)
@@ -45,17 +46,19 @@ internal sealed record GitState(string? Revision, IReadOnlyList<string> Uncommit
     private static HashSet<string> Changed(string status, string prefix)
     {
         var changed = new HashSet<string>(StringComparer.Ordinal);
-        var entries = status.Split('\0', StringSplitOptions.RemoveEmptyEntries);
-        for (var index = 0; index < entries.Length; index++)
+        var entries = new Queue<string>(status.Split('\0', StringSplitOptions.RemoveEmptyEntries));
+        while (entries.TryDequeue(out var entry))
         {
-            var entry = entries[index];
             if (entry[3..].StartsWith(prefix, StringComparison.Ordinal))
             {
                 changed.Add(entry[(3 + prefix.Length)..]);
             }
 
-            // The next one is the name that a renamed or copied file had.
-            index += entry[0] is 'R' or 'C' || entry[1] is 'R' or 'C' ? 1 : 0;
+            if (entry[0] is 'R' or 'C' || entry[1] is 'R' or 'C')
+            {
+                // The name that a renamed or copied file had.
+                _ = entries.Dequeue();
+            }
         }
 
         return changed;

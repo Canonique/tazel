@@ -94,13 +94,16 @@ internal static class ModuleArchive
 
     private static bool IsCompiled(string file)
     {
+        // .o and .obj of Windows begin with the machine alone: x64, x86, ARM64, and 0 with 0xFFFF for a large one.
+        var isObject = Path.GetExtension(file).ToUpperInvariant() is ".OBJ" or ".O";
         Span<byte> start = stackalloc byte[8];
         using var stream = System.IO.File.OpenRead(file);
         var read = start[..stream.ReadAtLeast(start, start.Length, throwOnEndOfStream: false)];
         return read.StartsWith("\u007fELF"u8) || read.StartsWith("!<arch>\n"u8) || read.StartsWith("!<thin>\n"u8) ||
             read.StartsWith((ReadOnlySpan<byte>)[0xCF, 0xFA, 0xED, 0xFE]) || read.StartsWith((ReadOnlySpan<byte>)[0xCA, 0xFE, 0xBA, 0xBE]) ||
             (read.StartsWith("MZ"u8) && Path.GetExtension(file).ToUpperInvariant() is ".EXE" or ".DLL" or ".SYS") ||
-            (read.StartsWith((ReadOnlySpan<byte>)[0x64, 0x86]) && Path.GetExtension(file).ToUpperInvariant() is ".OBJ" or ".O");
+            (isObject && (read.StartsWith((ReadOnlySpan<byte>)[0x64, 0x86]) || read.StartsWith((ReadOnlySpan<byte>)[0x4C, 0x01]) ||
+                read.StartsWith((ReadOnlySpan<byte>)[0x64, 0xAA]) || read.StartsWith((ReadOnlySpan<byte>)[0, 0, 0xFF, 0xFF])));
     }
 
     /// <summary>Writes <paramref name="files"/> of the module at <paramref name="root"/> below <paramref name="baseName"/>.</summary>
