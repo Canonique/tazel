@@ -122,14 +122,18 @@ internal static partial class ReapiActions
 
         properties["ISA"] = IsaOf(platform.Cpu);
         properties["OSFamily"] = OSFamilyOf(platform.GetOS());
-        if (Path.IsPathFullyQualified(arguments[0]))
+        // In the form of a remote run the programs are inputs, unless it still names one of this host.
+        if (form is null || Path.IsPathFullyQualified(arguments[0]))
         {
-            if (digests.ToolsOf(action) is not { } tool)
+            if (digests.ToolsOf(action) is not { } tools)
             {
                 return null;
             }
 
-            properties[HostToolProperty] = tool;
+            if (tools.Length > 0)
+            {
+                properties[HostToolProperty] = tools;
+            }
         }
 
         var platformMessage = new Re.Platform();

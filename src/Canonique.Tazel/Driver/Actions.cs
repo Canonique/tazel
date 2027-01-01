@@ -214,6 +214,17 @@ internal sealed class Digests
     /// <summary>What tells <paramref name="program"/> from another version of itself, see <see cref="Tools.IdentityOf"/>.</summary>
     public string ToolOf(string program) => _tools.GetOrAdd(program, path => Tools.IdentityOf(path) ?? Tools.Missing);
 
+    private readonly ConcurrentDictionary<BuildAction, IReadOnlyList<string>> _programs = new(ReferenceEqualityComparer.Instance);
+
+    private readonly ConcurrentDictionary<string, string?> _found = new(StringComparer.Ordinal);
+
+    /// <summary>The programs of this machine that make the outputs of <paramref name="action"/>, see <see cref="Tools.Of"/>.</summary>
+    public IReadOnlyList<string> ProgramsOf(BuildAction action) =>
+        _programs.GetOrAdd(action, asked => Tools.Of(asked, name => _found.GetOrAdd(name, Host.Which)));
+
+    /// <summary>The digest that <paramref name="file"/> has now, to compare with its own.</summary>
+    public string? NowOf(RecordedFile file) => file.Role == RecordedRole.Tool ? ToolOf(file.Path) : Of(file.Path);
+
     /// <summary>
     /// What binds a shared result of <paramref name="action"/> to the programs of this machine that made it; empty when it
     /// names none, and null when one cannot be read.
@@ -221,7 +232,7 @@ internal sealed class Digests
     public string? ToolsOf(BuildAction action)
     {
         ArgumentNullException.ThrowIfNull(action);
-        var tools = Tools.Of(action);
+        var tools = ProgramsOf(action);
         if (tools.Count == 0)
         {
             return Path.IsPathFullyQualified(action.Command[0]) ? Of(action.Command[0]) : "";
@@ -306,21 +317,12 @@ internal sealed class ActionCache(Digests digests, ActionStore store, bool enabl
             return Reason(action, RebuildCause.CommandChanged, null, null, null);
         }
 
-        var files = new Dictionary<string, string>(StringComparer.Ordinal);
-        var programs = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var file in record.Files)
-        {
-            files[file.Path] = file.Digest;
-            if (file.Role == RecordedRole.Tool)
-            {
-                programs.Add(file.Path);
-            }
-        }
+        var files = record.ByPath();
 
         var outputs = action.Outputs.Select(action.Full).ToHashSet(StringComparer.Ordinal);
-        foreach (var (file, was) in files.OrderBy(entry => outputs.Contains(entry.Key)).ThenBy(entry => entry.Key, StringComparer.Ordinal))
+        foreach (var (file, recorded) in files.OrderBy(entry => outputs.Contains(entry.Key)).ThenBy(entry => entry.Key, StringComparer.Ordinal))
         {
-            var now = programs.Contains(file) ? digests.ToolOf(file) : digests.Of(file);
+            var (was, now) = (recorded.Digest, digests.NowOf(recorded));
             if (now != was)
             {
                 var cause = outputs.Contains(file) ? RebuildCause.OutputChanged : RebuildCause.InputChanged;
@@ -338,7 +340,7 @@ internal sealed class ActionCache(Digests digests, ActionStore store, bool enabl
         }
 
         // A record of Tazel 0.8 names no program, so nobody knows which one made the outputs.
-        return Tools.Of(action).FirstOrDefault(tool => !files.ContainsKey(tool)) is { } unknown
+        return digests.ProgramsOf(action).FirstOrDefault(tool => !files.ContainsKey(tool)) is { } unknown
             ? Reason(action, RebuildCause.InputAdded, unknown, null, digests.ToolOf(unknown))
             : null;
     }
@@ -362,7 +364,7 @@ internal sealed class ActionCache(Digests digests, ActionStore store, bool enabl
         var files = new SortedDictionary<string, RecordedRole>(StringComparer.Ordinal);
         foreach (var (paths, role) in new[]
         {
-            (Tools.Of(action), RecordedRole.Tool), (discovered, RecordedRole.Discovered), (action.Inputs, RecordedRole.Input), (action.Outputs, RecordedRole.Output),
+            (digests.ProgramsOf(action), RecordedRole.Tool), (discovered, RecordedRole.Discovered), (action.Inputs, RecordedRole.Input), (action.Outputs, RecordedRole.Output),
         })
         {
             foreach (var path in paths)

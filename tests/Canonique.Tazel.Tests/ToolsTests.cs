@@ -93,13 +93,93 @@ public sealed class ToolsTests : IDisposable
     public void TheProgramsOfAnActionAreThoseThatStandFirstAndTheLinker()
     {
         var (cache, compiler, lld) = (Program("ccache", "1"), Program("cxx", "1"), Program("ld.lld", "1"));
-        Assert.Equal([cache, compiler], Tools.Of(Action(ActionKind.Compile, cache, compiler, "-c", "/in/a.c")));
-        Assert.Equal([compiler], Tools.Of(Action(ActionKind.Compile, "cxx", "-c", "a.c")));
-        Assert.Equal([compiler], Tools.Of(Action(ActionKind.Archive, compiler, "/in/a.o", "/out/a")));
-        Assert.Equal([compiler, lld], Tools.Of(Action(ActionKind.Link, compiler, "-fuse-ld=bfd", "-fuse-ld=lld", "a.o")));
-        Assert.Equal([compiler, cache], Tools.Of(Action(ActionKind.Link, compiler, "-fuse-ld=" + cache, "a.o")));
-        Assert.Empty(Tools.Of(Action(ActionKind.Step, compiler)));
-        Assert.Empty(Tools.Of(Action(ActionKind.Compile, "no-such-compiler-anywhere")));
+        Assert.Equal([cache, compiler], Of(Action(ActionKind.Compile, cache, compiler, "-c", "/in/a.c")));
+        Assert.Equal([compiler], Of(Action(ActionKind.Compile, "cxx", "-c", "a.c")));
+        Assert.Equal([compiler], Of(Action(ActionKind.Archive, compiler, "/in/a.o", "/out/a")));
+        Assert.Equal([compiler, lld], Of(Action(ActionKind.Link, compiler, "-fuse-ld=bfd", "-fuse-ld=lld", "a.o")));
+        Assert.Equal([compiler, cache], Of(Action(ActionKind.Link, compiler, "-fuse-ld=" + cache, "a.o")));
+        Assert.Empty(Of(Action(ActionKind.Step, compiler)));
+        Assert.Empty(Of(Action(ActionKind.Compile, "no-such-compiler-anywhere")));
+    }
+
+    private static IReadOnlyList<string> Of(BuildAction action) => Tools.Of(action, Host.Which);
+
+    [Fact]
+    public void TheLinkerIsTheOneThatTheCompilerTakes()
+    {
+        var (cross, versioned, plain) = (Program("m-linux-g++", "1"), Program("m-linux-g++-15", "1"), Program("g++-15", "1"));
+        var (linker, crossLinker, mold) = (Program("ld", "1"), Program("m-linux-ld", "1"), Program("ld.mold", "1"));
+        string LinkerOf(string compiler, params string[] options) => Of(Action(ActionKind.Link, [compiler, .. options, "a.o"]))[^1];
+        Assert.Equal(crossLinker, LinkerOf(cross));
+        Assert.Equal(crossLinker, LinkerOf(versioned));
+        Assert.Equal(linker, LinkerOf(plain));
+        // There is no m-linux-ld.mold.
+        Assert.Equal(mold, LinkerOf(cross, "-fuse-ld=mold"));
+        Assert.Equal(cross, LinkerOf(plain, "-fuse-ld=mold", "--ld-path=" + cross));
+        Assert.Equal(plain, LinkerOf(plain, "-fuse-ld=no-such-linker"));
+
+        var other = Directory.CreateDirectory(Path.Combine(_module.Root, "other")).FullName;
+        Assert.Equal(crossLinker, LinkerOf(cross, "-B" + other));
+        File.Copy(linker, Path.Combine(other, "ld"));
+        Assert.Equal(Path.Combine(other, "ld"), LinkerOf(cross, "-B" + other));
+    }
+
+    [Fact]
+    public void AProgramOfTheModuleIsAnInputOrFoundInIt()
+    {
+        Directory.CreateDirectory(Path.Combine(_module.Root, "bin"));
+        File.WriteAllText(Path.Combine(_module.Root, "bin", "cc"), "");
+        BuildAction Compile(params string[] inputs) => new()
+        {
+            Kind = ActionKind.Compile, Description = "x", Command = ["bin/cc", "a.c"], Directory = _module.Root, Inputs = inputs, Outputs = ["a.o"],
+        };
+        Assert.Empty(Of(Compile("bin/cc", "a.c")));
+        Assert.Equal([Path.Combine(_module.Root, "bin", "cc")], Of(Compile("a.c")));
+        File.Delete(Path.Combine(_module.Root, "bin", "cc"));
+        Assert.Empty(Of(Compile("a.c")));
+    }
+
+    [Fact]
+    public void AProgramThatDoesNotEndIsNotWaitedFor()
+    {
+        var file = Program("slow", "1");
+        File.WriteAllText(file + ".version", "sleep 20\n");
+        Assert.Equal("", Tools.VersionOf(file, TimeSpan.FromMilliseconds(100)));
+    }
+
+    [Fact]
+    public void ASharedResultIsBoundToTheProgramsHoweverTheyAreNamed()
+    {
+        string? KeyOf() => new Digests().ToolsOf(Action(ActionKind.Compile, "cxx", "-c", "/in/a.c"));
+        Program("cxx", "one");
+        var one = KeyOf();
+        Program("cxx", "two");
+        Assert.NotEqual(one, KeyOf());
+        Assert.Null(new Digests().ToolsOf(Action(ActionKind.Compile, "/no/such/compiler", "-c", "/in/a.c")));
+        Assert.Equal("", new Digests().ToolsOf(Action(ActionKind.Compile, "no-such-compiler-anywhere")));
+    }
+
+    [Fact]
+    public async Task AnotherLinkerThatComesFirstNowLinksAgain()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var compiler = Program("cxx", "1");
+        Program("ld", "1");
+        var output = Path.Combine(_module.Root, "a");
+        await File.WriteAllTextAsync(output, "", cancel);
+        var link = new BuildAction
+        {
+            Kind = ActionKind.Link, Description = "x", Command = [compiler, "-o", "a"], Directory = _module.Root, Inputs = [], Outputs = [output],
+        };
+        var graph = ActionGraph.Open(Path.Combine(_module.Root, "state"), new Digests());
+        await graph.RecordAsync(link, cancel);
+        Assert.True(await graph.IsCurrentAsync(link, cancel));
+        graph.Save();
+
+        var first = Directory.CreateDirectory(Path.Combine(_module.Root, "first")).FullName;
+        File.Copy(Path.Combine(_programs, "ld"), Path.Combine(first, "ld"));
+        using var path = new EnvironmentVariable("PATH", first + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
+        Assert.False(await ActionGraph.Open(Path.Combine(_module.Root, "state"), new Digests()).IsCurrentAsync(link, cancel));
     }
 
     [Fact]

@@ -37,7 +37,20 @@ internal readonly record struct RecordedFile(string Path, string Digest, Recorde
 /// <param name="Target">The label of its target; null for none.</param>
 /// <param name="Files">Every input, discovered input and output, with its digest.</param>
 internal sealed record ActionRecord(
-    string Id, string Output, string Key, ActionKind Kind, string? Target, IReadOnlyList<RecordedFile> Files);
+    string Id, string Output, string Key, ActionKind Kind, string? Target, IReadOnlyList<RecordedFile> Files)
+{
+    /// <summary>The files by their paths.</summary>
+    public Dictionary<string, RecordedFile> ByPath()
+    {
+        var files = new Dictionary<string, RecordedFile>(StringComparer.Ordinal);
+        foreach (var file in Files)
+        {
+            files[file.Path] = file;
+        }
+
+        return files;
+    }
+}
 
 /// <summary>What is known of a test in one configuration.</summary>
 /// <param name="Configuration">The configuration, <c>&lt;platform&gt;-&lt;mode&gt;[-coverage]/&lt;fingerprint&gt;</c>.</param>

@@ -206,7 +206,7 @@ internal sealed class ActionGraph
         var dependencies = new List<NodeKey> { KeyOf(action) };
         dependencies.AddRange(action.Prerequisites.Select(NodeOf));
         var code = CodeFilesOf(action, files);
-        dependencies.AddRange(Tools.Of(action).Where(tool => !seen.Contains(tool)).Select(tool => new NodeKey(ToolKind, tool)));
+        dependencies.AddRange(_digests.ProgramsOf(action).Where(tool => !seen.Contains(tool)).Select(tool => new NodeKey(ToolKind, tool)));
         dependencies.AddRange(files.Select(file => new NodeKey(code.Contains(file) ? CodeKind : FileKind, file)));
         var outputs = new StringBuilder();
         foreach (var output in action.Outputs.Select(action.Full))
@@ -401,9 +401,10 @@ internal sealed class ActionGraph
     private static NodeKey KeyOf(BuildAction action) => new(KeyKind, ActionStore.IdOf(action));
 
     // The action's key is an input set by the build itself; the same key as before is no change.
-    private void SetKey(BuildAction action) => _engine.SetInput(KeyOf(action), null, ContentHash.FromString(KeyVersion + action.Key));
+    private void SetKey(BuildAction action) => _engine.SetInput(KeyOf(action), null, 
+        ContentHash.FromString($"{KeyVersion}{action.Key}\n{string.Join('\n', _digests.ProgramsOf(action))}"));
 
-    // Another one than the last makes every action ask the action cache once: graphs of Tazel 0.8 do not know the programs.
+    // The paths of the programs are part of it, since another one may come first on PATH now. Another version than the last makes every action ask the action cache once: graphs of Tazel 0.8 do not know the programs.
     private const string KeyVersion = "2\n";
 
     // The file's state by its stamp: the old hash when the stamp did not move, else its digest.

@@ -22,37 +22,51 @@ internal static class Tools
     /// <summary>Stands in a record for a program that is not there, as on a machine whose actions run elsewhere.</summary>
     public static string Missing { get; } = Digests.Sha256("missing"u8.ToArray());
 
-    private const string LinkerChoice = "-fuse-ld=";
-
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
     // By the path and the stamp of the program, so a program that changed is asked again.
     private static readonly ConcurrentDictionary<string, Lazy<string?>> Known = new(StringComparer.Ordinal);
 
     /// <summary>The full paths of the programs of <paramref name="action"/>; none for a step, which Tazel knows nothing about.</summary>
-    public static IReadOnlyList<string> Of(BuildAction action)
+    /// <param name="action">The action.</param>
+    /// <param name="which">Finds a program on PATH.</param>
+    public static IReadOnlyList<string> Of(BuildAction action, Func<string, string?> which)
     {
         ArgumentNullException.ThrowIfNull(action);
+        ArgumentNullException.ThrowIfNull(which);
         if (action.Kind == ActionKind.Step || action.Work is not null)
         {
             return [];
         }
 
-        // Another program may stand before the compiler, such as ccache.
-        var tools = action.Command.TakeWhile(part =>
-            Path.IsPathFullyQualified(part) && !action.Inputs.Contains(part, StringComparer.Ordinal) &&
-            !action.Outputs.Contains(part, StringComparer.Ordinal)).ToList();
-        if (tools.Count == 0 && Host.Which(action.Command[0]) is { } found)
+        var tools = new List<string>();
+        // A program of the module is an input, and compared as one.
+        if (!action.Inputs.Contains(action.Command[0], StringComparer.Ordinal) && PathOf(action, action.Command[0], which) is { } first)
         {
-            tools.Add(found);
+            tools.Add(first);
         }
 
-        if (action.Kind == ActionKind.Link && LinkerOf(action.Command) is { } linker)
+        // Another program may stand before the compiler, such as ccache.
+        tools.AddRange(action.Command.Skip(1).TakeWhile(part => Path.IsPathFullyQualified(part) &&
+            !action.Inputs.Contains(part, StringComparer.Ordinal) && !action.Outputs.Contains(part, StringComparer.Ordinal)));
+        if (action.Kind == ActionKind.Link && tools.Count > 0 && LinkerOf(action.Command, tools[^1], which) is { } linker)
         {
             tools.Add(linker);
         }
 
         return [.. tools.Distinct(StringComparer.Ordinal)];
+    }
+
+    private static string? PathOf(BuildAction action, string program, Func<string, string?> which)
+    {
+        if (Path.IsPathFullyQualified(program))
+        {
+            return program;
+        }
+
+        return program.Contains('/', StringComparison.Ordinal)
+            ? File.Exists(action.Full(program)) ? action.Full(program) : null
+            : which(program);
     }
 
     /// <summary>
@@ -68,13 +82,26 @@ internal static class Tools
             : null;
     }
 
-    // The linker that the compiler starts, as far as its command says and PATH has it.
-    private static string? LinkerOf(IReadOnlyList<string> command)
+    // The linker that the compiler starts, as far as its command and its name say. A compiler for another platform, such as
+    // aarch64-linux-gnu-g++, takes the linker of that name.
+    private static string? LinkerOf(IReadOnlyList<string> command, string compiler, Func<string, string?> which)
     {
         // The last one counts.
-        var choice = command.LastOrDefault(part => part.StartsWith(LinkerChoice, StringComparison.Ordinal))?[LinkerChoice.Length..];
-        string[] names = choice is null ? ["ld"] : Path.IsPathFullyQualified(choice) ? [choice] : [$"ld.{choice}", $"ld64.{choice}", $"{choice}-link"];
-        return names.Select(Host.Which).FirstOrDefault(found => found is not null);
+        string? Last(string option) => command.LastOrDefault(part => part.StartsWith(option, StringComparison.Ordinal))?[option.Length..];
+        var choice = Last("--ld-path=") ?? Last("-fuse-ld=");
+        if (choice is not null && Path.IsPathFullyQualified(choice))
+        {
+            return choice;
+        }
+
+        string[] names = choice is null ? ["ld"] : [$"ld.{choice}", $"ld64.{choice}", $"{choice}-link"];
+        // Without the version at the end of a name such as g++-15.
+        var name = Path.GetFileName(compiler).TrimEnd("0123456789.".ToCharArray()).TrimEnd('-');
+        var platform = name[..(name.LastIndexOf('-') + 1)];
+        // Directories given with -B come first.
+        return command.Where(part => part.StartsWith("-B", StringComparison.Ordinal) && Path.IsPathFullyQualified(part[2..]))
+            .SelectMany(part => names.Select(linker => Path.Combine(part[2..], linker))).FirstOrDefault(File.Exists)
+            ?? names.Select(linker => platform + linker).Concat(names).Select(which).FirstOrDefault(found => found is not null);
     }
 
     private static string? Read(string program)
@@ -83,7 +110,7 @@ internal static class Tools
         {
             using var stream = File.OpenRead(program);
             var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream));
-            return Digests.Sha256(Encoding.UTF8.GetBytes($"{digest}\n{VersionOf(program)}"));
+            return Digests.Sha256(Encoding.UTF8.GetBytes($"{digest}\n{VersionOf(program, Patience)}"));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -92,7 +119,7 @@ internal static class Tools
     }
 
     // What it says when it knows the option; the digest stands alone for one that does not.
-    private static string VersionOf(string program)
+    internal static string VersionOf(string program, TimeSpan patience)
     {
         var start = new ProcessStartInfo(program, ["--version"])
         {
@@ -110,7 +137,7 @@ internal static class Tools
             process.ErrorDataReceived += (_, _) => { };
             process.BeginErrorReadLine();
             var said = process.StandardOutput.ReadToEndAsync();
-            if (!process.WaitForExit(Patience))
+            if (!process.WaitForExit(patience))
             {
                 process.Kill(entireProcessTree: true);
                 return "";
