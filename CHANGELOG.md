@@ -16,6 +16,7 @@
   - Pre-reads `[DotNET]` from `$TAZEL_HOME/User/tazel_settings.txt` in the native C11 client (`Tazel.Client.c`) before CLR startup so `GCHeapHardLimit` and GC/ThreadPool limits apply cleanly.
   - Introduces unified `ferme_settings.txt` (`[Ferme]`, `[Ferme.TLS]`, `[Ferme.Anonymous]`, `[Ferme.Storage]`, `[Worker]`, `[Worker.MicroVM]`, `[Worker.Storage]`, `[Worker.Properties]`) with repeated `Listen=` and combined serve+internal-worker mode, which stops and says why when its worker cannot run.
   - Adds `tazel settings` and `tazel ferme settings` `validate|what-is|get|edit|delete` commands (keeping legacy `tazel options`/`tazel envs` readable until 1.0.0).
+  - `tazel git add` stages `tazel_settings.txt` too.
   - No other file takes the place of either. `tazel ferme --options-file` does nothing but warn, and is removed in 1.0.0.
   - `;` begins a comment at the start of a line, and after a value belongs to it; `#` begins one after a value too.
   - `[Customize]` says how Tazel prints when the command line does not: `Color`, `Progress` and `Quiet` as the options of those names,
