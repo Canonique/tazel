@@ -6,6 +6,7 @@
 
 ## Unreleased
 
+- The linker of a directory given as `-B directory`, or as one that is not absolute, is the one that links again when it changed.
 - **Security:** `tazel ferme token revoke` stops a worker that is connected. It went on getting leases and bringing results for as long as
   its connection lasted.
 - **Security:** an HTTP remote cache with a client certificate, a proxy or `--remote-max-connections` followed redirects, and took the
