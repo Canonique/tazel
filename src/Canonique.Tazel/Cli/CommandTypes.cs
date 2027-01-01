@@ -182,6 +182,14 @@ internal sealed record CleanCommand(OutputOptions Output, bool Expunge, bool Dry
 
 internal sealed record PackageCommand(OutputOptions Output, bool List, bool AllowDirty, string? OutputDir) : Command(Output);
 
+/// <summary><c>tazel push</c>: puts the module into a registry.</summary>
+/// <param name="Output">How Tazel prints.</param>
+/// <param name="Registry">The name of the registry, or null for the one that owns the group, else the one with the highest priority.</param>
+/// <param name="AllowDirty">Whether files that are in no commit may go into the archive.</param>
+/// <param name="NoVerify">Whether the archive is pushed without being built and tested.</param>
+/// <param name="DryRun">Whether everything is done but the push itself.</param>
+internal sealed record PushCommand(OutputOptions Output, string? Registry, bool AllowDirty, bool NoVerify, bool DryRun) : Command(Output);
+
 internal sealed record DistCommand(
     OutputOptions Output,
     IReadOnlyList<string> Labels,

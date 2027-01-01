@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:47794ec9f9cf11a103ea814005f53255cfea077cb561f8c7f524bfa5dbaa66ec -->
+<!-- translation-of: commands.md sha256:b45e6938404fc24d634aecf4b2346a91708b3e794d16791a7d1705a50529f668 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -37,7 +37,8 @@
 | `tazel cache keygen [--algorithm ed25519+ml-dsa-65\|ml-dsa\|ml-dsa-65\|ml-dsa-87\|ed25519\|ecdsa-p384\|ml-kem-768]` | affiche une paire de clés pour signer les résultats d'un cache distant ([Cache distant](remote-cache_fr-FR.md)) |
 | `tazel cache validate [--remote]` | vérifie les enregistrements de `.tazel` et, avec `--remote`, le cache distant, l'exécuteur distant et leurs clés ; ne change rien |
 | `tazel cache repair [--remote]` | supprime les enregistrements abîmés ; avec `--remote`, stocke de nouveau ce qui manque au cache distant |
-| `tazel package [--list] [--allow-dirty] [--output-dir <dir>]` | écrit `.tazel/package/$group.$module-$version.tazel.tar.xz` et son `.sha256sums` (`--list` montre les fichiers et leurs tailles sans rien écrire) |
+| `tazel package [--list] [--allow-dirty] [--output-dir <dir>]` | écrit `.tazel/package/$group.$module-$version.tazel.tar.xz` et son `.sha256sums` (`--list` montre les fichiers et leurs tailles sans rien écrire) ; les fichiers compilés sont refusés, de même que ceux qui ne sont dans aucun commit de Git, sauf avec `--allow-dirty` |
+| `tazel push [--registry <name>] [--allow-dirty] [--noverify] [--dry-run]` | met le module dans un registre qui est un répertoire, une fois que l'archive se construit et réussit ses tests à elle seule : [Publier un module](#publier-un-module) |
 | `tazel custom <name> [arguments]` | lance une commande du `tazel_custom.txt` du répertoire courant |
 | `tazel version [-V\|--verbose] [-o\|--output text\|json]`, `tazel help [command] [--short\|--long]` | affichent la version (au besoin détaillée ou en JSON), ou ce que fait Tazel ou une commande (longueur moyenne par défaut, `--short` bref, `--long` complet) |
 | `tazel explain <code> [--short\|--long]` | explique un code d'erreur (`--short` en une ligne, moyen par défaut, `--long` complet avec des exemples et les codes voisins) |
@@ -751,6 +752,52 @@ contient est un lien symbolique ou ne peut pas être lu, c'est une erreur, et Ta
 
 `tazel log registries` montre ce qui compte. Tazel 0.8 et antérieurs écrivaient ce fichier comme une liste numérotée ; Tazel montre un tel
 fichier sous la nouvelle forme.
+
+## Publier un module
+
+`tazel push` met le module du répertoire courant dans un [registre](#tazel_registriestxt) qui est un répertoire. Un registre
+derrière HTTPS est un tel répertoire sur un serveur web : publiez là où se trouve le répertoire, puis copiez-le.
+
+```sh
+tazel push --registry ours              # vérifier, construire, tester et publier
+tazel push --registry ours --dry-run    # tout sauf l'écriture dans le registre
+```
+
+Sans `--registry`, c'est le registre dont les `Groups` contiennent le groupe du module, sinon le registre actif de plus haute
+priorité `Priority` au-dessus de 0. Tazel nomme le registre et son répertoire avant de faire quoi que ce soit. Quand le registre
+ne peut qu'être lu, il s'arrête et nomme ceux où l'on peut écrire, et ne passe jamais de lui-même à un autre.
+
+`MODULE.csx` doit dire que le module peut être publié, et ce qu'il est :
+
+```csharp
+module = Module.Define(new() {
+    Group = "com.example",
+    Name = "json",
+    Version = "1.2.0",
+    Description = "Reads and writes JSON.",
+    Authors = ["Jane Doe"],
+    License = "MIT",                                  // ou LicenseFile = "LICENSE"
+    Homepage = "https://example.com/json",            // facultatif
+    GitRepository = "https://example.com/json.git"    // facultatif
+});
+
+moduleArchive = ModuleArchive.Define(new() { Push = true });
+```
+
+Ces vérifications viennent d'abord, dans cet ordre. La première qui échoue termine la commande, et rien n'est écrit.
+
+1. **Le module :** tout ce qui manque dans `MODULE.csx` est nommé en une fois. Un module avec un `LocalModule` ne peut pas être
+   publié, car personne d'autre n'a cette archive. Une version que le registre possède déjà non plus : une version publiée ne
+   change jamais.
+2. **Le fichier de verrouillage :** `LOCK.sqlite3` est là et correspond à `MODULE.csx`.
+3. **Les fichiers :** l'archive ne contient aucun fichier compilé, et dans un dépôt Git chacun de ses fichiers est validé tel
+   quel. `--allow-dirty` laisse passer les autres, et le SBOM ne nomme alors aucun commit.
+4. **L'archive :** elle est dépaquetée dans un répertoire vide, où `tazel build //...` et `tazel test //...` s'exécutent en
+   release. On trouve ainsi un fichier que `Exclude` écarte par erreur. `--noverify` omet cette étape, pour une CI qui vient de
+   la faire.
+
+Ensuite la version est écrite : l'archive, son SBOM CycloneDX et `manifest.json`, et en dernier sa ligne dans `index.json`. Une
+publication interrompue ne montre à personne une version incomplète.
 
 ## Travailler sans réseau
 

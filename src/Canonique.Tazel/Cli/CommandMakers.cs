@@ -57,6 +57,7 @@ internal static class CommandMakers
         ["ferme"] = MakeFerme,
         ["trace"] = (scanned, output) => Bare(scanned, new TraceCommand(output, scanned.Last("output"))),
         ["package"] = (scanned, output) => Bare(scanned, new PackageCommand(output, scanned.Has("list"), scanned.Has("allow-dirty"), scanned.Last("output-dir"))),
+        ["push"] = (scanned, output) => Bare(scanned, new PushCommand(output, scanned.Last("registry"), scanned.Has("allow-dirty"), scanned.Has("noverify"), scanned.Has("dry-run"))),
         ["custom"] = (scanned, output) => scanned.Positional.Count == 0
             ? throw new CommandLineException("tazel custom needs the name of a command of tazel_custom.txt")
             : new CustomCommandLine(output, scanned.Positional),

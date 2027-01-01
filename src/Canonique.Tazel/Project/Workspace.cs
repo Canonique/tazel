@@ -381,7 +381,8 @@ internal sealed class Workspace
 
         if (definition.License is { } license)
         {
-            SpdxLicenses.Check(license, shown);
+            // A license of one's own is allowed; tazel push says what to do with it.
+            SpdxLicenses.Check(license, shown, allowUnlisted: true);
         }
 
         if (definition.Compatibility is { } compatibility && !compatibility.Admits(tazelVersion))

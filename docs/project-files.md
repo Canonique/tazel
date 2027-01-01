@@ -54,9 +54,12 @@ toolchains = Toolchains.Define("//toolchains:clang");
   ([Packaging](packaging.md)):
   identifiers of the list in any case, joined by `AND` and `OR`, an exception after `WITH`, parentheses around a
   group and `+` for a version or later, such as `MIT OR Apache-2.0` or
-  `GPL-2.0-or-later WITH Classpath-exception-2.0`. A license of your own is `LicenseRef-<name>`. A misspelt identifier
-  is refused with the closest ones of the list, a deprecated one with what replaces it (`GPL-2.0` becomes
-  `GPL-2.0-only` or `GPL-2.0-or-later`), as `error[E0509]`.
+  `GPL-2.0-or-later WITH Classpath-exception-2.0`. A deprecated identifier is refused with what replaces it (`GPL-2.0`
+  becomes `GPL-2.0-only` or `GPL-2.0-or-later`), as `error[E0509]`. A license that is not on the list may be named too;
+  `tazel push` then says which identifiers of the list are close, and asks for `LicenseFile`.
+- `LicenseFile` is the file of the license inside the module, for a license that is not on the list. `Homepage` and
+  `GitRepository` are `https` addresses. What a module needs to be pushed is in
+  [Pushing a module](commands.md#pushing-a-module); to be built it needs none of it.
 - The `Version` of a dependency (`Module.From`) is a NuGet version or range, read as NuGet reads it: `1.2.0` means
   1.2.0 or later, `[1.2.0]` exactly 1.2.0, `[1.2.0, 2.0.0)` an interval, `1.*` the 1.x versions and `1.2.*` the 1.2.x
   ones. The Z3 resolver chooses, among the versions every request allows, the highest of each module in `group:module`

@@ -34,7 +34,8 @@
 | `tazel cache keygen [--algorithm ed25519+ml-dsa-65\|ml-dsa\|ml-dsa-65\|ml-dsa-87\|ed25519\|ecdsa-p384\|ml-kem-768]` | prints a key pair for signing the results of a remote cache ([Remote cache](remote-cache.md)) |
 | `tazel cache validate [--remote]` | checks the records of `.tazel`, and with `--remote` the remote cache, the remote executor and their keys; changes nothing |
 | `tazel cache repair [--remote]` | removes broken records; with `--remote`, stores again what the remote cache lacks |
-| `tazel package [--list] [--allow-dirty] [--output-dir <dir>]` | writes `.tazel/package/$group.$module-$version.tazel.tar.xz` and its `.sha256sums` (`--list` previews files and sizes without writing) |
+| `tazel package [--list] [--allow-dirty] [--output-dir <dir>]` | writes `.tazel/package/$group.$module-$version.tazel.tar.xz` and its `.sha256sums` (`--list` previews files and sizes without writing); compiled files are refused, and files that Git has in no commit unless `--allow-dirty` is given |
+| `tazel push [--registry <name>] [--allow-dirty] [--noverify] [--dry-run]` | puts the module into a registry that is a directory, once the archive builds and passes its tests by itself: [Pushing a module](#pushing-a-module) |
 | `tazel custom <name> [arguments]` | runs a command of the `tazel_custom.txt` of the current directory |
 | `tazel version [-V\|--verbose] [-o\|--output text\|json]`, `tazel help [command] [--short\|--long]` | print the version (optionally verbose or JSON), or what Tazel or one command does (medium by default, `--short` brief, `--long` full) |
 | `tazel explain <code> [--short\|--long]` | explains an error code (`--short` one-line summary, medium by default, `--long` full with examples and related codes) |
@@ -747,6 +748,50 @@ it is a symbolic link or cannot be read, that is an error, and Tazel does not go
 
 `tazel log registries` shows what counts. Tazel 0.8 and older wrote this file as a numbered list; Tazel shows such a file in the
 new form.
+
+## Pushing a module
+
+`tazel push` puts the module of the current directory into a [registry](#tazel_registriestxt) that is a directory. A registry
+behind HTTPS is such a directory on a web server: push where the directory is, and copy it there.
+
+```sh
+tazel push --registry ours              # check, build, test and push
+tazel push --registry ours --dry-run    # everything but writing into the registry
+```
+
+Without `--registry` it is the registry whose `Groups` have the group of the module, else the enabled one with the highest
+`Priority` above 0. Tazel names the registry and its directory before it does anything. When the registry can only be read,
+it stops and names those that can be written, and never goes on to another by itself.
+
+`MODULE.csx` has to say that the module may be pushed, and what it is:
+
+```csharp
+module = Module.Define(new() {
+    Group = "com.example",
+    Name = "json",
+    Version = "1.2.0",
+    Description = "Reads and writes JSON.",
+    Authors = ["Jane Doe"],
+    License = "MIT",                                  // or LicenseFile = "LICENSE"
+    Homepage = "https://example.com/json",            // optional
+    GitRepository = "https://example.com/json.git"    // optional
+});
+
+moduleArchive = ModuleArchive.Define(new() { Push = true });
+```
+
+These checks come first, in this order. The first that fails ends the command, and nothing is written.
+
+1. **The module:** everything that is missing in `MODULE.csx` is named at once. A module with a `LocalModule` cannot be
+   pushed, since nobody else has that archive. Neither can a version that the registry has: a pushed version never changes.
+2. **The lockfile:** `LOCK.sqlite3` is there and fits `MODULE.csx`.
+3. **The files:** the archive holds no compiled file, and in a Git repository every file of it is committed as it is.
+   `--allow-dirty` lets others through, and the SBOM then names no commit.
+4. **The archive:** it is unpacked into an empty directory, and `tazel build //...` and `tazel test //...` run there in release.
+   That finds a file that `Exclude` leaves out by mistake. `--noverify` leaves this step out, for a CI that has just done it.
+
+Then the version is written: the archive, its CycloneDX SBOM and `manifest.json`, and last its line in `index.json`. A push that
+breaks off shows nobody a version that is not whole.
 
 ## Working without a network
 

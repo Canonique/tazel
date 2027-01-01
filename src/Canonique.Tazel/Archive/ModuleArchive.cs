@@ -72,6 +72,37 @@ internal static class ModuleArchive
         }
     }
 
+    /// <summary>The files of <paramref name="module"/> that go into its archive, less what its <c>moduleArchive</c> excludes.</summary>
+    public static IReadOnlyList<string> Files(LoadedModule module)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        var exclude = module.Globals.moduleArchive?.Settings.Exclude ?? Dsl.Common.Files.None;
+        return Files(module.Root, relative => exclude.Items.Any(item =>
+            item.Path is { } path ? path == relative : FileSets.Matches(item.Glob!.Pattern, relative) &&
+                !item.Glob.Exclude.Any(pattern => FileSets.Matches(pattern, relative))));
+    }
+
+    /// <summary>
+    /// Those of <paramref name="files"/> that a compiler or a linker wrote: objects, libraries and programs of ELF, Mach-O and
+    /// PE, and static libraries. An archive holds sources, and whoever depends on the module compiles them.
+    /// </summary>
+    public static IReadOnlyList<string> Compiled(string root, IReadOnlyList<string> files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        return [.. files.Where(file => IsCompiled(Path.Combine(root, file)))];
+    }
+
+    private static bool IsCompiled(string file)
+    {
+        Span<byte> start = stackalloc byte[8];
+        using var stream = System.IO.File.OpenRead(file);
+        var read = start[..stream.ReadAtLeast(start, start.Length, throwOnEndOfStream: false)];
+        return read.StartsWith("\u007fELF"u8) || read.StartsWith("!<arch>\n"u8) || read.StartsWith("!<thin>\n"u8) ||
+            read.StartsWith((ReadOnlySpan<byte>)[0xCF, 0xFA, 0xED, 0xFE]) || read.StartsWith((ReadOnlySpan<byte>)[0xCA, 0xFE, 0xBA, 0xBE]) ||
+            (read.StartsWith("MZ"u8) && Path.GetExtension(file).ToUpperInvariant() is ".EXE" or ".DLL" or ".SYS") ||
+            (read.StartsWith((ReadOnlySpan<byte>)[0x64, 0x86]) && Path.GetExtension(file).ToUpperInvariant() is ".OBJ" or ".O");
+    }
+
     /// <summary>Writes <paramref name="files"/> of the module at <paramref name="root"/> below <paramref name="baseName"/>.</summary>
     public static void Write(string root, string baseName, string archive, IReadOnlyList<string> files) =>
         TazelPackageArchive.Write(root, baseName, archive, files);

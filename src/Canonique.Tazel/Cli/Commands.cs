@@ -60,7 +60,8 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             ModulesCommand modules => new ModulesCommands(reporter, workingDirectory, TazelVersion).RunAsync(modules, cancel),
             UpdateCommand update => new ModulesCommands(reporter, workingDirectory, TazelVersion).UpdateAsync(update, cancel),
             VendorCommand => ThenCollectTrash(WithStateLockAsync("vendor", () => VendorAsync(cancel), cancel)),
-            PackageCommand package => WithStateLockAsync("package", () => PackageAsync(package), cancel),
+            PackageCommand package => WithStateLockAsync("package", () => PackageAsync(package, cancel), cancel),
+            PushCommand push => PushAsync(push, cancel),
             GitAddCommand => new GitCommands(reporter, workingDirectory).AddAsync(TazelVersion),
             NewCommand create => Task.FromResult(new NewInitCommands(reporter, workingDirectory).New(create.Name, create.Force)),
             InitCommand init => Task.FromResult(new NewInitCommands(reporter, workingDirectory).Init(init.Force)),
@@ -472,14 +473,11 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
     private static long DirectorySize(string directory) =>
         FileTree.Files(directory).Sum(file => new FileInfo(file).Length);
 
-    private async Task<int> PackageAsync(PackageCommand command)
+    private async Task<int> PackageAsync(PackageCommand command, CancellationToken cancel)
     {
         RefuseWithoutSandbox();
         var module = await Workspace.LoadMainModuleAsync(workingDirectory, TazelVersion).ConfigureAwait(false);
-        var exclude = module.Globals.moduleArchive?.Settings.Exclude ?? Files.None;
-        var files = ModuleArchive.Files(module.Root, relative => exclude.Items.Any(item =>
-            item.Path is { } path ? path == relative : FileSets.Matches(item.Glob!.Pattern, relative) &&
-                !item.Glob.Exclude.Any(pattern => FileSets.Matches(pattern, relative))));
+        var files = ModuleArchive.Files(module);
         if (command.List)
         {
             long total = 0;
@@ -494,6 +492,8 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             return 0;
         }
 
+        RefuseCompiled(module, files);
+        _ = await RefuseUncommittedAsync(module, files, command.AllowDirty, cancel).ConfigureAwait(false);
         var info = module.Info;
         var baseName = ModuleArchive.BaseName(info.Group, info.Name, info.Version.ToNormalizedString());
         var targetDir = command.OutputDir is null
@@ -502,7 +502,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         Directory.CreateDirectory(targetDir);
         var archive = Path.Combine(targetDir, baseName + ModuleArchive.Extension);
         ModuleArchive.Write(module.Root, baseName, archive, files);
-        await File.WriteAllTextAsync(archive + ".sha256sums", Sha256Sums.SumsLine(archive)).ConfigureAwait(false);
+        await File.WriteAllTextAsync(archive + ".sha256sums", Sha256Sums.SumsLine(archive), cancel).ConfigureAwait(false);
         var shown = targetDir.StartsWith(module.Root, StringComparison.Ordinal)
             ? FileSets.ToRoot(archive, module.Root)
             : archive;

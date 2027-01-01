@@ -263,6 +263,38 @@ public static class TazelRegistriesFile
     }
 
     /// <summary>
+    /// Writes <paramref name="entries"/> as a <c>tazel_registries.txt</c> that means the same wherever it lies: every address is
+    /// absolute. A registry of several mirrors gets its list in <paramref name="listDirectory"/>.
+    /// </summary>
+    internal static string Render(IReadOnlyList<RegistryEntry> entries, string listDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        var text = new StringBuilder();
+        foreach (var entry in entries)
+        {
+            text.Append('[').Append(entry.Name).Append("]\n");
+            if (entry is { IsBuiltIn: false, Mirrors: [var only] })
+            {
+                text.Append("Mirror=").Append(only.AbsoluteUri).Append('\n');
+            }
+            else if (!entry.IsBuiltIn)
+            {
+                var list = Path.Combine(listDirectory, $"{entry.CacheKey}.list");
+                File.WriteAllLines(list, entry.Mirrors.Select(mirror => mirror.AbsoluteUri));
+                text.Append("MirrorList=\"").Append(list.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)).Append("\"\n");
+            }
+
+            text.Append("Priority=").Append(entry.Priority).Append("\nEnabled=").Append(entry.Enabled ? "True\n" : "False\n");
+            foreach (var group in entry.Groups)
+            {
+                text.Append("Groups=").Append(group).Append('\n');
+            }
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>
     /// Loads the effective registries for <paramref name="workingDirectory"/>: module root first, then
     /// <c>$TAZEL_HOME/User/tazel_registries.txt</c>, then the built-in <c>portal-registry</c> default.
     /// </summary>
