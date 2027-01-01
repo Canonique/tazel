@@ -329,7 +329,8 @@ internal sealed class PluginHostServer(Stream input, Stream output, TextWriter d
                         DslValueCodec.Encode(definition.Value, typeof(object)))).ToList(),
                     scope.Settings.Select(setting => new DeclaredSetting(setting.Name, setting.Line, setting.Kind,
                         BuildSettingsRegistry.ToTexts(setting.Kind, setting.Default),
-                        setting.Allowed?.Select(value => value ?? "").ToList(), setting.Min, setting.Max)).ToList());
+                        setting.Allowed?.Select(value => value ?? "").ToList(), setting.Min, setting.Max)).ToList(),
+                    settingsRegistry.Missing);
         }
         catch (NotSupportedException error)
         {
@@ -415,8 +416,8 @@ internal sealed class PluginHostServer(Stream input, Stream output, TextWriter d
         }
     }
 
-    private Task FailAsync(uint id, FailureKind kind, string message, string? missingSetting = null) =>
-        SendAsync(PluginHostMessageKind.Failed, id, PluginHostProtocol.Encode(new FailedReply(kind, message, missingSetting)));
+    private Task FailAsync(uint id, FailureKind kind, string message, IReadOnlyCollection<string>? missingSettings = null) =>
+        SendAsync(PluginHostMessageKind.Failed, id, PluginHostProtocol.Encode(new FailedReply(kind, message, missingSettings)));
 
     private Task FailAsync(uint id, Exception error) => error switch
     {

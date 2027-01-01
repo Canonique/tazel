@@ -70,6 +70,33 @@ public sealed class SettingOrderTests : IDisposable
     }
 
     [Fact]
+    public async Task AFileThatCatchesTheErrorRunsAgainToo()
+    {
+        // //gone:x has no package, so that one stays missing, and the file keeps its own value for it.
+        _module.Write("a/BUILD.csx", "using System;\n" + Using + """
+            int Or(string label, int other) { try { return Build.Get<int>(label); } catch (Exception) { return other; } }
+            CC.StaticLibrary($"a_{Or("//gone:x", 1)}_{Or("//b:x", 2)}_{Or("//c:x", 3)}", new());
+
+            """)
+            .Write("b/BUILD.csx", Using + "Setting.Int(\"x\", 20);\n")
+            .Write("c/BUILD.csx", Using + "Setting.Int(\"x\", 30);\n");
+        Assert.Contains("//a:a_1_20_30", await QueryAsync(0), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnErrorAfterAMissingSettingIsSaidAsItIs()
+    {
+        _module.Write("a/BUILD.csx", "using System;\n" + Using + """
+            try { _ = Build.Get<int>("//b:x"); } catch (Exception) { }
+            _ = Build.Get<int>("//b:y");
+
+            """)
+            .Write("b/BUILD.csx", Using + "Setting.Int(\"x\", 1);\n");
+        var output = await QueryAsync(1);
+        Assert.Contains("'//b:y' (//b:y) is not a declared build setting", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task PackagesThatReadEachOtherAreAnErrorEachTime()
     {
         // The setting that b reads stands before the line that waits, and still is not seen: the order must not matter.

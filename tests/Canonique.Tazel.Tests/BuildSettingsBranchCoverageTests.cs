@@ -110,7 +110,7 @@ public sealed class BuildSettingsBranchCoverageTests
 
             // Nearest with and without a match
             Assert.Throws<DslException>(() => reg.Get<string>("//:free_str1"));
-            Assert.Equal("//:free_str1", reg.Missing);
+            Assert.Equal(["//:free_str1"], reg.Missing);
             Assert.Throws<DslException>(() => reg.Get<string>("//:completely_unrelated_setting_name_zzzzz"));
 
             // ValidateAllOverrides without near match & with near match

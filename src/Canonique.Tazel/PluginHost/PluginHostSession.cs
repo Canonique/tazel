@@ -193,10 +193,20 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
         {
             reply = await EvaluateAsync(request, environment, cancel).ConfigureAwait(false);
         }
-        catch (ProjectException error) when (error.InnerException is PluginHostFailure { MissingSetting: { } missing })
+        catch (ProjectException error) when (error.InnerException is PluginHostFailure failure)
         {
-            build.SettingsRegistry.Missing = missing;
+            Miss(failure.MissingSettings);
             throw;
+        }
+
+        Miss(reply.MissingSettings ?? []);
+
+        void Miss(IEnumerable<string> settings)
+        {
+            foreach (var setting in settings)
+            {
+                build.SettingsRegistry.Miss(setting);
+            }
         }
 
         if (reply.ModuleGlobals.Length != 0)

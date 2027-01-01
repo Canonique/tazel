@@ -185,9 +185,13 @@ internal sealed record DeclaredDefinition(string Name, int Line, byte[] Value);
 internal sealed record DeclaredSetting(
     string Name, int Line, BuildSettingKind Kind, IReadOnlyList<string> Default, IReadOnlyList<string>? Allowed, int? Min, int? Max);
 
-/// <summary>What a project file declared, or the globals a MODULE.csx set.</summary>
+/// <summary>
+/// What a project file declared, or the globals a MODULE.csx set; and the build settings it read that nobody has declared,
+/// when it went on without them.
+/// </summary>
 internal sealed record EvaluatedReply(IReadOnlyList<DeclaredTarget> Targets, IReadOnlyList<DeclaredToolchain> Toolchains, byte[] ModuleGlobals,
-    IReadOnlyList<DeclaredDefinition>? Definitions = null, IReadOnlyList<DeclaredSetting>? Settings = null);
+    IReadOnlyList<DeclaredDefinition>? Definitions = null, IReadOnlyList<DeclaredSetting>? Settings = null,
+    IReadOnlyCollection<string>? MissingSettings = null);
 
 /// <summary>Runs a step whose work stays in the worker.</summary>
 internal sealed record RunStepRequest(
@@ -219,8 +223,8 @@ internal sealed record EnvironmentValueReply(string? Value, string? Error);
 /// <summary>Why a request failed.</summary>
 /// <param name="Kind">The kind of the failure.</param>
 /// <param name="Message">What to say.</param>
-/// <param name="MissingSetting">The label of a build setting that the project file read and nobody has declared, or null.</param>
-internal sealed record FailedReply(FailureKind Kind, string Message, string? MissingSetting = null);
+/// <param name="MissingSettings">The labels of the build settings that the project file read and nobody has declared.</param>
+internal sealed record FailedReply(FailureKind Kind, string Message, IReadOnlyCollection<string>? MissingSettings = null);
 
 /// <summary>A message that breaks the protocol; the connection ends.</summary>
 internal sealed class PluginHostProtocolException : Exception
@@ -559,6 +563,7 @@ internal static class PluginHostProtocol
             writer.OptionalInt(setting.Max);
         }
 
+        writer.Strings([.. reply.MissingSettings ?? []]);
         return writer.ToArray();
     }
 
@@ -602,8 +607,9 @@ internal static class PluginHostProtocol
             settings.Add(new DeclaredSetting(name, line, kind, byDefault, allowed, reader.OptionalInt(), reader.OptionalInt()));
         }
 
+        var missing = reader.Strings();
         reader.End();
-        return new EvaluatedReply(targets, toolchains, globals, definitions, settings);
+        return new EvaluatedReply(targets, toolchains, globals, definitions, settings, missing);
     }
 
     /// <summary>The body of <see cref="PluginHostMessageKind.RunStep"/>.</summary>
@@ -799,7 +805,7 @@ internal static class PluginHostProtocol
         var writer = new PayloadWriter();
         writer.Int((int)reply.Kind);
         writer.String(reply.Message);
-        writer.OptionalString(reply.MissingSetting);
+        writer.Strings([.. reply.MissingSettings ?? []]);
         return writer.ToArray();
     }
 
@@ -813,7 +819,7 @@ internal static class PluginHostProtocol
             throw new PluginHostProtocolException($"a failure has the kind {kind}");
         }
 
-        var reply = new FailedReply((FailureKind)kind, reader.String(), reader.OptionalString());
+        var reply = new FailedReply((FailureKind)kind, reader.String(), reader.Strings());
         reader.End();
         return reply;
     }

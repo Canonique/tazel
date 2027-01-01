@@ -179,8 +179,13 @@ internal sealed partial class BuildSettingsRegistry
         }
     }
 
-    /// <summary>The label of the last setting that was read and is not declared, or null. Its package may not have run yet.</summary>
-    public string? Missing { get; set; }
+    /// <summary>The labels of the settings that were read here and are not declared. Their packages may not have run yet.</summary>
+    public IReadOnlyCollection<string> Missing => [.. _missing.Keys.Order(StringComparer.Ordinal)];
+
+    /// <summary>Remembers that <paramref name="label"/> was read and is not declared.</summary>
+    public void Miss(string label) => _missing[label] = true;
+
+    private readonly ConcurrentDictionary<string, bool> _missing = new(StringComparer.Ordinal);
 
     private DeclaredBuildSetting? Find(string label) => _declared.GetValueOrDefault(label) ?? _others?.Find(label);
 
@@ -322,7 +327,7 @@ internal sealed partial class BuildSettingsRegistry
         var canonical = ResolveLabel(label, scope.PackagePath, scope.Repository, scope.File);
         if (Find(canonical) is not { } setting)
         {
-            Missing = canonical;
+            Miss(canonical);
             var near = Nearest(canonical, Declared.Keys);
             throw new DslException(
                 $"{scope.File}: '{label}' ({canonical}) is not a declared build setting{(near is null ? "" : $"; did you mean '{near}'?")}");

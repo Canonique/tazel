@@ -878,13 +878,16 @@ internal sealed class Workspace
         {
             throw new Cli.CommandLineException(error.Message, error);
         }
-        catch (ProjectException) when (settings.Missing is { } missing && PackageOf(missing, module) is { } other && other != package.Path &&
-            !Packages.Contains(new PackageId(module.Repository, other)) && ModuleFiles.PackageAt(module.Root, other) is not null)
+        catch (ProjectException) when (WaitsFor() is not null)
         {
-            return new BuildFileRun(package, scope, settings, OldNames: false, missing);
+            // Said below. Whatever else went wrong comes again when the setting is there.
         }
 
-        return new BuildFileRun(package, scope, settings, OldNames.In(code), Waits: null);
+        return new BuildFileRun(package, scope, settings, OldNames.In(code), WaitsFor());
+
+        // Also when the file caught the error and went on without the setting: it would declare something else with it.
+        string? WaitsFor() => settings.Missing.FirstOrDefault(setting => PackageOf(setting, module) is { } other && other != package.Path &&
+            !Packages.Contains(new PackageId(module.Repository, other)) && ModuleFiles.PackageAt(module.Root, other) is not null);
     }
 
     private void AddPackage(LoadedModule module, (string Path, string File) package, DeclarationScope scope, bool oldNames)
