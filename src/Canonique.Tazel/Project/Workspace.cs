@@ -842,17 +842,8 @@ internal sealed class Workspace
     }
 
     /// <summary>The module that <c>tazel fetch</c> has left out and that would declare <paramref name="setting"/>; null for any other.</summary>
-    private string? LeftOutModuleOf(string setting)
-    {
-        try
-        {
-            return Labels.Target(setting, PackageId.Root).Package.Repository is { } repository && _leftOut?.Has(repository) == true ? repository : null;
-        }
-        catch (LabelException)
-        {
-            return null;
-        }
-    }
+    private string? LeftOutModuleOf(string setting) =>
+        BuildSettingsRegistry.PackageOf(setting).Repository is { } repository && _leftOut?.Has(repository) == true ? repository : null;
 
     /// <summary>The path of the package of <paramref name="module"/> that would declare <paramref name="setting"/>; null for another module's.</summary>
     private static string? PackageOf(string setting, LoadedModule module)
