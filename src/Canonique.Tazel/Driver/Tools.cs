@@ -49,7 +49,7 @@ internal static class Tools
         // Another program may stand before the compiler, such as ccache.
         tools.AddRange(action.Command.Skip(1).TakeWhile(part => Path.IsPathFullyQualified(part) &&
             !action.Inputs.Contains(part, StringComparer.Ordinal) && !action.Outputs.Contains(part, StringComparer.Ordinal)));
-        if (action.Kind == ActionKind.Link && tools.Count > 0 && LinkerOf(action.Command, tools[^1], which) is { } linker)
+        if (action.Kind == ActionKind.Link && tools.Count > 0 && LinkerOf(action, tools[^1], which) is { } linker)
         {
             tools.Add(linker);
         }
@@ -84,8 +84,9 @@ internal static class Tools
 
     // The linker that the compiler starts, as far as its command and its name say. A compiler for another platform, such as
     // aarch64-linux-gnu-g++, takes the linker of that name.
-    private static string? LinkerOf(IReadOnlyList<string> command, string compiler, Func<string, string?> which)
+    private static string? LinkerOf(BuildAction action, string compiler, Func<string, string?> which)
     {
+        var command = action.Command;
         // The last one counts.
         string? Last(string option) => command.LastOrDefault(part => part.StartsWith(option, StringComparison.Ordinal))?[option.Length..];
         var choice = Last("--ld-path=") ?? Last("-fuse-ld=");
@@ -99,9 +100,28 @@ internal static class Tools
         var name = Path.GetFileName(compiler).TrimEnd("0123456789.".ToCharArray()).TrimEnd('-');
         var platform = name[..(name.LastIndexOf('-') + 1)];
         // Directories given with -B come first.
-        return command.Where(part => part.StartsWith("-B", StringComparison.Ordinal) && Path.IsPathFullyQualified(part[2..]))
-            .SelectMany(part => names.Select(linker => Path.Combine(part[2..], linker))).FirstOrDefault(File.Exists)
+        return DirectoriesOf(command).SelectMany(directory => names.Select(linker => Path.Combine(action.Full(directory), linker)))
+            .FirstOrDefault(File.Exists)
             ?? names.Select(linker => platform + linker).Concat(names).Select(which).FirstOrDefault(found => found is not null);
+    }
+
+    // Written as -Bdirectory or as -B directory, in the order they are searched.
+    private static IEnumerable<string> DirectoriesOf(IReadOnlyList<string> command)
+    {
+        for (var at = 0; at < command.Count; at++)
+        {
+            if (command[at] == "-B")
+            {
+                if (++at < command.Count)
+                {
+                    yield return command[at];
+                }
+            }
+            else if (command[at].StartsWith("-B", StringComparison.Ordinal))
+            {
+                yield return command[at][2..];
+            }
+        }
     }
 
     private static string? Read(string program)
