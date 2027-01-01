@@ -8,8 +8,8 @@ name: macOS
 # runners went unacquired for whole days, and every pull request waited on the
 # required macOS job. It runs every night when main got commits in the last day,
 # and by hand from the Actions tab (workflow_dispatch). It is not a required
-# check. No release needs a macOS machine: release-archive.yml builds the archives
-# for macOS on Linux, and the last job here starts one on a Mac.
+# check. release-archive.yml builds the macOS archives natively with Apple Clang
+# on macos-26, and the last job here starts one on a Mac.
 
 on:
   schedule:
@@ -89,7 +89,7 @@ jobs:
       - name: Run the built Tazel
         run: dotnet src/Canonique.Tazel/bin/Release/net10.0/tazel.dll version
 
-  # The archive for arm64 Macs as a release has it, built on Linux.
+  # The archive for arm64 Macs as a release has it, built with Apple Clang.
   archive:
     name: Build an archive
     needs: changed

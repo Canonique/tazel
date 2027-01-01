@@ -38,13 +38,42 @@ internal sealed record DaemonConfig(
     /// </summary>
     public string Build { get; init; } = StampOf(typeof(DaemonConfig).Assembly.Location);
 
-    /// <summary>Builds the daemon configuration from the current process environment.</summary>
+    /// <summary>Builds the daemon configuration from the current process environment and user <c>tazel_settings.txt</c>.</summary>
     public static DaemonConfig FromEnvironment(string? executableOverride = null)
     {
+        var userSettings = TryReadUserSettings();
         var executable = Path.GetFullPath(executableOverride ?? ResolveExecutable());
         var hash = HashInstallPath(executable);
-        var dir = ResolveDirectory();
+        var dir = ResolveDirectory(userSettings?.Daemon.Directory);
         var mvid = typeof(DaemonConfig).Assembly.ManifestModule.ModuleVersionId.ToString("N");
+
+        var envIdle = Environment.GetEnvironmentVariable("TAZEL_DAEMON_IDLE_MINUTES");
+        var idleMinutes = !string.IsNullOrWhiteSpace(envIdle)
+            ? ParseIdleMinutes(envIdle)
+            : userSettings?.Daemon.IdleMinutes ?? DefaultIdleMinutes;
+
+        // Precedence: TAZEL_DAEMON_MAX_HEAP > [Daemon] MaxHeap > [DotNET] GCHeapHardLimit > DefaultMaxHeapBytes.
+        var envHeap = Environment.GetEnvironmentVariable("TAZEL_DAEMON_MAX_HEAP");
+        long maxHeapBytes;
+        if (!string.IsNullOrWhiteSpace(envHeap))
+        {
+            maxHeapBytes = ParseHeapSize(envHeap);
+        }
+        else if (userSettings?.Daemon.MaxHeapBytes is { } daemonHeap)
+        {
+            maxHeapBytes = daemonHeap;
+        }
+        else if (userSettings is not null &&
+                 userSettings.DotnetSettings.TryGetValue("GCHeapHardLimit", out var dotnetHeap) &&
+                 dotnetHeap.Value is ulong heapUlong && heapUlong > 0 && heapUlong <= long.MaxValue)
+        {
+            maxHeapBytes = (long)heapUlong;
+        }
+        else
+        {
+            maxHeapBytes = DefaultMaxHeapBytes;
+        }
+
         return new DaemonConfig(
             dir,
             Path.Combine(dir, $"{hash}.sock"),
@@ -52,8 +81,21 @@ internal sealed record DaemonConfig(
             executable,
             mvid,
             ParseMode(Environment.GetEnvironmentVariable("TAZEL_DAEMON")),
-            ParseIdleMinutes(Environment.GetEnvironmentVariable("TAZEL_DAEMON_IDLE_MINUTES")),
-            ParseHeapSize(Environment.GetEnvironmentVariable("TAZEL_DAEMON_MAX_HEAP")));
+            idleMinutes,
+            maxHeapBytes);
+    }
+
+    private static Dsl.Settings.TazelSettings? TryReadUserSettings()
+    {
+        try
+        {
+            return Dsl.Settings.TazelSettingsFile.ReadUserOnly();
+        }
+        catch (Dsl.Settings.TazelSettingsException)
+        {
+            // Invalid user settings are reported by command execution, not swallowed silently here.
+            return null;
+        }
     }
 
     /// <summary>Ensures the daemon directory exists with user-only permissions (0700 on Unix, protected user-only DACL on Windows).</summary>
@@ -132,7 +174,7 @@ internal sealed record DaemonConfig(
             : DefaultIdleMinutes;
     }
 
-    /// <summary>Parses <c>TAZEL_DAEMON_MAX_HEAP</c> (e.g. <c>2g</c>, <c>512m</c>, <c>1024k</c>, or bytes).</summary>
+    /// <summary>Parses <c>TAZEL_DAEMON_MAX_HEAP</c> (unsuffixed = bytes; <c>B</c>, <c>K</c>, <c>M</c>, <c>G</c>, <c>T</c>).</summary>
     public static long ParseHeapSize(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -141,8 +183,13 @@ internal sealed record DaemonConfig(
         }
 
         var text = value.Trim().ToLowerInvariant();
-        long scale = 1;
-        if (text.EndsWith('g'))
+        long scale = 1L;
+        if (text.EndsWith('t'))
+        {
+            scale = 1024L * 1024 * 1024 * 1024;
+            text = text[..^1];
+        }
+        else if (text.EndsWith('g'))
         {
             scale = 1024L * 1024 * 1024;
             text = text[..^1];
@@ -155,6 +202,11 @@ internal sealed record DaemonConfig(
         else if (text.EndsWith('k'))
         {
             scale = 1024L;
+            text = text[..^1];
+        }
+        else if (text.EndsWith('b'))
+        {
+            scale = 1L;
             text = text[..^1];
         }
 
@@ -173,9 +225,11 @@ internal sealed record DaemonConfig(
         return DefaultMaxHeapBytes;
     }
 
-    private static string ResolveDirectory() =>
+    private static string ResolveDirectory(string? configuredDirectory) =>
         ResolveDirectory(
-            Environment.GetEnvironmentVariable("TAZEL_DAEMON_DIR"),
+            Environment.GetEnvironmentVariable("TAZEL_DAEMON_DIR") is { } explicitDir && !string.IsNullOrWhiteSpace(explicitDir)
+                ? explicitDir
+                : configuredDirectory,
             Environment.GetEnvironmentVariable("TAZEL_HOME"),
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
 

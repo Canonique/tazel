@@ -57,6 +57,7 @@ public sealed class DaemonBranchCoverageTests : IDisposable
         Assert.Equal(512L * 1024 * 1024, DaemonConfig.ParseHeapSize("512M"));
         Assert.Equal(1024L * 1024, DaemonConfig.ParseHeapSize("1024k"));
         Assert.Equal(4096L, DaemonConfig.ParseHeapSize("4096"));
+        Assert.Equal(4096L, DaemonConfig.ParseHeapSize("4096B"));
         Assert.Equal(DaemonConfig.DefaultMaxHeapBytes, DaemonConfig.ParseHeapSize("999999999999999g"));
         Assert.Equal(DaemonConfig.DefaultMaxHeapBytes, DaemonConfig.ParseHeapSize("0"));
         Assert.Equal(DaemonConfig.DefaultMaxHeapBytes, DaemonConfig.ParseHeapSize("bad"));

@@ -400,6 +400,18 @@ internal static class Help
             default, which must exist; it runs <name> with the arguments it gets. An existing file is never
             overwritten, and neither PATH nor the wrapper is touched after.
             """),
+        ["settings"] = new("tazel settings validate|what-is|get|edit|delete: manage tazel_settings.txt, layer by layer.", """
+            tazel settings validate [<file>] [--user | --project | --local]
+            tazel settings what-is <section | Section.Key>
+            tazel settings get [<section | Section.Key>] [--user | --project | --local]
+            tazel settings edit <section> --properties=Key=Value[,+Key=Value,-Key,-Key=Value] [--user | --project]
+            tazel settings delete <section | Section.Key> [--user | --project]
+
+            Manages tazel_settings.txt (INI settings syntax) across layers: the user's ($TAZEL_HOME/User/), parent
+            directories, this machine's project layer ($TAZEL_HOME/Projects/<key>/), and the current directory.
+            User-only sections ([DotNET], [Daemon], [Trash], [SetShellOutputs*]) are permitted only in $TAZEL_HOME/User/.
+            Replaces legacy tazel_options.txt and tazel_envs.txt.
+            """),
         ["options"] = new("tazel options validate|get|what-is|update: the options of tazel_options.txt, layer by layer.", """
             tazel options validate [--user | --project | --local]
             tazel options get <setting> [--user | --project | --local]
@@ -584,7 +596,7 @@ internal static class Help
             A toolchain matches when every constraint value of its ExecutionPlatform holds for this machine and every
             one of its TargetPlatform holds for the platform. Tazel fetches no GCC, MSVC or Xcode.
             """),
-        ["ferme"] = new("tazel ferme serve|worker|token: the Ferme de Compilation, Tazel's own server for remote caching and execution.", """
+        ["ferme"] = new("tazel ferme serve|worker|token|settings: the Ferme de Compilation, Tazel's own server for remote caching and execution.", """
             tazel ferme serve --listen <address> [--certificate <file> --certificate-key <file>] [--directory <directory>]
                               [--anonymous <scopes>] [--instance <name>] [--max-size <size>] [--max-blob-size <size>]
                               [--execution true]
@@ -594,6 +606,7 @@ internal static class Help
             tazel ferme token create <name> [--scopes <scope>[,<scope>...]]
             tazel ferme token list
             tazel ferme token revoke <name>
+            tazel ferme settings validate|what-is|get|edit|delete [<target>] [--properties=...]
 
               serve          keeps the results of actions for other machines, over the Remote Execution API
                              (Remote.From("grpcs://...")), until it is stopped
@@ -632,9 +645,8 @@ internal static class Help
               --max-size <size>         how much of the inputs it keeps between actions; default: 10G
               --min-free <size>         actions stop when the disk has less than this left; default: 1G
 
-              --options-file <file>     settings from this file instead of $TAZEL_HOME/User/ferme_options.txt, or of
-                                        ferme_worker_options.txt there for a worker, where every one of them stands as
-                                        name: value; the command line wins
+              The settings stand in $TAZEL_HOME/User/ferme_settings.txt, and the command line wins over it. No other file
+              takes its place: --options-file does nothing and is removed in Tazel 1.0.0.
 
             The server needs the ASP.NET Core runtime 10; the worker and the rest of Tazel do not.
             """),

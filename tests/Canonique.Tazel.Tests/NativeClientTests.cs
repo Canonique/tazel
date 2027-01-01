@@ -20,6 +20,52 @@ public sealed class NativeClient : IDisposable
 {
     private readonly string _directory = Directory.CreateTempSubdirectory("tzc").FullName;
 
+    /// <summary>Portable C11 warning flags supported by GCC, Clang, Apple Clang, and zig cc (never -Weverything).</summary>
+    internal static readonly string[] CommonWarnings =
+    [
+        "-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror",
+        "-Wshadow", "-Wconversion", "-Wsign-conversion", "-Wdouble-promotion",
+        "-Wformat=2", "-Wformat-security", "-Wformat-nonliteral",
+        "-Wstrict-prototypes", "-Wold-style-definition", "-Wmissing-prototypes", "-Wmissing-declarations",
+        "-Wredundant-decls", "-Wnested-externs", "-Wcast-qual", "-Wcast-align", "-Wwrite-strings",
+        "-Wpointer-arith", "-Wundef", "-Wbad-function-cast", "-Wstrict-overflow=5",
+        "-Wswitch-default", "-Wswitch-enum", "-Wunreachable-code", "-Wnull-dereference",
+        "-Wvla", "-Wfloat-equal", "-Wfloat-conversion", "-Winit-self", "-Wmissing-include-dirs",
+        "-Warray-bounds", "-Wimplicit-fallthrough", "-Wuninitialized", "-Wdate-time",
+        "-Wdisabled-optimization", "-Wpacked", "-Wunused", "-Wunused-macros",
+        "-Wcast-function-type", "-Wdeprecated-declarations", "-Wenum-conversion", "-Wint-conversion",
+        "-Wincompatible-pointer-types", "-Wimplicit-function-declaration", "-Wimplicit-int",
+        "-Woverlength-strings", "-Wpointer-sign", "-Wunused-const-variable",
+    ];
+
+    /// <summary>Additional GCC-specific warning flags enabled when the active C compiler is GCC.</summary>
+    internal static readonly string[] GccExtraWarnings =
+    [
+        "-Wduplicated-cond", "-Wduplicated-branches", "-Wlogical-op", "-Walloc-zero",
+        "-Wtrampolines", "-Wjump-misses-init", "-Wformat-overflow=2", "-Wformat-truncation=2",
+        "-Wformat-signedness", "-Wstringop-overflow=4", "-Wstringop-truncation", "-Wrestrict",
+        "-Warith-conversion", "-Wshift-overflow=2", "-Wmaybe-uninitialized", "-Wstrict-aliasing=3",
+        "-Wcast-align=strict", "-Wbidi-chars=any", "-Wnormalized=nfc", "-Wuse-after-free=3",
+        "-Wdangling-pointer=2", "-Wfree-nonheap-object", "-Wunsuffixed-float-constants",
+    ];
+
+    /// <summary>Additional Clang-specific warning flags enabled when the active C compiler is Clang (never -Weverything).</summary>
+    internal static readonly string[] ClangExtraWarnings =
+    [
+        "-Wassign-enum", "-Wcomma", "-Wconditional-uninitialized", "-Widiomatic-parentheses",
+        "-Wimplicit-int-conversion", "-Wshorten-64-to-32", "-Wmissing-variable-declarations",
+        "-Wunreachable-code-aggressive", "-Wunreachable-code-break", "-Wunreachable-code-loop-increment",
+        "-Wunreachable-code-return", "-Wloop-analysis", "-Wfor-loop-analysis", "-Wshift-sign-overflow",
+        "-Wtautological-compare", "-Wtautological-type-limit-compare", "-Wtautological-unsigned-zero-compare",
+        "-Wshadow-all", "-Wdocumentation", "-Wdocumentation-pedantic", "-Wthread-safety",
+        "-Wused-but-marked-unused", "-Warray-bounds-pointer-arithmetic", "-Wbool-conversion",
+        "-Wconstant-conversion", "-Wliteral-conversion", "-Wnull-conversion", "-Wstring-conversion",
+        "-Wformat-pedantic", "-Wformat-type-confusion", "-Wover-aligned", "-Wempty-translation-unit",
+        "-Wfloat-overflow-conversion", "-Wfloat-zero-conversion", "-Winfinite-recursion",
+        "-Wnewline-eof", "-Wsometimes-uninitialized", "-Wstatic-in-inline", "-Wstring-plus-int",
+        "-Wunneeded-internal-declaration",
+    ];
+
     /// <summary>Compiles it with the C compiler of the machine; there is none on Windows.</summary>
     public NativeClient()
     {
@@ -28,17 +74,50 @@ public sealed class NativeClient : IDisposable
             return;
         }
 
-        var sources = Path.Combine(Repository(), "src", "Canonique.Tazel.Client");
         Program = Path.Combine(_directory, "client");
-        using var compiler = Process.Start(new ProcessStartInfo("cc",
-        [
-            "-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-O1", "-o", Program,
-            Path.Combine(sources, "Tazel.Client.c"), Path.Combine(sources, "Tazel.Sha256.c"),
-        ])
+        CompileWithStrictWarnings("cc", Program);
+    }
+
+    internal static void CompileWithStrictWarnings(string compilerPath, string outputPath)
+    {
+        var sources = Path.Combine(Repository(), "src", "Canonique.Tazel.Client");
+        var args = new List<string>(CommonWarnings);
+        var flavor = DetectCompilerFlavor(compilerPath);
+        if (flavor == "clang")
+        {
+            args.AddRange(ClangExtraWarnings);
+        }
+        else if (flavor == "gcc")
+        {
+            args.AddRange(GccExtraWarnings);
+        }
+
+        args.AddRange(["-O2", "-o", outputPath, Path.Combine(sources, "Tazel.Client.c"), Path.Combine(sources, "Tazel.Sha256.c")]);
+        using var compiler = Process.Start(new ProcessStartInfo(compilerPath, args)
         { RedirectStandardError = true, UseShellExecute = false })!;
         var said = compiler.StandardError.ReadToEnd();
         compiler.WaitForExit();
-        Assert.True(compiler.ExitCode == 0, said);
+        Assert.True(compiler.ExitCode == 0, $"{compilerPath} failed:\n{said}");
+    }
+
+    private static string DetectCompilerFlavor(string compilerPath)
+    {
+        using var probe = Process.Start(new ProcessStartInfo(compilerPath, ["--version"])
+        { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+        var versionText = probe.StandardOutput.ReadToEnd() + "\n" + probe.StandardError.ReadToEnd();
+        probe.WaitForExit();
+        if (versionText.Contains("clang", StringComparison.OrdinalIgnoreCase))
+        {
+            return "clang";
+        }
+
+        if (versionText.Contains("gcc", StringComparison.OrdinalIgnoreCase) ||
+            versionText.Contains("Free Software Foundation", StringComparison.OrdinalIgnoreCase))
+        {
+            return "gcc";
+        }
+
+        return "other";
     }
 
     /// <summary>The compiled client.</summary>
@@ -435,6 +514,18 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
         using var kill = Process.Start("kill", ["-INT", process.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         await kill.WaitForExitAsync(Cancel);
         Assert.Equal(0, kill.ExitCode);
+    }
+
+    [Fact]
+    public void CompilesCleanlyWithStrictWarningsOnAvailableCompilers()
+    {
+        foreach (var name in new[] { "gcc", "clang" })
+        {
+            if (Canonique.Tazel.Driver.Host.Which(name) is { } path)
+            {
+                NativeClient.CompileWithStrictWarnings(path, Path.Combine(_directory, $"client-{name}"));
+            }
+        }
     }
 
     private static string RealPath(string path) =>

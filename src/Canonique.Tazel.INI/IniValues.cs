@@ -61,7 +61,7 @@ internal static class IniValues
     }
 
     /// <summary>
-    /// Parses a non-negative binary size in bytes. An unsuffixed number is MiB; suffixes are
+    /// Parses a non-negative binary size in bytes. An unsuffixed number is in bytes; suffixes are
     /// <c>B</c> (bytes), <c>K</c> (KiB), <c>M</c> (MiB), <c>G</c> (GiB), and <c>T</c> (TiB), case-insensitive.
     /// </summary>
     public static long ParseSizeBytes(
@@ -89,7 +89,7 @@ internal static class IniValues
             'M' => (text[..^1], MiB),
             'G' => (text[..^1], GiB),
             'T' => (text[..^1], TiB),
-            >= '0' and <= '9' => (text, MiB),
+            >= '0' and <= '9' => (text, 1L),
             _ => throw InvalidSize(value, file, keyName),
         };
 
@@ -195,5 +195,5 @@ internal static class IniValues
             value.Column,
             value.RawLength,
             $"{keyName} is not a valid size: '{value.Text}'",
-            "write a non-negative integer with optional suffix B, K, M, G, or T (unsuffixed means MiB)");
+            "write a non-negative integer with optional suffix B, K, M, G, or T (unsuffixed means bytes)");
 }

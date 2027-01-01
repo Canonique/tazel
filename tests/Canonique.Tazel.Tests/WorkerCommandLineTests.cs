@@ -56,15 +56,14 @@ public sealed class WorkerCommandLineTests : IDisposable
     }
 
     [Fact]
-    public async Task TheSettingsFileOfTheUserIsReadWhenNoneIsNamed()
+    public async Task TheSettingsFileOfTheUserIsReadAndNoOtherTakesItsPlace()
     {
         var user = Directory.CreateDirectory(Path.Combine(_root, "User")).FullName;
         await File.WriteAllTextAsync(Path.Combine(user, "ferme_worker_options.txt"), "server: \"grpcs://ferme.example.com:8980\";\n", Cancel);
         Says("a worker needs a token", await RefusedAsync());
 
-        // One that is named takes its place.
         var named = Path.Combine(_root, "other.txt");
         await File.WriteAllTextAsync(named, "token-file: \"t\";\n", Cancel);
-        Says("a worker needs the address of its Ferme", await RefusedAsync("--options-file", named));
+        Says("a worker needs a token", await RefusedAsync("--options-file", named));
     }
 }

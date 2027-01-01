@@ -56,6 +56,7 @@ public sealed class DaemonTests
         Assert.Equal(512L * 1024 * 1024, DaemonConfig.ParseHeapSize("512m"));
         Assert.Equal(1024L * 1024, DaemonConfig.ParseHeapSize("1024k"));
         Assert.Equal(4096L, DaemonConfig.ParseHeapSize("4096"));
+        Assert.Equal(4096L, DaemonConfig.ParseHeapSize("4096B"));
         Assert.Equal(DaemonMode.Auto, DaemonConfig.ParseMode("unknown"));
         Assert.Equal(180, DaemonConfig.ParseIdleMinutes("-5"));
         Assert.Equal(180, DaemonConfig.ParseIdleMinutes("abc"));
