@@ -370,7 +370,6 @@ TryDaemon(const char*  aIn_pProgram,
 
         char path[ TAZEL_PLATFORM_PATH ];
         char build[ 64 ];
-        char line[ 48 ];
 
         bool wasRun = false;
 
@@ -386,6 +385,8 @@ TryDaemon(const char*  aIn_pProgram,
 
         if(AppendRequest(&text, build, aIn_ppWords))
         {
+                char line[ 48 ];
+
                 int length = snprintf(line,
                                       sizeof(line),
                                       "run " TAZEL_CLIENT_VERSION " %zu\n",
