@@ -128,7 +128,9 @@ public sealed class ProjectGitAndRuntimePass6BranchCoverageTests : IDisposable
             """);
 
         var ws = await Workspace.LoadAsync(dir, new BuildContext(BuildMode.Debug, Host.Platform), TestVersion);
+        await File.WriteAllTextAsync(Path.Combine(dir, "tazel_settings.txt"), "", TestContext.Current.CancellationToken);
         var collected = GitCommands.CollectModuleFiles(ws, dir);
+        Assert.Contains("tazel_settings.txt", collected);
         Assert.Contains("sub/m.zig", collected);
         Assert.Contains("sub/c.c", collected);
         Assert.Contains("data.txt", collected);

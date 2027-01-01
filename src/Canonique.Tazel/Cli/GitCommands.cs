@@ -22,6 +22,7 @@ internal sealed class GitCommands(Reporter reporter, string workingDirectory)
     private static readonly string[] RootMetadataFiles =
     [
         ModuleFiles.ModuleFile,
+        Dsl.Settings.TazelSettings.FileName,
         "tazel_options.txt",
         "tazel_custom.txt",
         "tazel_envs.txt",

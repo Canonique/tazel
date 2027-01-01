@@ -86,7 +86,8 @@ internal sealed partial class Commands
         }
         finally
         {
-            Directory.Delete(temporary, recursive: true);
+            // The build in there has links, which Directory.Delete cannot remove on Windows.
+            FileTree.DeleteDirectory(temporary);
         }
 
         reporter.Success($"pushed {info.Group}:{info.Name} {version} to the registry {registry}");

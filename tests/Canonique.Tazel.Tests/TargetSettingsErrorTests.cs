@@ -48,19 +48,23 @@ public sealed class TargetSettingsErrorTests
         Assert.Contains(said, output, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task AModuleWhoseLicenseIsNoSpdxExpressionIsRefused()
+    [Theory]
+    [InlineData("Public ish", 1)]
+    [InlineData("GPL-2.0", 1)]
+    // A license of one's own: tazel push asks for its file.
+    [InlineData("Public-ish", 0)]
+    public async Task AModuleWhoseLicenseIsNoSpdxExpressionIsRefused(string license, int expected)
     {
         using var module = new TemporaryModule()
-            .Write("MODULE.csx", """
+            .Write("MODULE.csx", $$"""
                 using Canonique.Tazel.Dsl.Module.Prelude;
-                module = Module.Define(new() { Group = "com.example", Name = "sample", Version = "0.1.0", License = "Public-ish" });
-                """);
+                module = Module.Define(new() { Group = "com.example", Name = "sample", Version = "0.1.0", License = "{{license}}" });
+                """)
+            .Write("BUILD.csx", "");
 
         var (status, output) = await module.TazelAsync(".", "query", "//...");
 
-        Assert.Equal(1, status);
-        Assert.Contains("error[E0509]", output, StringComparison.Ordinal);
-        Assert.Contains("Public-ish", output, StringComparison.Ordinal);
+        Assert.True(status == expected, output);
+        Assert.Equal(expected == 1, output.Contains("error[E0509]", StringComparison.Ordinal) && output.Contains(license, StringComparison.Ordinal));
     }
 }
