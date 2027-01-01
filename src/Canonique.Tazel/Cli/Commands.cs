@@ -62,6 +62,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             VendorCommand => ThenCollectTrash(WithStateLockAsync("vendor", () => VendorAsync(cancel), cancel)),
             PackageCommand package => WithStateLockAsync("package", () => PackageAsync(package, cancel), cancel),
             PushCommand push => PushAsync(push, cancel),
+            YankCommand yank => YankAsync(yank, cancel),
             GitAddCommand => new GitCommands(reporter, workingDirectory).AddAsync(TazelVersion),
             NewCommand create => Task.FromResult(new NewInitCommands(reporter, workingDirectory).New(create.Name, create.Force)),
             InitCommand init => Task.FromResult(new NewInitCommands(reporter, workingDirectory).Init(init.Force)),
@@ -226,6 +227,11 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             var more = files.Count > 3 ? $" and {files.Count - 3} more" : "";
             reporter.Warning($"{string.Join(", ", files.Order(StringComparer.Ordinal).Take(3))}{more}: Progmasoft.Tazel is Canonique.Tazel " +
                 "since Tazel 0.8.0, and the old name is removed in 1.0.0; tazel limited-time C# rewrites it");
+        }
+
+        foreach (var yanked in workspace.YankedModules)
+        {
+            reporter.Warning(yanked);
         }
 
         if (workspace.Main.Globals.execution?.Settings.Memory is not null)

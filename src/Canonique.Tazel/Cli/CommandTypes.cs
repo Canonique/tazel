@@ -190,6 +190,16 @@ internal sealed record PackageCommand(OutputOptions Output, bool List, bool Allo
 /// <param name="DryRun">Whether everything is done but the push itself.</param>
 internal sealed record PushCommand(OutputOptions Output, string? Registry, bool AllowDirty, bool NoVerify, bool DryRun) : Command(Output);
 
+/// <summary><c>tazel yank</c>: marks a version in a registry, so that nobody chooses it any more, or takes the mark away.</summary>
+/// <param name="Output">How Tazel prints.</param>
+/// <param name="Registry">The name of the registry, or null for the one <c>tazel push</c> would choose.</param>
+/// <param name="Group">The group of the module.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="Version">The version.</param>
+/// <param name="Reason">Why, or null with <c>--undo</c>.</param>
+internal sealed record YankCommand(
+    OutputOptions Output, string? Registry, string Group, string Name, NuGet.Versioning.NuGetVersion Version, string? Reason) : Command(Output);
+
 internal sealed record DistCommand(
     OutputOptions Output,
     IReadOnlyList<string> Labels,

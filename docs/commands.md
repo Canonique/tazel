@@ -36,6 +36,7 @@
 | `tazel cache repair [--remote]` | removes broken records; with `--remote`, stores again what the remote cache lacks |
 | `tazel package [--list] [--allow-dirty] [--output-dir <dir>]` | writes `.tazel/package/$group.$module-$version.tazel.tar.xz` and its `.sha256sums` (`--list` previews files and sizes without writing); compiled files are refused, and files that Git has in no commit unless `--allow-dirty` is given |
 | `tazel push [--registry <name>] [--allow-dirty] [--noverify] [--dry-run]` | puts the module into a registry that is a directory, once the archive builds and passes its tests by itself: [Pushing a module](#pushing-a-module) |
+| `tazel yank [--registry <name>] (--reason <text> \| --undo) <group>:<name>@<version>` | takes a version of a module back, or undoes that: [Taking a version back](#taking-a-version-back) |
 | `tazel custom <name> [arguments]` | runs a command of the `tazel_custom.txt` of the current directory |
 | `tazel version [-V\|--verbose] [-o\|--output text\|json]`, `tazel help [command] [--short\|--long]` | print the version (optionally verbose or JSON), or what Tazel or one command does (medium by default, `--short` brief, `--long` full) |
 | `tazel explain <code> [--short\|--long]` | explains an error code (`--short` one-line summary, medium by default, `--long` full with examples and related codes) |
@@ -792,6 +793,22 @@ These checks come first, in this order. The first that fails ends the command, a
 
 Then the version is written: the archive, its CycloneDX SBOM and `manifest.json`, and last its line in `index.json`. A push that
 breaks off shows nobody a version that is not whole.
+
+### Taking a version back
+
+A pushed version never changes and is never removed, since builds that use it would break. A broken one is marked instead:
+
+```sh
+tazel yank com.example:json@1.4.2 --reason "Crashes on start"
+tazel yank com.example:json@1.4.2 --undo
+```
+
+Tazel no longer chooses the version, except for a module that has it in `LOCK.sqlite3` already. Such a build goes on. It warns
+with the reason when Tazel reads the registry, which is when it resolves or fetches modules; a build that has everything asks no
+registry and says nothing. `tazel update` takes another version, when one fits. The registry is chosen as for `tazel push`.
+
+The files stay in the registry. A secret that got into an archive has to be replaced where it is used: taking the version back
+does not take back the copies.
 
 ## Working without a network
 

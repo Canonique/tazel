@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -28,6 +29,8 @@ internal sealed record RegistrySource(RegistryEntry Entry, RegistryClient Client
 /// </summary>
 internal sealed class Registries : IDisposable
 {
+    private readonly ConcurrentDictionary<string, bool> _yanked = new(StringComparer.Ordinal);
+
     private readonly List<RegistrySource> _sources;
 
     // The versions the module brings along, which are taken before any registry is asked.
@@ -37,6 +40,21 @@ internal sealed class Registries : IDisposable
     {
         _sources = sources;
         _vendor = vendor is not null && Directory.Exists(vendor) ? Vendor(vendor) : null;
+        foreach (var client in sources.Select(source => source.Client).Concat(_vendor is null ? [] : [_vendor]))
+        {
+            client.OnYanked = SayYanked;
+        }
+    }
+
+    /// <summary>A sentence for each version that is in use and that its registry marks as yanked.</summary>
+    public IReadOnlyCollection<string> Yanked => [.. _yanked.Keys.Order(StringComparer.Ordinal)];
+
+    /// <summary>Remembers that <paramref name="version"/> of <paramref name="module"/> is in use and yanked.</summary>
+    public void SayYanked(string module, RegistryIndexVersion version)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        _yanked[$"{module} {version.Version} was yanked{(string.IsNullOrWhiteSpace(version.YankReason) ? "" : $": {version.YankReason}")}; " +
+            "tazel update takes another version when there is one"] = true;
     }
 
     /// <summary>Registries made of <paramref name="clients"/>, asked in that order; for tests.</summary>

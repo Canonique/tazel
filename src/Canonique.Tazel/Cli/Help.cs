@@ -282,6 +282,17 @@ internal static class Help
             --noverify      leave out step 4, for a CI that has just done it
             --dry-run       do everything but write into the registry
             """),
+        ["yank"] = new("tazel yank: takes a version of a module back.", """
+            tazel yank [--registry <name>] --reason <text> <group>:<name>@<version>
+            tazel yank [--registry <name>] --undo <group>:<name>@<version>
+
+            Marks the version in a registry that is a directory, so that nobody chooses it any more who does not have it
+            in LOCK.sqlite3 already. Those who do go on, and are warned with the reason when Tazel reads the registry;
+            tazel update takes another version. Without --registry it is the registry tazel push would choose.
+
+            The files stay, since builds need them that have the version. So a secret that got into an archive has to be
+            replaced where it is used: taking a version back does not take back the copies.
+            """),
         ["custom"] = new("tazel custom <name> [arguments]: runs a command of tazel_custom.txt.", """
             tazel custom <name> [arguments]
 

@@ -9,6 +9,9 @@
 - **`tazel push` puts a module into a registry that is a directory.** It checks what `MODULE.csx` says, the lockfile and that
   every file is committed, builds and tests the unpacked archive in release, and writes the archive, a CycloneDX SBOM and the
   manifest. `--dry-run`, `--noverify` and `--allow-dirty` are its options.
+- **`tazel yank` takes a version of a module back.** Nobody chooses it any more who does not have it in `LOCK.sqlite3`, and
+  those who do are warned with the reason when Tazel reads the registry. `--undo` takes the mark away.
+- `tazel update` leaves a yanked version when another one fits. It stayed with the one of `LOCK.sqlite3` before.
 - `Module.Define` takes `LicenseFile`, `Homepage` and `GitRepository`. A `License` that is not on the SPDX License List no longer
   stops a module from loading; `tazel push` warns when there is no `LicenseFile`.
 - `tazel package` refuses compiled files, and files that Git has in no commit: `--allow-dirty` was taken and did nothing.
