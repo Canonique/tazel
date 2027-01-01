@@ -42,6 +42,7 @@ public sealed class RegistryPortalProtocolTests
         {
             using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root.FullName, "schemas", name)));
             Assert.Equal(id, document.RootElement.GetProperty("$id").GetString());
+            Assert.Equal("SPDX-License-Identifier: 0BSD", document.RootElement.GetProperty("$comment").GetString());
             return document.RootElement.Clone();
         }
 
