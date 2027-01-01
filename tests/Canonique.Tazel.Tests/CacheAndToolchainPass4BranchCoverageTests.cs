@@ -138,7 +138,7 @@ public sealed class CacheAndToolchainPass4BranchCoverageTests : IDisposable
         var pubKey = CacheKey.ParsePublic(pubText, "test");
         using var store = new FaultyRemoteStore();
         var warnings = new List<string>();
-        var remote = new RemoteActions(store, read: true, write: true, new Digests(), warnings.Add, trusted: pubKey, signing: null);
+        var remote = new RemoteActions(store, read: true, write: true, new Digests(), warnings.Add, trusted: [pubKey], signing: null);
 
         var action = MakeAction("sig");
         var key = remote.KeyOf(action)!;

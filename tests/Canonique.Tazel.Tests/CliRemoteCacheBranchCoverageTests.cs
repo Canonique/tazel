@@ -118,7 +118,7 @@ public sealed class CliRemoteCacheBranchCoverageTests : IDisposable
                         PublicKey = "{{pub1}}",
                         SigningKey = "{{sign1}}",
                         EncryptionKey = "{{enc1}}",
-                        DecryptionKey = "{{dec1}}",
+                        DecryptionKey = ["{{dec2}}", "{{dec1}}"],
                     })
                 });
                 """);
@@ -136,6 +136,14 @@ public sealed class CliRemoteCacheBranchCoverageTests : IDisposable
                         EncryptionKey = "{{enc1}}",
                     })
                 });
+                """);
+            Assert.Equal(0, await cmds.RunAsync(new CacheCheckCommand(PlainOutput, Repair: false, Remote: true), ct));
+
+            // 4b. DecryptionKey only
+            File.WriteAllText(Path.Combine(_root, "MODULE.csx"), $$"""
+                using Canonique.Tazel.Dsl.Module.Prelude;
+                module = Module.Define(new() { Group = "demo", Name = "app", Version = "1.0.0" });
+                cache = Cache.Define(new() { Remote = Remote.From("{{url}}", new() { DecryptionKey = "{{dec1}}" }) });
                 """);
             Assert.Equal(0, await cmds.RunAsync(new CacheCheckCommand(PlainOutput, Repair: false, Remote: true), ct));
 

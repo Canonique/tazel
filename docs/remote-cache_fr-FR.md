@@ -1,4 +1,4 @@
-<!-- translation-of: remote-cache.md sha256:461f3513048812a6fd0219185c176a1fa336727d4d68e6d991515b196210eb76 -->
+<!-- translation-of: remote-cache.md sha256:1b362f5634a159efbe46119f606ccdb7a0b41e031f3c7639d1820526ff11ae53 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -123,6 +123,13 @@ cache = Cache.Define(new() {
 - Avec une `PublicKey`, un résultat n'est pris que si sa fiche nomme l'algorithme de cette clé et si la clé valide sa
   signature. Un résultat non signé, signé par une autre clé ou avec un autre algorithme n'est pas pris ; c'est signalé une fois
   par un avertissement, et les actions s'exécutent ici.
+- `PublicKey` accepte plusieurs clés pendant qu'une nouvelle remplace l'ancienne. Donnez les deux à chaque lecteur, puis signez
+  avec la nouvelle, et retirez l'ancienne quand ses résultats ne servent plus :
+
+  ```cs
+  PublicKey = ["ed25519+ml-dsa-65:<new>", "ed25519+ml-dsa-65:<old>"],
+  ```
+
 - Écrire avec une `PublicKey` et sans `SigningKey` donne un avertissement : aucun lecteur qui fait confiance à la clé ne prend
   ce qu'écrit un tel build.
 
@@ -155,7 +162,8 @@ Remote = Remote.From("https://cache.example.com", new() {
   modifié, ni tronqué, ni réordonné, ni présenté comme un autre fichier du résultat.
 - Un lecteur qui a une `DecryptionKey` ne prend que les résultats scellés pour elle ; un lecteur qui n'en a pas ne prend aucun
   résultat scellé. Dans les deux cas, un résultat qu'il ne peut pas ouvrir est signalé une fois par un avertissement, et les
-  actions s'exécutent ici.
+  actions s'exécutent ici. `DecryptionKey` accepte plusieurs clés comme `PublicKey` ; un résultat dit pour quelle paire il a été
+  scellé.
 - Le cache voit toujours les chemins des fichiers et leurs tailles exactes. Il ne voit ni leur contenu, ni les entrées que le
   compilateur a trouvées de lui-même.
 - La signature et le scellement vont ensemble. Une signature couvre l'encapsulation et les fichiers scellés ; un lecteur qui

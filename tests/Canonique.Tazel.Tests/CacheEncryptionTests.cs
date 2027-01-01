@@ -177,6 +177,35 @@ public sealed class CacheEncryptionTests
     }
 
     [Fact]
+    public async Task AReaderWithSeveralDecryptionKeysOpensWhatIsSealedForOneOfThem()
+    {
+        SkipWithoutCompiler();
+        using var server = new FakeRemoteCache();
+        var (encryptionKey, decryptionKey) = CacheEncryptionKey.Generate();
+        var other = CacheEncryptionKey.Generate().DecryptionKey;
+        using (var writer = Module(server.Address, write: true, encryptionKey, decryptionKey: null))
+        {
+            Assert.Equal(0, (await writer.TazelAsync(".", "build", "//:app")).Status);
+        }
+
+        using var reader = Module(server.Address, write: false, encryptionKey: null, decryptionKey: null);
+        var file = Path.Combine(reader.Root, "MODULE.csx");
+        var text = await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken);
+        reader.Write("MODULE.csx", text.Replace("DecryptionKey = null", $"DecryptionKey = [\"{other}\", \"{decryptionKey}\"]", StringComparison.Ordinal));
+        var (status, output) = await reader.TazelAsync(".", "build", "//:app");
+        Assert.True(status == 0, output);
+        Assert.Contains("main.c (remote cache)", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BothHalvesOfAPairNameIt()
+    {
+        var (encryption, decryption) = Pair();
+        Assert.Equal(encryption.PairId, decryption.PairId);
+        Assert.NotEqual(encryption.PairId, Pair().Encryption.PairId);
+    }
+
+    [Fact]
     public async Task AReaderWithADecryptionKeyTakesNoPlainResult()
     {
         SkipWithoutCompiler();
@@ -248,10 +277,10 @@ public sealed class CacheEncryptionTests
                     var record = Encoding.UTF8.GetString(bytes).Split('\n');
                     bytes = Encoding.UTF8.GetBytes(damage switch
                     {
-                        "a record of another version" => string.Join('\n', ["tazel encryption 2", .. record[1..]]),
-                        "a record with another line" => string.Join('\n', [record[0], record[1], "salt " + record[2]]),
-                        "an encapsulation that is not base64" => string.Join('\n', [record[0], record[1], "encapsulation !!!!"]),
-                        _ => string.Join('\n', [record[0], record[1], "encapsulation AAAA"]),
+                        "a record of another version" => string.Join('\n', ["tazel encryption 1", .. record[1..]]),
+                        "a record with another line" => string.Join('\n', [record[0], record[1], record[2], "salt " + record[3]]),
+                        "an encapsulation that is not base64" => string.Join('\n', [record[0], record[1], record[2], "encapsulation !!!!"]),
+                        _ => string.Join('\n', [record[0], record[1], record[2], "encapsulation AAAA"]),
                     });
                 }
 

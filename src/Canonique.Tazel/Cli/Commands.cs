@@ -1191,33 +1191,33 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
     /// <summary>The remote cache as MODULE.csx sets it up, with its keys read.</summary>
     private Cache.RemoteActions RemoteActionsOf(Cache.IRemoteStore cache, Dsl.Module.Prelude.RemoteSettings settings, Digests digests)
     {
-        Cache.CacheKey? trusted, signing;
-        Cache.CacheEncryptionKey? encrypting, decrypting;
+        List<Cache.CacheKey> trusted;
+        List<Cache.CacheEncryptionKey> decrypting;
+        Cache.CacheKey? signing;
+        Cache.CacheEncryptionKey? encrypting;
         try
         {
-            trusted = settings.PublicKey is { Length: > 0 } text ? Cache.CacheKey.ParsePublic(text, "the PublicKey of the remote cache") : null;
+            trusted = [.. settings.PublicKey.Items.Select(text => Cache.CacheKey.ParsePublic(text, "the PublicKey of the remote cache"))];
             signing = settings.SigningKey is { Length: > 0 } secret
                 ? Cache.CacheKey.ParseSigning(secret, "the SigningKey of the remote cache")
                 : null;
             encrypting = settings.EncryptionKey is { Length: > 0 } sealing
                 ? Cache.CacheEncryptionKey.ParseEncryption(sealing, "the EncryptionKey of the remote cache")
                 : null;
-            decrypting = settings.DecryptionKey is { Length: > 0 } opening
-                ? Cache.CacheEncryptionKey.ParseDecryption(opening, "the DecryptionKey of the remote cache")
-                : null;
+            decrypting = [.. settings.DecryptionKey.Items.Select(text => Cache.CacheEncryptionKey.ParseDecryption(text, "the DecryptionKey of the remote cache"))];
         }
         catch (FormatException error)
         {
             throw new Cache.CacheKeyException(error.Message);
         }
 
-        if (settings.Write && trusted is not null && signing is null)
+        if (settings.Write && trusted.Count > 0 && signing is null)
         {
             reporter.Warning("MODULE.csx trusts a PublicKey for the remote cache and writes to it without a SigningKey; " +
                 "no one who trusts that key takes what this build writes");
         }
 
-        if (settings.Write && decrypting is not null && encrypting is null)
+        if (settings.Write && decrypting.Count > 0 && encrypting is null)
         {
             reporter.Warning("MODULE.csx opens the remote cache with a DecryptionKey and writes to it without an EncryptionKey; " +
                 "no one who holds that key takes what this build writes");
