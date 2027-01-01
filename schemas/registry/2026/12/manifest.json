@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.tazel.net/registry-manifest.json",
+  "$id": "https://schemas.tazel.net/registry/2026/12/manifest.json",
   "$comment": "SPDX-License-Identifier: 0BSD",
   "title": "Manifest of a version in a Tazel registry",
   "description": "The manifest.json of one version of a module or plugin: what it is, and its files with their SHA-256. It never changes.",
@@ -18,7 +18,7 @@
   "additionalProperties": false,
   "properties": {
     "$schema": {
-      "description": "This schema: https://schemas.tazel.net/registry-manifest.json.",
+      "description": "This schema: https://schemas.tazel.net/registry/2026/12/manifest.json.",
       "type": "string",
       "format": "uri"
     },
