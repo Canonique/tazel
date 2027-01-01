@@ -60,7 +60,7 @@ Remote = Remote.From("rediss://cache.example.com:6380", new() {
 ## What is shared
 
 An action's key is the SHA-256 of what decides its outputs on any machine: the platform Tazel runs on, the command
-line, the digest of the program it runs, its environment without `HOME`, `TMPDIR`, `TMP` and `TEMP`, and the path and
+line, the version of the programs that make them (compiler, archiver and linker, by file and `--version`), its environment without `HOME`, `TMPDIR`, `TMP` and `TEMP`, and the path and
 digest of each input it declares. The directory the module is in is not part of it: the commands of Tazel name files
 relative to the module, so two checkouts share their results.
 

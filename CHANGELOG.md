@@ -7,6 +7,9 @@
 ## Unreleased
 
 - A client that leaves before the daemon takes its connection no longer ends the daemon, and neither does a wait that Windows gives up.
+- **A compiler, archiver or linker that changed in place makes its outputs again.** After an update by a package manager everything
+  stayed current, and the old program ran. The keys of shared caches know the version and the linker too; they knew the file of the
+  compiler only. The first build with this Tazel therefore compiles everything once, and takes nothing that an older one shared.
 - **`tazel push` puts a module into a registry that is a directory.** It checks what `MODULE.csx` says, the lockfile and that
   every file is committed, builds and tests the unpacked archive in release, and writes the archive, a CycloneDX SBOM and the
   manifest. `--dry-run`, `--noverify` and `--allow-dirty` are its options.
