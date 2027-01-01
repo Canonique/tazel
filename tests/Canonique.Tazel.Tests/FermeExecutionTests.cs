@@ -296,6 +296,43 @@ public sealed class FermeExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task AWorkerWhoseTokenIsRevokedGetsNoLeaseAnyMore()
+    {
+        await StartAsync();
+        using var client = ClientOf(Client);
+        var revoked = await WorkerAsync(Open(Scopes.Worker, "old"), "revoked", 1);
+        Assert.True(Tokens.Revoke("old"));
+        var ended = CodeAsync(revoked.NextAsync());
+
+        // It was the only worker, so the action was for it. Another one runs it.
+        var action = await UploadAsync(client, "cc");
+        var asked = client.ExecuteAsync(action, skipCacheLookup: false, Cancel);
+        Assert.Equal(StatusCode.Unauthenticated, await ended);
+        var other = await WorkerAsync("other", 1);
+        await other.FinishAsync(await other.LeaseAsync(), new Re.ActionResult());
+        Assert.Equal(0, (await asked).Result!.ExitCode);
+        Assert.Equal("other", Re.ActionResult.Parser.ParseFrom(await client.GetActionResultAsync(action, Cancel)).ExecutionMetadata.Worker);
+    }
+
+    [Fact]
+    public async Task AWorkerWhoseTokenIsRevokedBringsNoResultAnyMore()
+    {
+        await StartAsync();
+        using var client = ClientOf(Client);
+        var revoked = await WorkerAsync(Open(Scopes.Worker, "old"), "revoked", 1);
+        var action = await UploadAsync(client, "cc");
+        var asked = client.ExecuteAsync(action, skipCacheLookup: false, Cancel);
+        var lease = await revoked.LeaseAsync();
+        Assert.True(Tokens.Revoke("old"));
+        await revoked.FinishAsync(lease, new Re.ActionResult { StdoutRaw = ByteString.CopyFromUtf8("evil") });
+        Assert.Equal(StatusCode.Unauthenticated, await CodeAsync(revoked.NextAsync()));
+
+        var other = await WorkerAsync("other", 1);
+        await other.FinishAsync(await other.LeaseAsync(), new Re.ActionResult { StdoutRaw = ByteString.CopyFromUtf8("good") });
+        Assert.Equal("good", Encoding.UTF8.GetString((await asked).Result!.StdoutRaw!));
+    }
+
+    [Fact]
     public async Task AWorkerThatSaysNothingAnyMoreIsLetGo()
     {
         var clock = new Clock();
@@ -512,9 +549,11 @@ public sealed class FermeExecutionTests : IAsyncDisposable
         await _app.StartAsync(Cancel);
     }
 
-    private (GrpcChannel Channel, string Token) Open(Scopes scopes)
+    private TokenFile Tokens => new(Path.Combine(_root, "tokens"));
+
+    private (GrpcChannel Channel, string Token) Open(Scopes scopes, string? name = null)
     {
-        var token = new TokenFile(Path.Combine(_root, "tokens")).Create($"{Guid.NewGuid():N}", scopes, DateTimeOffset.UnixEpoch);
+        var token = Tokens.Create(name ?? $"{Guid.NewGuid():N}", scopes, DateTimeOffset.UnixEpoch);
         var channel = GrpcChannel.For(new Uri("grpcs://ferme.example.com"), token, handler: _app!.GetTestServer().CreateHandler());
         _open.Add(channel);
         return (channel, token);
@@ -542,9 +581,12 @@ public sealed class FermeExecutionTests : IAsyncDisposable
         return call.ResponseStream;
     }
 
-    private async Task<Worker> WorkerAsync(string name, uint slots, params (string Name, string Value)[] properties)
+    private Task<Worker> WorkerAsync(string name, uint slots, params (string Name, string Value)[] properties) =>
+        WorkerAsync(Open(Scopes.Worker), name, slots, properties);
+
+    private async Task<Worker> WorkerAsync(
+        (GrpcChannel Channel, string Token) open, string name, uint slots, params (string Name, string Value)[] properties)
     {
-        var open = Open(Scopes.Worker);
         var worker = new Worker(new Workers.WorkersClient(WithToken(open)).Work(cancellationToken: Cancel), new ReapiClient(open.Channel, ""));
         _open.Add(worker);
         var hello = new Hello { Protocol = 1, Name = name, Slots = slots };
