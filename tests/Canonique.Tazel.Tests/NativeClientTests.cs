@@ -92,7 +92,7 @@ public sealed class NativeClient : IDisposable
             args.AddRange(GccExtraWarnings);
         }
 
-        args.AddRange(["-O2", "-o", outputPath, Path.Combine(sources, "Tazel.Client.c"), Path.Combine(sources, "Tazel.Sha256.c")]);
+        args.AddRange(["-O2", "-o", outputPath, .. Directory.EnumerateFiles(sources, "*.c").Order(StringComparer.Ordinal)]);
         using var compiler = Process.Start(new ProcessStartInfo(compilerPath, args)
         { RedirectStandardError = true, UseShellExecute = false })!;
         var said = compiler.StandardError.ReadToEnd();
