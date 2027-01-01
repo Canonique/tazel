@@ -191,7 +191,7 @@ internal sealed class DumpCommands(Reporter reporter, string workingDirectory)
             payload["memory"] = new { heapBytes = status.HeapBytes, maxHeapBytes = status.MaxHeapBytes };
         }
 
-        reporter.Plain(JsonSerializer.Serialize(payload, JsonOptions));
+        reporter.Json(JsonSerializer.Serialize(payload, JsonOptions));
     }
 
     /// <summary>The text lines of the Cadre Celeste section for <paramref name="view"/>.</summary>

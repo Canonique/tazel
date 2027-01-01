@@ -380,7 +380,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             var payload = version.Verbose
                 ? (object)new { version = ver, commit, dotnet, platform, releaseKind }
                 : new { version = ver, dotnet, platform };
-            reporter.Plain(JsonSerializer.Serialize(payload));
+            reporter.Json(JsonSerializer.Serialize(payload));
             return 0;
         }
 

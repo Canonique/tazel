@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2027 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -50,6 +51,12 @@ internal sealed record Message(string Kind, IReadOnlyList<Field> Fields)
 /// <summary>Writes messages in one of the formats that are not Spectre.Console's.</summary>
 internal abstract class MessageWriter(TextWriter output) : IDisposable
 {
+    /// <summary>
+    /// The version of the messages, which <c>docs/messages.md</c> describes. New kinds and fields leave it alone; it goes
+    /// up when a kind or a field goes away or means something else.
+    /// </summary>
+    public const int Protocol = 1;
+
     protected TextWriter Output { get; } = output;
 
     /// <summary>The writer of <paramref name="format"/>; null for <see cref="MessageFormat.RichStdio"/>.</summary>
@@ -82,6 +89,7 @@ internal sealed class ScriptFriendlyWriter : MessageWriter
         _kinds = new Dictionary<string, Action<Message>>(StringComparer.Ordinal)
         {
             ["output"] = message => Output.WriteLine(message.Text("text")),
+            ["test-output"] = message => Output.WriteLine(message.Text("text")),
             ["status"] = message => Line("INFO", message.Text("text")),
             ["action"] = message =>
             {
@@ -182,9 +190,15 @@ internal sealed class ScriptFriendlyWriter : MessageWriter
     }
 }
 
-/// <summary>One JSON object per message per line: <c>{"kind":"error","code":"E0406",...}</c>; absent fields are left out.</summary>
-internal sealed class JsonlWriter(TextWriter output) : MessageWriter(output)
+/// <summary>
+/// One JSON object per message per line: <c>{"kind":"error","code":"E0406",...}</c>; absent fields are left out. The first
+/// one, <c>start</c>, has the versions of the messages and of Tazel.
+/// </summary>
+internal sealed class JsonlWriter : MessageWriter
 {
+    public JsonlWriter(TextWriter output)
+        : base(output) => Write(new Message("start", new Field("protocol", Protocol), new Field("tazel", Cli.Commands.TazelVersion.ToString(3))));
+
     public override void Write(Message message)
     {
         using var buffer = new MemoryStream();
@@ -267,6 +281,8 @@ internal sealed class XmlMessageWriter : MessageWriter
         });
         _xml.WriteStartDocument();
         _xml.WriteStartElement("tazel");
+        _xml.WriteAttributeString("protocol", Protocol.ToString(CultureInfo.InvariantCulture));
+        _xml.WriteAttributeString("version", Cli.Commands.TazelVersion.ToString(3));
         _xml.Flush();
     }
 

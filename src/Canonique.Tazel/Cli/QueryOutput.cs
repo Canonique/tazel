@@ -129,7 +129,7 @@ internal static class QueryOutput
                 inputs = action.Inputs,
                 outputs = action.Outputs,
             };
-            reporter.Plain(JsonSerializer.Serialize(payload));
+            reporter.Json(JsonSerializer.Serialize(payload));
             return;
         }
 
@@ -216,7 +216,7 @@ internal static class QueryOutput
                 configuration,
                 dependencies = target.Dependencies.Select(d => d.Label.ToString()).ToArray(),
             };
-            reporter.Plain(JsonSerializer.Serialize(payload));
+            reporter.Json(JsonSerializer.Serialize(payload));
         }
     }
 
