@@ -125,7 +125,7 @@ public sealed class ToolsTests : IDisposable
         Assert.Equal(Path.Combine(other, "ld"), LinkerOf(cross, "-B" + other));
         Assert.Equal(Path.Combine(other, "ld"), LinkerOf(cross, "-B", other));
         // From where the compiler runs, and the first directory that has one.
-        Assert.Equal(Path.Combine(other, "ld"), LinkerOf(cross, "-Bnowhere", "-B", "other"));
+        Assert.Equal(Path.Combine(other, "ld"), LinkerOf(cross, "-Bnowhere", "-B", Path.GetRelativePath("/", other)));
         Assert.Equal(crossLinker, LinkerOf(cross, "-Bstatic"));
     }
 
