@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- **`tazel run --print-command` builds a program and says how to start it, without starting it:** its file, arguments, directory and the
+  variables it gets besides those of Tazel. An IDE can start it in its debugger or its own console.
 - **The messages of `--message-format=jsonl` and `xml` have a version.** `jsonl` begins with `{"kind":"start","protocol":1,"tazel":"…"}`, and `<tazel>`
   has the same as attributes. `docs/messages.md` lists every kind with its fields and says what may change. A JSON document that a command
   prints is an `output` message with `"format":"json"`.

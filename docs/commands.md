@@ -127,6 +127,7 @@ A misspelt command, option or value gets a hint that keeps how it was written: `
 | `--local-test-jobs <n>` | test, coverage | how many tests run at once on this machine, apart from `--jobs`, which counts build actions; a test tagged `exclusive` still runs alone |
 | `--runs-per-test <n>` | test, coverage | each test runs `n` times (1 to 1000), and none comes from the cache; a test whose runs disagree is reported `FLAKY (runs disagree)` and fails, with each run's result in its log |
 | `--since <commit>` | build, test, coverage, query | only the targets that a change since the commit can affect; see [Only What Changed](#only-what-changed) |
+| `--print-command` | run | builds the program and says how to start it, without starting it |
 | `--flaky-test-attempts <n>\|default` | test, coverage | how many attempts each test gets before it fails (1 to 10), as Bazel's `--flaky_test_attempts`; `default` gives three to a test marked `Flaky` and one to the rest. A test that passes on a later attempt is reported `FLAKY` and passes |
 | `--test-output summary\|errors\|all\|streamed` | test, coverage | which test logs are printed: none, those of the tests that failed (the default), every one, or each line as it comes, with the tests run one at a time |
 | `--test-summary short\|terse\|detailed\|none` | test, coverage | the table after the tests: a row for every test (the default), rows only for the tests that did not pass, every row with the file that keeps its log, or no table |
@@ -309,7 +310,9 @@ It shows as `PASSED (cached)` with the log of its last run. A test tagged `no-ca
 not remembered, and `tazel coverage` runs every test.
 
 `tazel run` runs the program in its runfiles directory with Tazel's environment and the program's
-`EnvironmentVariables`, its `Arguments` and what follows `--`, and returns its exit status.
+`EnvironmentVariables`, its `Arguments` and what follows `--`, and returns its exit status. With `--print-command` it
+builds the program and prints its directory, its command and the variables it gets besides those of Tazel, so that an IDE
+can start it in its debugger. With `--message-format=jsonl` that is one [`program` message](messages.md#kinds-and-fields).
 
 ## tazel_settings.txt
 

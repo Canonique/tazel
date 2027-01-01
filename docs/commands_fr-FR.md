@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:77f00dfd0ed6fc71d04e4336aacc46d14067d544626395905f6bf81c9ab453bd -->
+<!-- translation-of: commands.md sha256:8e9eebbb36e439bb70e171c9729d3cc0609836de7a2741a6ce685abe1832353b -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -130,6 +130,7 @@ avant `--`. Une commande, une option ou une valeur mal écrite reçoit une sugge
 | `--local-test-jobs <n>` | test, coverage | combien de tests s'exécutent à la fois sur cette machine, indépendamment de `--jobs`, qui compte les actions de build ; un test marqué `exclusive` s'exécute toujours seul |
 | `--runs-per-test <n>` | test, coverage | chaque test s'exécute `n` fois (1 à 1000), et aucun ne vient du cache ; un test dont les exécutions divergent est signalé `FLAKY (runs disagree)` et échoue, avec le résultat de chaque exécution dans son journal |
 | `--since <commit>` | build, test, coverage, query | seulement les cibles qu'un changement depuis le commit peut toucher ; voir [Seulement ce qui a changé](#seulement-ce-qui-a-changé) |
+| `--print-command` | run | construit le programme et dit comment le lancer, sans le lancer |
 | `--flaky-test-attempts <n>\|default` | test, coverage | combien d'essais a chaque test avant d'échouer (1 à 10), comme `--flaky_test_attempts` de Bazel ; `default` en donne trois à un test marqué `Flaky` et un aux autres. Un test qui réussit à un essai ultérieur est signalé `FLAKY` et réussit |
 | `--test-output summary\|errors\|all\|streamed` | test, coverage | quels journaux de tests sont affichés : aucun, ceux des tests en échec (par défaut), tous, ou chaque ligne à mesure qu'elle arrive, les tests s'exécutant un par un |
 | `--test-summary short\|terse\|detailed\|none` | test, coverage | le tableau après les tests : une ligne par test (par défaut), des lignes seulement pour les tests qui n'ont pas réussi, toutes les lignes avec le fichier qui garde leur journal, ou pas de tableau |
@@ -314,7 +315,10 @@ la plateforme et le mode. Il apparaît comme `PASSED (cached)` avec le journal d
 s'exécute chaque fois, une réussite instable n'est pas retenue, et `tazel coverage` lance tous les tests.
 
 `tazel run` lance le programme dans son répertoire de runfiles avec l'environnement de Tazel et les `EnvironmentVariables` du programme,
-ses `Arguments` et ce qui suit `--`, et renvoie son code de sortie.
+ses `Arguments` et ce qui suit `--`, et renvoie son code de sortie. Avec `--print-command`,
+il construit le programme et affiche son répertoire, sa commande et les variables qu'il reçoit en plus de celles de Tazel,
+pour qu'un IDE puisse le lancer dans son débogueur. Avec `--message-format=jsonl`, c'est un
+[message `program`](messages_fr-FR.md#genres-et-champs).
 
 ## tazel_settings.txt
 

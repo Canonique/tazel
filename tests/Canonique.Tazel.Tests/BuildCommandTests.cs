@@ -234,6 +234,53 @@ public sealed class BuildCommandTests
     }
 
     [Fact]
+    public async Task PrintsHowToStartAProgramWithoutStartingIt()
+    {
+        Assert.SkipWhen(Host.Which("clang") is null && Host.Which("gcc") is null && Host.Which("cc") is null, "no C compiler on PATH");
+        Assert.SkipWhen(OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("INCLUDE") is null,
+            "no MSVC environment (INCLUDE) for the headers of clang on Windows");
+        using var module = new TemporaryModule()
+            .Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write("BUILD.csx", """
+                using System.Collections.Generic;
+                using Canonique.Tazel.Dsl.Build.Prelude;
+                CC.Executable("app", new()
+                {
+                    Sources = ["main.c"],
+                    Arguments = ["first"],
+                    EnvironmentVariables = new Dictionary<string, string> { ["TAZEL_PRINTED"] = "yes" },
+                });
+                """)
+            .Write("main.c", "#include <stdio.h>\nint main(void) { fclose(fopen(\"started\", \"w\")); return 7; }\n");
+
+        var (status, output) = await module.TazelAsync(".", "--message-format=jsonl", "run", "//:app", "--print-command", "--", "a b", "--print-command");
+        Assert.True(status == 0, output);
+        var line = Assert.Single(output.Split('\n'), line => line.StartsWith("{\"kind\":\"program\"", StringComparison.Ordinal));
+        using var document = System.Text.Json.JsonDocument.Parse(line);
+        var program = document.RootElement;
+        Assert.Equal("//:app", program.GetProperty("label").GetString());
+        Assert.Equal(["first", "a b", "--print-command"], program.GetProperty("arguments").EnumerateArray().Select(argument => argument.GetString()));
+        var variables = program.GetProperty("environment").EnumerateArray().Select(variable => variable.GetString()).ToList();
+        Assert.Contains("TAZEL_PRINTED=yes", variables);
+        Assert.DoesNotContain(variables, variable => variable!.StartsWith("HOME=", StringComparison.Ordinal));
+        var directory = program.GetProperty("directory").GetString()!;
+        Assert.True(Path.IsPathFullyQualified(directory) && Directory.Exists(directory), directory);
+        Assert.False(File.Exists(Path.Combine(directory, "started")));
+
+        // What is printed starts the program.
+        using var started = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(program.GetProperty("program").GetString()!) { WorkingDirectory = directory })!;
+        await started.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(7, started.ExitCode);
+        Assert.True(File.Exists(Path.Combine(directory, "started")));
+
+        (status, output) = await module.TazelAsync(".", "--color", "never", "run", "//:app", "--print-command");
+        Assert.True(status == 0, output);
+        Assert.Contains($"directory: {directory}", output, StringComparison.Ordinal);
+        Assert.Contains("environment: TAZEL_PRINTED=yes", output, StringComparison.Ordinal);
+        Assert.Matches("command: .*app.* first", output);
+    }
+
+    [Fact]
     public async Task BuildsAZigProgramThatImportsAModule()
     {
         Assert.SkipWhen(Host.Which("zig") is null, "no zig on PATH");

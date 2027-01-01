@@ -165,6 +165,8 @@ internal static class Help
             Tazel's environment and the program's EnvironmentVariables. Its Arguments and what follows -- are passed
             to it, and its exit status is tazel's.
 
+              --print-command               build the program and say how to start it, without starting it
+
             {BuildOptions}
             """),
         ["query"] = new("tazel query <expression>: answers about the targets and what they depend on.", """

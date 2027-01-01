@@ -80,6 +80,11 @@ of an `output` message, which then has `"format":"json"`. To get the document al
 | `test-summary` | `not-tested` | how many were built for another platform; left out at 0 |
 | `test-summary` | `not-run` | how many did not run; left out at 0 |
 | `test-summary` | `total` | how many there are |
+| `program` | `label` | the label of the program, with `tazel run --print-command` |
+| `program` | `program` | its file |
+| `program` | `arguments` | its arguments, a list |
+| `program` | `environment` | the variables it gets besides those of Tazel, a list of `NAME=value` |
+| `program` | `directory` | the directory it starts in |
 | `output` | `text` | what the command prints as its result |
 | `output` | `format` | `json` when the text is a JSON document |
 | `table` | `columns` | the header, a list |

@@ -179,7 +179,11 @@ internal sealed record BuildCommand(OutputOptions Output, IReadOnlyList<string> 
 internal sealed record TestCommand(OutputOptions Output, IReadOnlyList<string> Labels, BuildFlags Flags) : Command(Output);
 
 internal sealed record RunCommand(OutputOptions Output, string? Label, BuildFlags Flags, IReadOnlyList<string> Arguments)
-    : Command(Output);
+    : Command(Output)
+{
+    /// <summary><c>--print-command</c>: say how to start the program, and do not start it.</summary>
+    public bool PrintCommand { get; init; }
+}
 
 internal sealed record CleanCommand(OutputOptions Output, bool Expunge, bool DryRun) : Command(Output);
 
