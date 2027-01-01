@@ -1197,7 +1197,14 @@ internal static class CommandMakers
                 "run `tazel login` interactively or pipe the token on standard input");
         }
 
-        return new LoginCommand(output, ParseOptionalApiUri(scanned.Last("api")));
+        var api = ParseOptionalApiUri(scanned.Last("api"));
+        var registry = scanned.Last("registry");
+        if (api is not null && registry is not null)
+        {
+            throw new CommandLineException("tazel login cannot combine --registry with --api");
+        }
+
+        return new LoginCommand(output, api, registry);
     }
 
     private static LogoutCommand MakeLogout(ScannedCommand scanned, OutputOptions output)
@@ -1207,7 +1214,14 @@ internal static class CommandMakers
             throw new CommandLineException("tazel logout takes no positional arguments");
         }
 
-        return new LogoutCommand(output, ParseOptionalApiUri(scanned.Last("api")));
+        var api = ParseOptionalApiUri(scanned.Last("api"));
+        var registry = scanned.Last("registry");
+        if (api is not null && registry is not null)
+        {
+            throw new CommandLineException("tazel logout cannot combine --registry with --api");
+        }
+
+        return new LogoutCommand(output, api, registry);
     }
 
     private static Uri? ParseOptionalApiUri(string? raw)

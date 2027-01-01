@@ -57,6 +57,7 @@ internal static class CommandLine
         new("dry-run", OptionKind.Flag, null, "clean", "trash"),
         new("allow-programs", OptionKind.Flag, null, "plugin"),
         new("api", OptionKind.Value, null, "login", "logout", "plugin"),
+        new("registry", OptionKind.Value, null, "login", "logout"),
         new("reason", OptionKind.Value, null, "plugin"),
         new("manifest", OptionKind.Value, null, "plugin"),
         new("sbom", OptionKind.Value, null, "plugin"),

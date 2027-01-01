@@ -72,10 +72,21 @@ internal sealed class Registries : IDisposable
         var sources = TazelRegistriesFile.Load(moduleRoot).Entries.Select(entry =>
         {
             var mirrors = MirrorsOf(entry);
-            var token = entry.TokenEnvironmentVariable is { } variable ? Environment.GetEnvironmentVariable(variable) : null;
+            // Looked up at the first request: most builds ask no registry, and a locked keyring asks for a password.
+            // Asked once for all its mirrors, and again when the first time was stopped.
+            var gate = new System.Threading.Lock();
+            (string? Token, string? Problem)? known = null;
+            (string? Token, string? Problem) Token(CancellationToken cancel)
+            {
+                lock (gate)
+                {
+                    return known ??= RegistryCredentials.ResolveToken(entry, cancel);
+                }
+            }
+
             IRegistryFiles BuildMirror(Uri address) => address.IsFile
                 ? new DirectoryRegistryFiles(entry.Name, address.LocalPath)
-                : new HttpRegistryFiles(entry.Name, address, token: token);
+                : new HttpRegistryFiles(entry.Name, address, token: Token);
             IRegistryFiles files = mirrors.Count == 1
                 ? BuildMirror(mirrors[0])
                 : new MirrorListRegistryFiles([.. mirrors.Select(BuildMirror)]);

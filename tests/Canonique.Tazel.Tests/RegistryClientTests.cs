@@ -52,7 +52,7 @@ public sealed class RegistryClientTests : IDisposable
     private RegistryClient Client(bool local, bool offline = false, string? token = null)
     {
         var address = local ? new Uri(_registry) : new Uri("https://modules.example");
-        IRegistryFiles files = local ? new DirectoryRegistryFiles("ours", _registry) : new HttpRegistryFiles("ours", address, _server, token);
+        IRegistryFiles files = local ? new DirectoryRegistryFiles("ours", _registry) : new HttpRegistryFiles("ours", address, _server, _ => (token, null));
         return new RegistryClient("ours", address, files, offline, Path.Combine(_root, "cache"));
     }
 

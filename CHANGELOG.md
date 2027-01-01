@@ -6,6 +6,11 @@
 
 ## Unreleased
 
+- **Registry authentication (`tazel login --registry` / `tazel logout --registry`) and priority-based default registry.**
+  - Tokens are stored in the OS keyring (Linux libsecret / `secret-tool`, macOS Keychain `Security.framework`, Windows Credential Manager) keyed by registry name and canonical mirror set so address changes never reuse old tokens.
+  - `TAZEL_REGISTRY_<NAME>_TOKEN` always takes precedence over the keyring; headless environments without a keyring refuse to write plaintext files and name the environment variable instead; directory registries report that no token is needed; credential keys in `tazel_registries.txt` are rejected.
+  - Default `--registry` selects the enabled registry with the highest `Priority > 0` (never `Priority=0` or `Enabled=False`).
+  - When the keyring does not answer, a registry that says 404 stops the command: it may have the module, and the next registry could have another one of that name.
 - **`tazel_settings.txt`, `ferme_settings.txt`, `tazel settings`, and `tazel ferme settings`.**
   - Introduces INI-based `tazel_settings.txt` replacing `tazel_options.txt` and `tazel_envs.txt`, with `[Sandbox]`, `[Compilation]`, `[Compilation.LocalResources]`, `[Customize]`, and user-only `[DotNET]`, `[Daemon]`, `[Trash]`, and `[SetShellOutputs*]` sections plus `[SetEnvironment]` (Tazel script values for `GetEnvironment.From(...)`, not OS/shell environment variables).
   - Pre-reads `[DotNET]` from `$TAZEL_HOME/User/tazel_settings.txt` in the native C11 client (`Tazel.Client.c`) before CLR startup so `GCHeapHardLimit` and GC/ThreadPool limits apply cleanly.

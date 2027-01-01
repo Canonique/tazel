@@ -667,7 +667,12 @@ that is not there (across all mirrors of that registry) sends Tazel to the next 
 403 ask for credentials, other 4xx answers stop, and a timeout or a 5xx is retried twice with backoff before moving to the next mirror or stopping
 (connecting may take 10 s, a request 30 s). `Registry =` in `Module.From` asks that registry alone, and two different
 pins of one module are refused. The lock records each module's registry name. A registry's token is read from
-`TAZEL_REGISTRY_<NAME>_TOKEN` and sent as a bearer token. Indexes and manifests from HTTPS are kept in
+`TAZEL_REGISTRY_<NAME>_TOKEN` first, or else from the system keyring (`tazel login [--registry <name>]` / `tazel logout [--registry <name>]`,
+keyed by registry name and canonical mirror set so changing an address never reuses an old token; without `--registry`, the enabled registry
+with the highest `Priority > 0` is chosen; directory registries need no token; headless sessions without a keyring refuse to write a
+plaintext file and name `TAZEL_REGISTRY_<NAME>_TOKEN`; when a keyring is there and does not answer, a 404 stops the command, since the
+registry may have the module for those who sign in), and sent as a bearer token (never forwarded across redirects). Credentials are
+forbidden in `tazel_registries.txt`. Indexes and manifests from HTTPS are kept in
 `$TAZEL_HOME/Cache/registries/<key>/` (keyed by the registry name and canonical sorted mirror set), an index with its ETag, which is revalidated with `If-None-Match` on each resolution, and
 read without asking under `--offline`.
 

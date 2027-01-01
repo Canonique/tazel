@@ -148,11 +148,16 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
 
     private readonly string _address;
 
+    private readonly Func<CancellationToken, (string? Token, string? Problem)>? _token;
+
     /// <param name="name">The registry's name, for messages.</param>
     /// <param name="address">Its address; over plain HTTP only on this machine.</param>
     /// <param name="handler">What answers in its place, for tests.</param>
-    /// <param name="token">Sent as a bearer token.</param>
-    public HttpRegistryFiles(string name, Uri address, HttpMessageHandler? handler = null, string? token = null)
+    /// <param name="token">
+    /// Gives the token that is sent as a bearer token, or why it is not known; asked before each request and not before the first.
+    /// </param>
+    public HttpRegistryFiles(string name, Uri address, HttpMessageHandler? handler = null,
+        Func<CancellationToken, (string? Token, string? Problem)>? token = null)
     {
         ArgumentNullException.ThrowIfNull(address);
         if (address.Scheme != Uri.UriSchemeHttps && !address.IsLoopback)
@@ -160,7 +165,7 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
             throw new ProjectException($"the registry {name} is reached over https only, not {address}");
         }
 
-        (_name, _address) = (name, address.ToString().TrimEnd('/'));
+        (_name, _address, _token) = (name, address.ToString().TrimEnd('/'), token);
         // Connecting takes at most 10 s (Resolution.md §2) and a small file 30 s. An archive may be large, so the client
         // itself allows five minutes.
         var own = handler is null ? new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10), AllowAutoRedirect = false } : null;
@@ -175,10 +180,6 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
         }
 
         _http.DefaultRequestHeaders.UserAgent.ParseAdd($"tazel/{Cli.Commands.TazelVersion.ToString(3)}");
-        if (token is { Length: > 0 })
-        {
-            _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        }
     }
 
     /// <summary>How long a small file may take.</summary>
@@ -198,6 +199,8 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
     public async Task<RegistryAnswer> ReadAsync(string path, string? etag, CancellationToken cancel)
     {
         Network.Check(Show(path));
+        // Not within the time limit of a request, since the keyring may ask for a password.
+        var (token, problem) = _token?.Invoke(cancel) ?? default;
         var failure = "";
         for (var attempt = 0; attempt <= Backoff.Count; attempt++)
         {
@@ -206,10 +209,14 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
                 await Task.Delay(Backoff[attempt - 1], cancel).ConfigureAwait(false);
             }
 
-            var (answer, failed) = await ReadOnceAsync(path, etag, cancel).ConfigureAwait(false);
+            var (answer, failed) = await ReadOnceAsync(path, etag, token, problem, cancel).ConfigureAwait(false);
             if (failed is null)
             {
-                return answer;
+                // Some registries say "not found" to those who may not know. The next registry could have a module of the
+                // same name from somebody else.
+                return problem is not null && answer is { Bytes: null, Unchanged: false }
+                    ? throw Refused(path, HttpStatusCode.NotFound, problem)
+                    : answer;
             }
 
             failure = failed;
@@ -221,13 +228,15 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
     public async Task CopyAsync(string path, string destination, long size, CancellationToken cancel)
     {
         Network.Check(Show(path));
+        var (token, problem) = _token?.Invoke(cancel) ?? default;
+        using var request = Request(path, token);
         try
         {
-            using var response = await _http.GetAsync(new Uri(Show(path)), HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                var error = Refused(path, response.StatusCode);
-                if (response.StatusCode == HttpStatusCode.NotFound || (int)response.StatusCode >= 500)
+                var error = Refused(path, response.StatusCode, problem);
+                if ((response.StatusCode == HttpStatusCode.NotFound && problem is null) || (int)response.StatusCode >= 500)
                 {
                     throw MirrorListRegistryFiles.MarkFallback(error);
                 }
@@ -274,14 +283,20 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
         }
     }
 
+    private HttpRequestMessage Request(string path, string? token) => new(HttpMethod.Get, new Uri(Show(path)))
+    {
+        Headers = { Authorization = token is { Length: > 0 } ? new AuthenticationHeaderValue("Bearer", token) : null },
+    };
+
     // One request: its answer, or why it may be tried again.
-    private async Task<(RegistryAnswer Answer, string? Failure)> ReadOnceAsync(string path, string? etag, CancellationToken cancel)
+    private async Task<(RegistryAnswer Answer, string? Failure)> ReadOnceAsync(
+        string path, string? etag, string? token, string? problem, CancellationToken cancel)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         limit.CancelAfter(RequestTimeout);
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Show(path)));
+            using var request = Request(path, token);
             if (etag is not null)
             {
                 request.Headers.TryAddWithoutValidation("If-None-Match", etag);
@@ -295,7 +310,7 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
                 _ when response.IsSuccessStatusCode => (new RegistryAnswer(
                     await response.Content.ReadAsByteArrayAsync(limit.Token).ConfigureAwait(false), response.Headers.ETag?.ToString(), Unchanged: false), null),
                 _ when (int)response.StatusCode >= 500 => (default, $"answered {(int)response.StatusCode}"),
-                _ => throw Refused(path, response.StatusCode),
+                _ => throw Refused(path, response.StatusCode, problem),
             };
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
@@ -310,7 +325,11 @@ internal sealed class HttpRegistryFiles : IRegistryFiles, IDisposable
         }
     }
 
-    private ProjectException Refused(string path, HttpStatusCode code) => new(code is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+    private ProjectException Refused(string path, HttpStatusCode code, string? problem) => new(
+        problem is not null
+        ? $"the registry {_name}: {Show(path)} answered {(int)code} without a token, and the keyring that may have one could not be read ({problem}): " +
+          $"unlock it, or set {Dsl.Registries.TazelRegistriesFile.TokenEnvironmentVariableFor(_name) ?? "the variable of its token"}"
+        : code is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
         ? $"the registry {_name} refused {Show(path)} ({(int)code}): check its credentials (tazel login --registry {_name})"
         : $"the registry {_name}: {Show(path)} answered {(int)code}");
 

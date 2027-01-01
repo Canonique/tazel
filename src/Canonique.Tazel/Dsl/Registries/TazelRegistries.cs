@@ -56,6 +56,9 @@ public sealed record RegistryEntry(int Priority, string Name, IReadOnlyList<Uri>
 
     /// <summary>Filesystem-safe SHA-256 hex cache and keyring key derived from normalized name and canonical sorted mirror set.</summary>
     public string CacheKey => TazelRegistriesFile.CacheKeyFor(Name, Mirrors);
+
+    /// <summary>Whether every mirror of this registry is a local filesystem directory (needs no authentication token).</summary>
+    public bool IsDirectoryOnly => Mirrors.All(u => u.IsFile);
 }
 
 /// <summary>The effective registry list and where it came from.</summary>
@@ -63,14 +66,98 @@ public sealed record RegistryEntry(int Priority, string Name, IReadOnlyList<Uri>
 /// <param name="Entries">The registries, the one asked first at the front and those that are off at the end.</param>
 public sealed record ResolvedRegistries(string? Source, IReadOnlyList<RegistryEntry> Entries)
 {
-    /// <summary>Finds a registry by name (NFC, case-insensitive), or <see langword="null"/> when no entry matches.</summary>
+    /// <summary>Finds a registry by name (NFC, case-insensitive, normalizing legacy Portal aliases), or <see langword="null"/> when no entry matches.</summary>
     /// <param name="name">The registry name.</param>
     public RegistryEntry? FindByName(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
         var normalized = name.Normalize(NormalizationForm.FormC);
-        return Entries.FirstOrDefault(entry => string.Equals(entry.Name, normalized, StringComparison.OrdinalIgnoreCase));
+        // A registry of that very name comes before the old names of the Portal's.
+        return Named(normalized) ??
+            (normalized.Equals("tazel-portal", StringComparison.OrdinalIgnoreCase) || normalized.Equals("portal", StringComparison.OrdinalIgnoreCase)
+                ? Named(TazelRegistriesFile.PortalRegistryKeyword)
+                : null);
+
+        RegistryEntry? Named(string wanted) =>
+            Entries.FirstOrDefault(entry => string.Equals(entry.Name, wanted, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>
+    /// Returns the default registry for authentication (<c>login</c>/<c>logout</c>): the enabled entry with the highest
+    /// <c>Priority &gt; 0</c>, or <see langword="null"/> when every entry has <c>Priority=0</c> or <c>Enabled=False</c>.
+    /// </summary>
+    public RegistryEntry? DefaultByPriority() =>
+        Entries
+            .Where(entry => entry is { Enabled: true, Priority: > 0 })
+            .OrderByDescending(entry => entry.Priority)
+            .FirstOrDefault();
+
+    /// <summary>
+    /// Returns the owning registry for <paramref name="group"/> (closest matching <c>Groups</c> rule), or <see langword="null"/>
+    /// when no registry claims <paramref name="group"/>. Throws <see cref="ProjectException"/> if the owning registry is disabled.
+    /// </summary>
+    /// <param name="group">The module group name (e.g. <c>com.example</c>).</param>
+    public RegistryEntry? OwnerOfGroup(string group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        var owner = Entries
+            .SelectMany(entry => entry.Groups.Select(pattern => (Entry: entry, Pattern: pattern)))
+            .Where(item => GroupPatternMatches(item.Pattern, group))
+            .OrderByDescending(item => item.Pattern.Length - (item.Pattern.EndsWith(".*", StringComparison.Ordinal) ? 2 : 0))
+            .ThenBy(item => item.Pattern.Length)
+            .Select(item => item.Entry)
+            .FirstOrDefault();
+        if (owner is { Enabled: false })
+        {
+            throw new ProjectException(
+                $"{group} belongs to the registry {owner.Name}, which has Enabled=False in {TazelRegistriesFile.FileName}");
+        }
+
+        return owner;
+    }
+
+    /// <summary>
+    /// Resolves the target registry for <c>login</c>, <c>logout</c>, <c>push</c>, or <c>yank</c>:
+    /// explicit <paramref name="explicitName"/> first; otherwise <c>Groups</c> ownership for <paramref name="moduleGroup"/>
+    /// (when supplied); otherwise the enabled registry with the highest <c>Priority &gt; 0</c>.
+    /// </summary>
+    /// <param name="explicitName">Optional <c>--registry</c> value.</param>
+    /// <param name="moduleGroup">Optional module group (used by <c>push</c> and <c>yank</c>).</param>
+    public RegistryEntry ResolveTarget(string? explicitName, string? moduleGroup = null)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitName))
+        {
+            var found = FindByName(explicitName);
+            if (found is null)
+            {
+                var names = Entries.Where(e => e.Enabled).Select(e => e.Name).ToList();
+                var list = names.Count > 0 ? $"; configured registries are {string.Join(", ", names)}" : "";
+                throw new ProjectException($"unknown registry '{explicitName}'{list}");
+            }
+
+            if (!found.Enabled)
+            {
+                throw new ProjectException($"registry '{found.Name}' has Enabled=False in {TazelRegistriesFile.FileName}");
+            }
+
+            return found;
+        }
+
+        if (!string.IsNullOrWhiteSpace(moduleGroup) && OwnerOfGroup(moduleGroup) is { } groupOwner)
+        {
+            return groupOwner;
+        }
+
+        return DefaultByPriority()
+            ?? throw new ProjectException(
+                $"no default registry: every registry in {TazelRegistriesFile.FileName} has Priority=0 or Enabled=False; pass --registry <name>");
+    }
+
+    private static bool GroupPatternMatches(string pattern, string group) =>
+        pattern.EndsWith(".*", StringComparison.Ordinal)
+            ? group.StartsWith(pattern[..^2], StringComparison.Ordinal) &&
+              (group.Length == pattern.Length - 2 || group[pattern.Length - 2] == '.')
+            : group == pattern;
 }
 
 /// <summary>

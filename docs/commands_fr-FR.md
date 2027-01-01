@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:2128082fd9b4d304e5bf990d18aba65a9e6b39ed303bed073e0bac3717084c3c -->
+<!-- translation-of: commands.md sha256:47794ec9f9cf11a103ea814005f53255cfea077cb561f8c7f524bfa5dbaa66ec -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -670,8 +670,13 @@ sinon le `portal-registry` intégré). Un module vient du registre de plus haute
 Tazel au suivant. Toute autre réponse est une erreur qui nomme le registre, jamais un repli vers un registre inférieur : 401 et 403 demandent des identifiants, les
 autres réponses 4xx arrêtent, et un délai dépassé ou un 5xx est retenté deux fois avec des attentes avant de passer au miroir suivant ou d'arrêter (la connexion peut prendre
 10 s, une requête 30 s). `Registry =` dans `Module.From` ne demande qu'à ce registre, et deux choix différents pour un même module sont
-refusés. Le verrou enregistre le nom du registre de chaque module. Le jeton d'un registre est lu dans `TAZEL_REGISTRY_<NAME>_TOKEN` et envoyé comme
-jeton « bearer ». Les index et les manifestes venus par HTTPS sont gardés dans `$TAZEL_HOME/Cache/registries/<key>/` (clé dérivée du nom et de l'ensemble trié des miroirs), un index avec son
+refusés. Le verrou enregistre le nom du registre de chaque module. Le jeton d'un registre est lu d'abord dans `TAZEL_REGISTRY_<NAME>_TOKEN`,
+sinon dans le trousseau du système (`tazel login [--registry <name>]` / `tazel logout [--registry <name>]`, indexé par le nom du registre
+et l'ensemble canonique des miroirs afin qu'un changement d'adresse ne réutilise jamais l'ancien jeton ; sans `--registry`, le registre actif
+de plus haute priorité `Priority > 0` est choisi ; les registres répertoires n'ont pas besoin de jeton ; sans trousseau en environnement
+sans interface, Tazel refuse d'écrire un fichier en clair et indique `TAZEL_REGISTRY_<NAME>_TOKEN` ; quand un trousseau existe mais ne répond pas, une
+réponse 404 arrête la commande, car le registre a peut-être le module pour ceux qui sont connectés), et envoyé comme jeton « bearer »
+(jamais transmis après une redirection). Les identifiants sont interdits dans `tazel_registries.txt`. Les index et les manifestes venus par HTTPS sont gardés dans `$TAZEL_HOME/Cache/registries/<key>/` (clé dérivée du nom et de l'ensemble trié des miroirs), un index avec son
 ETag, qui est revalidé avec `If-None-Match` à chaque résolution, et lus sans rien demander avec `--offline`.
 
 ## tazel_registries.txt
