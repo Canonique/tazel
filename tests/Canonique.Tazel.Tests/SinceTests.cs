@@ -114,6 +114,80 @@ public sealed class SinceTests : IDisposable
     }
 
     [Fact]
+    public async Task AModuleCanBeBelowTheTopOfItsRepository()
+    {
+        _module.Write("inner/MODULE.csx", TemporaryModule.ModuleFile);
+        _module.Write("inner/BUILD.csx", """
+            using Canonique.Tazel.Dsl.Build.Prelude;
+            Zig.Module("z", new() { RootSourceFile = "src/z.zig" });
+            Zig.Module("flat", new() { RootSourceFile = "flat.zig", Sources = ["flat.zig"] });
+            CC.StaticLibrary("c", new() { Sources = ["c.c"] });
+            """);
+        _module.Write("inner/src/z.zig", "const part = @import(\"part.zig\");\n");
+        _module.Write("inner/src/part.zig", "");
+        _module.Write("inner/flat.zig", "const text = @embedFile(\"text.txt\");\n");
+        _module.Write("inner/text.txt", "");
+        _module.Write("inner/c.c", "#include <shared/out.h>\n#include \"..\"\n");
+        _module.Write("shared/out.h", "");
+        Commit();
+        foreach (var (changed, expected) in new[]
+        {
+            ("inner/src/part.zig", "//:z"), ("inner/text.txt", "//:flat"), ("shared/out.h", "//:c"), ("README.md", ""), ("core/core.c", ""),
+        })
+        {
+            _module.Write(changed, "changed");
+            await AssertAsync(expected, "HEAD", "inner");
+            Commit();
+        }
+
+        File.Delete(Path.Combine(_module.Root, "README.md"));
+        await AssertAsync("", "HEAD", "inner");
+    }
+
+    [Fact]
+    public async Task ARepositoryInTheRepositoryCountsForAll()
+    {
+        _module.Write("nested/a.txt", "");
+        string[] inside = ["-C", "nested", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+        Git("init", "--quiet", "nested");
+        Git([.. inside, "commit", "--quiet", "--allow-empty", "-m", "one"]);
+        Git("-c", "advice.addEmbeddedRepo=false", "add", "nested");
+        Commit();
+        Git([.. inside, "commit", "--quiet", "--allow-empty", "-m", "two"]);
+        await AssertAsync(All, "HEAD");
+    }
+
+    [Fact]
+    public async Task ALinkLeadsToWhatItNames()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "links need a privilege there");
+        _module.Write("elsewhere/real.c", "int real;\n");
+        File.Delete(Path.Combine(_module.Root, "lone/lone.c"));
+        File.CreateSymbolicLink(Path.Combine(_module.Root, "lone/lone.c"), Path.Combine(_module.Root, "elsewhere/real.c"));
+        Commit();
+        _module.Write("elsewhere/real.c", "int changed;\n");
+        await AssertAsync("//lone:lone", "HEAD");
+    }
+
+    [Fact]
+    public async Task WhatAProgramReadsCountsToo()
+    {
+        _module.Write("app/BUILD.csx", """
+            using Canonique.Tazel.Dsl.Build.Prelude;
+            CC.Executable("app", new() { Sources = ["main.c"], RuntimeData = ["data.txt"], EnvironmentVariables = new() { ["SETTINGS"] = "app.ini" } });
+            """);
+        _module.Write("app/data.txt", "");
+        _module.Write("app/app.ini", "");
+        Commit();
+        foreach (var changed in new[] { "app/data.txt", "app/app.ini" })
+        {
+            _module.Write(changed, "changed");
+            await AssertAsync("//app:app", "HEAD");
+            Commit();
+        }
+    }
+
+    [Fact]
     public async Task AFileThatIsGoneCountsForItsPackage()
     {
         File.Delete(Path.Combine(_module.Root, "app/more.c"));
@@ -217,9 +291,9 @@ public sealed class SinceTests : IDisposable
         Assert.Contains("--since needs a Git repository", output, StringComparison.Ordinal);
     }
 
-    private async Task AssertAsync(string expected, string since = "main")
+    private async Task AssertAsync(string expected, string since = "main", string directory = "")
     {
-        var (status, output) = await _module.TazelAsync(_module.Root, "query", "//...", "--since", since);
+        var (status, output) = await _module.TazelAsync(directory, "query", "//...", "--since", since);
         Assert.True(status == 0, output);
         var labels = output.Split('\n').Select(line => line.Trim()).Where(line => line.StartsWith("//", StringComparison.Ordinal));
         Assert.Equal((expected, output), (string.Join(' ', labels), output));

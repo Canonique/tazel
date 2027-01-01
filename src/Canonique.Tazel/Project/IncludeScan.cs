@@ -103,7 +103,7 @@ internal sealed partial class IncludeScan
 
     private IEnumerable<string> StandsFor(string from, string name, bool isQuoted)
     {
-        var parts = name.Split('/', '\\').Where(part => part is not ("." or "")).ToArray();
+        var parts = name.Split(['/', '\\']).Where(part => part is not ("." or "")).ToArray();
         if (parts.Length == 0 || name.Contains('\0', StringComparison.Ordinal))
         {
             return [];
