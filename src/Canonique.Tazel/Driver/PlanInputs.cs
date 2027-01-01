@@ -34,6 +34,16 @@ internal static class PlanInputs
 
     private static readonly ConditionalWeakTable<object, string> Identities = [];
 
+    /// <summary>Whether project files make values of the type of <paramref name="value"/>, which <see cref="PropertiesOf"/> can take apart.</summary>
+    internal static bool IsKnown(object value) => KnownAssemblies.Contains(value.GetType().Assembly) && value is not Delegate;
+
+    /// <summary>The public properties of <paramref name="type"/>, in the order of their names.</summary>
+    internal static IReadOnlyList<PropertyInfo> PropertiesOf(Type type) => PropertiesByType.GetOrAdd(type, static known => known
+        .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+        .Where(property => property.CanRead && property.GetIndexParameters().Length == 0)
+        .OrderBy(property => property.Name, StringComparer.Ordinal)
+        .ToArray());
+
     /// <summary>What every plan of <paramref name="planner"/> depends on: its options, environment and toolchains.</summary>
     public static string OfPlanner(Planner planner)
     {
@@ -186,7 +196,7 @@ internal static class PlanInputs
             case IEnumerable list:
                 AppendList(text, list, above);
                 break;
-            case var known when KnownAssemblies.Contains(known.GetType().Assembly) && known is not Delegate:
+            case var known when IsKnown(known):
                 AppendProperties(text, known, above);
                 break;
             default:
@@ -228,13 +238,9 @@ internal static class PlanInputs
     private static void AppendProperties(StringBuilder text, object value, HashSet<object> above)
     {
         var type = value.GetType();
-        var properties = PropertiesByType.GetOrAdd(type, static known => known
-            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(property => property.CanRead && property.GetIndexParameters().Length == 0)
-            .OrderBy(property => property.Name, StringComparer.Ordinal)
-            .ToArray());
+        var properties = PropertiesOf(type);
         Field(text, type.FullName!);
-        text.Append('(').Append(properties.Length).Append(')');
+        text.Append('(').Append(properties.Count).Append(')');
         foreach (var property in properties)
         {
             Append(text, property.GetValue(value), above);
