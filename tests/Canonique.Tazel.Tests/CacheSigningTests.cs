@@ -3,13 +3,17 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Canonique.Tazel.Cache;
 using Canonique.Tazel.Cli;
 using Canonique.Tazel.Driver;
+using Canonique.Tazel.PluginHost;
 using Xunit;
+using KeyList = Canonique.Tazel.Dsl.Module.Prelude.KeyList;
+using RemoteSettings = Canonique.Tazel.Dsl.Module.Prelude.RemoteSettings;
 
 namespace Canonique.Tazel.Tests;
 
@@ -218,6 +222,59 @@ public sealed class CacheSigningTests
             Assert.DoesNotContain("(remote cache)", output, StringComparison.Ordinal);
             Assert.Single(output.Split('\n'), line => line.Contains("not signed with the PublicKey", StringComparison.Ordinal));
         }
+    }
+
+    [Fact]
+    public async Task WhileOneKeyTakesThePlaceOfAnotherBothAreTaken()
+    {
+        SkipWithoutCompiler();
+        using var server = new FakeRemoteCache();
+        // Another algorithm too, as when everybody goes over to one.
+        var (oldKey, oldSigning) = CacheKey.Generate(SigningAlgorithm.Ed25519);
+        var (newKey, newSigning) = CacheKey.Generate(SigningAlgorithm.Ed25519MlDsa65);
+        async Task<string> BuildAsync(bool write, string keys, string signing, string body)
+        {
+            using var module = Module(server.Address, write, publicKey: null, signingKey: null);
+            var file = Path.Combine(module.Root, "MODULE.csx");
+            var text = await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken);
+            module.Write("MODULE.csx", text.Replace("PublicKey = null, SigningKey = null", $"PublicKey = {keys}, SigningKey = {signing}", StringComparison.Ordinal))
+                .Write("main.c", body);
+            var (status, output) = await module.TazelAsync(".", "build", "//:app");
+            Assert.True(status == 0, output);
+            return output;
+        }
+
+        const string First = "int main(void) { return 0; }\n";
+        const string Second = "int main(void) { return 0 * 2; }\n";
+        await BuildAsync(write: true, $"\"{oldKey}\"", $"\"{oldSigning}\"", First);
+        await BuildAsync(write: true, $"\"{newKey}\"", $"\"{newSigning}\"", Second);
+
+        var both = $"[\"{newKey}\", \"{oldKey}\", System.Environment.GetEnvironmentVariable(\"NO_SUCH_VARIABLE\")]";
+        Assert.Contains("main.c (remote cache)", await BuildAsync(write: false, both, "null", First), StringComparison.Ordinal);
+        Assert.Contains("main.c (remote cache)", await BuildAsync(write: false, both, "null", Second), StringComparison.Ordinal);
+
+        // The old one is gone, and with it what it signed.
+        var after = await BuildAsync(write: false, $"[\"{newKey}\"]", "null", First);
+        Assert.DoesNotContain("main.c (remote cache)", after, StringComparison.Ordinal);
+        Assert.Contains("not signed with the PublicKey (ed25519+ml-dsa-65)", after, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AListOfKeysHoldsWhatIsGivenAndCrossesToTheHostOfPlugins()
+    {
+        KeyList one = "a";
+        KeyList none = (string?)null;
+        KeyList several = ["a", null, "", "b"];
+        Assert.Equal(["a"], one.Items);
+        Assert.Empty(none);
+        Assert.Equal(["a", "b"], several.Items);
+        static KeyList KeysOf(RemoteSettings settings) => settings.PublicKey;
+        Assert.Empty(KeysOf(new RemoteSettings { PublicKey = null, DecryptionKey = null }));
+
+        var read = (RemoteSettings)DslValueCodec.Decode(
+            DslValueCodec.Encode(new RemoteSettings { PublicKey = several, DecryptionKey = one }, typeof(RemoteSettings)), typeof(RemoteSettings))!;
+        Assert.Equal(["a", "b"], read.PublicKey.Items);
+        Assert.Equal(["a"], read.DecryptionKey.Items);
     }
 
     [Fact]

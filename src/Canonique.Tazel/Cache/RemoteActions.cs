@@ -35,12 +35,12 @@ namespace Canonique.Tazel.Cache;
 /// <para>
 /// With a <c>SigningKey</c>, each result written carries a signature, as one more file named <see cref="Signature"/>:
 /// its algorithm and the signature of the action's key and the result's other files. With a <c>PublicKey</c>, only a
-/// result signed with the algorithm of that key, and verified by it, is taken.
+/// result signed with the algorithm of that key, and verified by it, is taken; with several, one of them has to verify it.
 /// </para>
 /// <para>
 /// With an <c>EncryptionKey</c>, each result written is sealed for the holders of its <c>DecryptionKey</c>
 /// (<see cref="CacheEncryptionKey"/>): ML-KEM-768 and AES-256-GCM, with the encapsulation as one more file named
-/// <see cref="Encryption"/>. A reader with a DecryptionKey takes only sealed results; a reader without one takes none.
+/// <see cref="Encryption"/>, which also names the pair it is for. A reader with a DecryptionKey takes only sealed results; a reader without one takes none.
 /// </para>
 /// <para>
 /// A cache that cannot be reached or answers with an error is said once, and the build goes on without it.
@@ -52,9 +52,13 @@ namespace Canonique.Tazel.Cache;
 /// </para>
 /// </remarks>
 internal sealed class RemoteActions(
-    IRemoteStore cache, bool read, bool write, Digests digests, Action<string> warn, CacheKey? trusted = null,
-    CacheKey? signing = null, CacheEncryptionKey? encrypting = null, CacheEncryptionKey? decrypting = null)
+    IRemoteStore cache, bool read, bool write, Digests digests, Action<string> warn, IReadOnlyList<CacheKey>? trusted = null,
+    CacheKey? signing = null, CacheEncryptionKey? encrypting = null, IReadOnlyList<CacheEncryptionKey>? decrypting = null)
 {
+    private readonly IReadOnlyList<CacheKey> _trusted = trusted ?? [];
+
+    private readonly IReadOnlyList<CacheEncryptionKey> _decrypting = decrypting ?? [];
+
     /// <summary>The name, in a result, of the list of the inputs the action found by itself.</summary>
     public const string DiscoveredInputs = "@tazel/discovered-inputs";
 
@@ -233,10 +237,10 @@ internal sealed class RemoteActions(
         var records = files.Where(file => file.Path == Encryption).ToList();
         if (records.Count == 0)
         {
-            return (decrypting is null, null);
+            return (_decrypting.Count == 0, null);
         }
 
-        if (decrypting is null || records.Count > 1 || records[0].Size > 64 * 1024 ||
+        if (_decrypting.Count == 0 || records.Count > 1 || records[0].Size > 64 * 1024 ||
             await cache.GetContentAsync(ContentOf(records[0]), cancel).ConfigureAwait(false) is not { } record ||
             Digests.Sha256(record) != records[0].Hash)
         {
@@ -244,15 +248,16 @@ internal sealed class RemoteActions(
         }
 
         var lines = Encoding.UTF8.GetString(record).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        if (lines is not ["tazel encryption 1", $"scheme {CacheEncryptionKey.Scheme}", var line] ||
-            !line.StartsWith("encapsulation ", StringComparison.Ordinal))
+        // A wrong key of ML-KEM opens to a wrong secret and not to an error, so the record says whose it is.
+        if (lines is not ["tazel encryption 2", $"scheme {CacheEncryptionKey.Scheme}", var pair, var line] ||
+            _decrypting.FirstOrDefault(own => pair == $"key {own.PairId}") is not { } opening || !line.StartsWith("encapsulation ", StringComparison.Ordinal))
         {
             return (false, null);
         }
 
         try
         {
-            var sealKey = decrypting.Decapsulate(Convert.FromBase64String(line["encapsulation ".Length..]), key.Hash);
+            var sealKey = opening.Decapsulate(Convert.FromBase64String(line["encapsulation ".Length..]), key.Hash);
             return (sealKey is not null, sealKey);
         }
         catch (FormatException)
@@ -266,7 +271,7 @@ internal sealed class RemoteActions(
     {
         if (Interlocked.Exchange(ref _sealedState, 1) == 0)
         {
-            warn(decrypting is null
+            warn(_decrypting.Count == 0
                 ? $"the remote cache at {cache.Host} holds sealed results and MODULE.csx has no DecryptionKey; they are not taken"
                 : $"the remote cache at {cache.Host} holds results not sealed for the DecryptionKey; they are not taken");
         }
@@ -295,7 +300,7 @@ internal sealed class RemoteActions(
         if (Interlocked.Exchange(ref _unsigned, 1) == 0)
         {
             warn($"the remote cache at {cache.Host} holds results that are not signed with the PublicKey " +
-                $"({CacheKey.NameOf(trusted!.Algorithm)}); they are not taken");
+                $"({string.Join(", ", _trusted.Select(own => CacheKey.NameOf(own.Algorithm)).Distinct(StringComparer.Ordinal))}); they are not taken");
         }
     }
 
@@ -452,7 +457,7 @@ internal sealed class RemoteActions(
         files.Add(new OutputFile(DiscoveredInputs, listContent.Hash, bytes.Length, IsExecutable: false));
         if (sealing is { } recordSecret)
         {
-            var encryption = Encoding.UTF8.GetBytes($"tazel encryption 1\nscheme {CacheEncryptionKey.Scheme}\n" +
+            var encryption = Encoding.UTF8.GetBytes($"tazel encryption 2\nscheme {CacheEncryptionKey.Scheme}\nkey {encrypting!.PairId}\n" +
                 $"encapsulation {Convert.ToBase64String(recordSecret.Encapsulation)}\n");
             var encryptionContent = Digest.Of(encryption);
             await cache.PutContentAsync(encryptionContent, encryption, cancel).ConfigureAwait(false);
@@ -502,11 +507,11 @@ internal sealed class RemoteActions(
 
     /// <summary>
     /// Whether a result may be taken: any result when no PublicKey is trusted; otherwise one whose signature record
-    /// names the algorithm of the trusted key and whose signature that key verifies.
+    /// names the algorithm of a trusted key and whose signature that key verifies.
     /// </summary>
     private async Task<bool> IsTrustedAsync(Digest key, List<OutputFile> files, CancellationToken cancel)
     {
-        if (trusted is null)
+        if (_trusted.Count == 0)
         {
             return true;
         }
@@ -518,7 +523,8 @@ internal sealed class RemoteActions(
             return false;
         }
 
-        return record.Algorithm == trusted.Algorithm && trusted.Verify(SignedMessage(key.Hash, signed), record.Signature);
+        var message = SignedMessage(key.Hash, signed);
+        return _trusted.Any(own => record.Algorithm == own.Algorithm && own.Verify(message, record.Signature));
     }
 
     /// <summary>The algorithm and signature of a signature record; null when it is not one.</summary>

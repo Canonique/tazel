@@ -64,6 +64,12 @@ internal sealed class CacheEncryptionKey
 
     private byte[] Bytes { get; }
 
+    /// <summary>Names the pair: 32 hexadecimal digits of the SHA-256 of its EncryptionKey, which is no secret.</summary>
+    public string PairId => _pairId ??= Driver.Digests.Sha256(
+        IsDecryption ? MLKemPrivateKeyParameters.FromSeed(MLKemParameters.ml_kem_768, Bytes).GetPublicKeyEncoded() : Bytes)[..32];
+
+    private string? _pairId;
+
     /// <summary>A new pair, as text: the EncryptionKey for the writers and the DecryptionKey for the readers.</summary>
     public static (string EncryptionKey, string DecryptionKey) Generate()
     {

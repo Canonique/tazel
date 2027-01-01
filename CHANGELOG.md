@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- **`PublicKey` and `DecryptionKey` of a remote cache take several keys**, so a key can be replaced without losing what the last one
+  signed or sealed. One key is written as before. A sealed result names the pair it is for, and those of an older Tazel are not taken.
 - **`tazel push` puts a module into a registry that is a directory.** It checks what `MODULE.csx` says, the lockfile and that
   every file is committed, builds and tests the unpacked archive in release, and writes the archive, a CycloneDX SBOM and the
   manifest. `--dry-run`, `--noverify` and `--allow-dirty` are its options.
