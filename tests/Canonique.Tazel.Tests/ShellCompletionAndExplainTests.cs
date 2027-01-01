@@ -32,6 +32,15 @@ public sealed class ShellCompletionAndExplainTests
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["explain", "E0406", "--short", "--long"]));
     }
 
+    // The one message after the "start" that every jsonl output begins with.
+    private static string AfterStart(string jsonl)
+    {
+        var lines = jsonl.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("{\"kind\":\"start\",", lines[0], StringComparison.Ordinal);
+        return lines[1];
+    }
+
     [Fact]
     public async Task ExplainShortMediumLongRenderDistinctLengthsInRichAndJsonl()
     {
@@ -49,7 +58,7 @@ public sealed class ShellCompletionAndExplainTests
             Assert.True(mediumRich.Length < longRich.Length);
 
             var shortJsonl = await RunAsync(["--message-format", "jsonl", "explain", "E0406", "--short"], dir);
-            using var shortDoc = JsonDocument.Parse(shortJsonl.Trim());
+            using var shortDoc = JsonDocument.Parse(AfterStart(shortJsonl));
             Assert.Equal("E0406", shortDoc.RootElement.GetProperty("code").GetString());
             Assert.True(shortDoc.RootElement.TryGetProperty("title", out _));
             Assert.False(shortDoc.RootElement.TryGetProperty("text", out _));
@@ -57,12 +66,12 @@ public sealed class ShellCompletionAndExplainTests
             Assert.False(shortDoc.RootElement.TryGetProperty("wrong", out _));
 
             var mediumJsonl = await RunAsync(["--message-format", "jsonl", "explain", "E0406"], dir);
-            using var mediumDoc = JsonDocument.Parse(mediumJsonl.Trim());
+            using var mediumDoc = JsonDocument.Parse(AfterStart(mediumJsonl));
             Assert.True(mediumDoc.RootElement.TryGetProperty("text", out _));
             Assert.False(mediumDoc.RootElement.TryGetProperty("wrong", out _));
 
             var longJsonl = await RunAsync(["--message-format", "jsonl", "explain", "E0406", "--long"], dir);
-            using var longDoc = JsonDocument.Parse(longJsonl.Trim());
+            using var longDoc = JsonDocument.Parse(AfterStart(longJsonl));
             Assert.True(longDoc.RootElement.TryGetProperty("wrong", out _));
             Assert.True(longDoc.RootElement.TryGetProperty("related", out _));
         }
