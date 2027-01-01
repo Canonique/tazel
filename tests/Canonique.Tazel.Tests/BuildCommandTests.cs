@@ -127,8 +127,67 @@ public sealed class BuildCommandTests
         Assert.Contains("//:math_test", output, StringComparison.Ordinal);
 
         (status, output) = await module.TazelAsync(".", "test", "//:failing");
-        Assert.Equal(1, status);
+        Assert.Equal(3, status);
         Assert.Contains("FAILED", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReportsTestsWhileTheyRunWithTheFilesOfTheirCases()
+    {
+        Assert.SkipWhen(Host.Which("clang") is null && Host.Which("gcc") is null && Host.Which("cc") is null, "no C compiler on PATH");
+        Assert.SkipWhen(OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("INCLUDE") is null,
+            "no MSVC environment (INCLUDE) for the headers of clang on Windows");
+        using var module = new TemporaryModule()
+            .Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write("BUILD.csx", """
+                using Canonique.Tazel.Dsl.Build.Prelude;
+                CC.Test("cases", new() { Sources = ["cases.c"], ShardCount = 2 });
+                CC.Test("crash", new() { Sources = ["crash.c"], Arguments = ["write"] });
+                """)
+            .Write("cases.c", """
+                #define _CRT_SECURE_NO_WARNINGS
+                #include <stdio.h>
+                #include <stdlib.h>
+                int main(void) { FILE *f = fopen(getenv("XML_OUTPUT_FILE"), "w"); fputs("<testsuites/>", f); fclose(f); return getenv("BAZEL_TEST") == NULL; }
+                """)
+            .Write("crash.c", "int main(void) { return 4; }\n");
+
+        var (status, output) = await module.TazelAsync(".", "--message-format=jsonl", "test", "//...");
+        Assert.Equal(3, status);
+        var tests = Tests(output);
+        Assert.Equal(("test-plan", 2), (Kind(tests[0]), tests[0].GetProperty("total").GetInt32()));
+        foreach (var label in new[] { "//:cases", "//:crash" })
+        {
+            var own = tests.Where(test => test.TryGetProperty("label", out var name) && name.GetString() == label).Select(Kind).ToList();
+            Assert.Equal(["test-started", "test"], own.Take(2));
+        }
+
+        Assert.Equal("test-summary", Kind(tests[^1]));
+        Assert.Equal(["test-1.xml", "test-2.xml"], ReportsOf(tests, "//:cases"));
+        Assert.Empty(ReportsOf(tests, "//:crash"));
+
+        // A pass that is looked up does not start, and still has its files.
+        (_, output) = await module.TazelAsync(".", "--message-format=jsonl", "test", "//:cases");
+        tests = Tests(output);
+        Assert.DoesNotContain(tests, test => Kind(test) == "test-started");
+        Assert.Equal(["test-1.xml", "test-2.xml"], ReportsOf(tests, "//:cases"));
+
+        // What does not build is no failed test.
+        module.Write("crash.c", "int main(void) { return nothing; }\n");
+        (status, output) = await module.TazelAsync(".", "--message-format=jsonl", "test", "//...");
+        Assert.Equal(1, status);
+        Assert.Contains("\"status\":\"not-built\"", output, StringComparison.Ordinal);
+
+        static string? Kind(System.Text.Json.JsonElement message) => message.GetProperty("kind").GetString();
+
+        static System.Collections.Generic.List<System.Text.Json.JsonElement> Tests(string output) =>
+            [.. output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => System.Text.Json.JsonDocument.Parse(line).RootElement)
+                .Where(message => Kind(message)!.StartsWith("test", StringComparison.Ordinal) && Kind(message) != "test-log")];
+
+        static string[] ReportsOf(System.Collections.Generic.List<System.Text.Json.JsonElement> tests, string label) =>
+            tests.Single(test => Kind(test) == "test" && test.GetProperty("label").GetString() == label).TryGetProperty("reports", out var reports)
+                ? [.. reports.EnumerateArray().Select(report => File.Exists(report.GetString()) ? Path.GetFileName(report.GetString()!) : "missing")]
+                : [];
     }
 
     [Fact]

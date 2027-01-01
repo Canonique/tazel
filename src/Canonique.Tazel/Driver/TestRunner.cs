@@ -104,7 +104,21 @@ internal sealed class TestRunner(
         var pool = new ResourcePool(resources ?? []);
         var stopped = false;
         var canRun = targetPlatform is null || CanRunOnHost(targetPlatform);
+        reporter.TestPlan(tests.Count);
         var outcomes = await Task.WhenAll(tests.Select(async test =>
+        {
+            var outcome = await EndAsync(test).ConfigureAwait(false);
+            reporter.TestEnded(outcome);
+            return outcome;
+        })).ConfigureAwait(false);
+        foreach (var outcome in outcomes.Where(Printed))
+        {
+            reporter.TestLog(outcome.Label, outcome.Log);
+        }
+
+        return outcomes.OrderBy(o => o.Label, StringComparer.Ordinal).ToList();
+
+        async Task<TestOutcome> EndAsync((ProjectTarget Target, TargetProducts Products, bool Built) test)
         {
             var displayLabel = labelSuffix is null ? test.Target.Label.ToString() : $"{test.Target.Label} ({labelSuffix})";
             if (!test.Built)
@@ -144,7 +158,7 @@ internal sealed class TestRunner(
                     return new TestOutcome(displayLabel, TestStatus.NotRun, TimeSpan.Zero, "not run: an earlier test failed under --notest-keep-going");
                 }
 
-                var outcome = await RunOneAsync(test.Target, test.Products, waited, cancel).ConfigureAwait(false);
+                var outcome = await RunOneAsync(test.Target, test.Products, displayLabel, waited, cancel).ConfigureAwait(false);
                 Remember(test.Target, outcome.Status);
                 if (!this.test.KeepGoing && outcome.Status is TestStatus.Failed or TestStatus.TimedOut or TestStatus.Inconsistent)
                 {
@@ -158,13 +172,7 @@ internal sealed class TestRunner(
                 pool.Release(needs);
                 slots.Release(held);
             }
-        })).ConfigureAwait(false);
-        foreach (var outcome in outcomes.Where(Printed))
-        {
-            reporter.TestLog(outcome.Label, outcome.Log);
         }
-
-        return outcomes.OrderBy(o => o.Label, StringComparer.Ordinal).ToList();
 
         async Task TakeAsync(int jobs, ResourceNeeds needs)
         {
@@ -228,7 +236,8 @@ internal sealed class TestRunner(
         public string LogFile => Path.Combine(Logs, "test.log");
     }
 
-    private async Task<TestOutcome> RunOneAsync(ProjectTarget target, TargetProducts products, TimeSpan waited, CancellationToken cancel)
+    private async Task<TestOutcome> RunOneAsync(
+        ProjectTarget target, TargetProducts products, string displayLabel, TimeSpan waited, CancellationToken cancel)
     {
         var settings = (ITestSettings)target.Settings;
         var runfiles = Runfiles.Prepare(target, products, layout);
@@ -247,6 +256,7 @@ internal sealed class TestRunner(
             return cached;
         }
 
+        reporter.TestStarted(displayLabel);
         // --nocache and --cache-test-results=no never write or delete the recorded pass.
         Forget(run, keepPass: noCache || test.CacheResults == TestCacheResults.No);
         await File.WriteAllTextAsync(Path.Combine(run.Logs, WaitFile),
@@ -275,8 +285,15 @@ internal sealed class TestRunner(
         var outcome = Passing(status)
             ? Passed(run, status, watch.Elapsed, log)
             : new TestOutcome(run.Label, status, watch.Elapsed, log.ToString());
-        return outcome with { LogFile = run.LogFile };
+        return outcome with { LogFile = run.LogFile, Reports = ReportsOf(run.Logs) };
     }
+
+    /// <summary>Where a shard of a test writes its JUnit XML file, if its framework writes one.</summary>
+    private static string ReportOf(string logs, int shard, int shards) =>
+        Path.Combine(logs, shards > 1 ? string.Create(CultureInfo.InvariantCulture, $"test-{shard + 1}.xml") : "test.xml");
+
+    private static List<string> ReportsOf(string logs) =>
+        [.. Directory.EnumerateFiles(logs, "test*.xml").OrderBy(file => file.Length).ThenBy(file => file, StringComparer.Ordinal)];
 
     private static bool Passing(TestStatus status) => status is TestStatus.Passed or TestStatus.Flaky;
 
@@ -362,7 +379,7 @@ internal sealed class TestRunner(
         }
 
         var previous = await File.ReadAllTextAsync(run.LogFile, cancel).ConfigureAwait(false);
-        return new TestOutcome(run.Label, TestStatus.Cached, TimeSpan.Zero, previous, run.LogFile);
+        return new TestOutcome(run.Label, TestStatus.Cached, TimeSpan.Zero, previous, run.LogFile) { Reports = ReportsOf(run.Logs) };
     }
 
     /// <summary>A test that passed; a first-time pass is remembered, a flaky one is not, so the next run shows it.</summary>
@@ -392,6 +409,8 @@ internal sealed class TestRunner(
                 environment["LLVM_PROFILE_FILE"] = Path.Combine(run.Logs, $"coverage-{shard}-%p.profraw");
             }
 
+            // An attempt that crashes writes no file, and must not show the cases of the one before.
+            File.Delete(ReportOf(run.Logs, shard, settings.ShardCount));
             Runfiles.AddLibraryPath(environment, run.Products, layout);
             List<string> command = [layout.Full(run.Products.Executable!), .. settings.Arguments, .. test.Arguments];
             Action<string>? stream = test.Output == TestOutputMode.Streamed ? line => reporter.TestLine(run.Label, line) : null;
@@ -483,6 +502,10 @@ internal sealed class TestRunner(
         environment["HOME"] = temporary;
         environment["TEST_SRCDIR"] = runfiles;
         environment["TEST_TARGET"] = target.Label.ToString();
+        // The names that test frameworks know from Bazel: GoogleTest writes its cases to the file, and Catch3 does so and runs
+        // its shard alone once it is told that it runs under Bazel.
+        environment["XML_OUTPUT_FILE"] = ReportOf(logDirectory, shard, settings.ShardCount);
+        environment["BAZEL_TEST"] = "1";
         if (settings.ShardCount > 1)
         {
             environment["TEST_TOTAL_SHARDS"] = settings.ShardCount.ToString(CultureInfo.InvariantCulture);

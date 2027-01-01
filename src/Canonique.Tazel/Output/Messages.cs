@@ -116,6 +116,8 @@ internal sealed class ScriptFriendlyWriter : MessageWriter
             },
             ["warning"] = message => Line("warning:", message.Text("message")),
             ["success"] = message => Line("SUCCESS", message.Text("message")),
+            ["test-plan"] = message => Line("INFO", $"tests to run or to look up: {message["total"]}"),
+            ["test-started"] = message => Line("STARTED", message.Text("label")),
             ["test"] = message =>
                 Line(message.Text("status")!.ToUpperInvariant(), $"{message.Text("label")} {message["seconds"]:0.0} s"),
             ["test-summary"] = message =>
@@ -126,6 +128,16 @@ internal sealed class ScriptFriendlyWriter : MessageWriter
                 Indented(message.Text("log"));
             },
             ["table"] = Table,
+            ["program"] = message =>
+            {
+                Line("directory:", message.Text("directory"));
+                foreach (var variable in (IReadOnlyList<string>)message["environment"]!)
+                {
+                    Line("environment:", variable);
+                }
+
+                Line("command:", Reporter.Quote([message.Text("program")!, .. (IReadOnlyList<string>)message["arguments"]!]));
+            },
             ["explanation"] = message =>
             {
                 Line(message.Text("code"), $"{message.Text("title")} ({message.Text("where")})");
@@ -135,6 +147,9 @@ internal sealed class ScriptFriendlyWriter : MessageWriter
             },
         };
     }
+
+    /// <summary>Whether there is a line for messages of <paramref name="kind"/>.</summary>
+    public bool Knows(string kind) => _kinds.ContainsKey(kind);
 
     public override void Write(Message message)
     {

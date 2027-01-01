@@ -1,4 +1,4 @@
-<!-- translation-of: messages.md sha256:90062e019a5e91eaa7a5d1a5cc1036ad6d7e84fbac35c94ef72032b511e1add7 -->
+<!-- translation-of: messages.md sha256:75faf9d5db6492b030cd347fc58670b22fdc7faaf457c19c572225606e758404 -->
 <!-- SPDX-FileCopyrightText: 2027 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
@@ -69,9 +69,12 @@ tazel build //... --message-format=jsonl
 | `diagnostic` | `joke` | une phrase légère, pour les humains |
 | `warning` | `message` | ce qu'il faut regarder |
 | `success` | `message` | ce qui a réussi |
+| `test-plan` | `total` | combien de tests seront lancés ou retrouvés ; avec plusieurs plateformes, un message pour chacune, à additionner |
+| `test-started` | `label` | l'étiquette d'un test qui démarre ; un test retrouvé en cache ne démarre pas |
 | `test` | `label` | l'étiquette du test |
 | `test` | `status` | `passed`, `cached`, `failed`, `timed-out`, `flaky`, `flaky-failed`, `not-built`, `built-not-tested` ou `not-run` |
 | `test` | `seconds` | sa durée |
+| `test` | `reports` | les fichiers XML JUnit avec les cas du test, une liste, si son framework en écrit |
 | `test-output` | `label` | l'étiquette du test |
 | `test-output` | `text` | une ligne qu'il a affichée, avec `--test-output=streamed` |
 | `test-log` | `label` | l'étiquette du test |

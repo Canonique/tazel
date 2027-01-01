@@ -45,7 +45,11 @@ internal enum TestStatus
 }
 
 /// <summary>One line of the summary of <c>tazel test</c>.</summary>
-internal sealed record TestOutcome(string Label, TestStatus Status, TimeSpan Duration, string Log, string? LogFile = null);
+internal sealed record TestOutcome(string Label, TestStatus Status, TimeSpan Duration, string Log, string? LogFile = null)
+{
+    /// <summary>The JUnit XML files that the framework of the test wrote, one for each shard, with the cases of the test.</summary>
+    public IReadOnlyList<string> Reports { get; init; } = [];
+}
 
 /// <summary>
 /// Everything Tazel prints, in the format of <c>--message-format</c>: through Spectre.Console, or as messages of a
@@ -336,7 +340,7 @@ internal sealed class Reporter : IDisposable
             outcomes.Count(o => o.Status == TestStatus.NotRun));
         if (_writer is not null)
         {
-            SendTestSummary(outcomes, counts);
+            SendTestSummary(counts);
         }
         else if (summary != Driver.TestSummaryMode.None)
         {
@@ -351,14 +355,8 @@ internal sealed class Reporter : IDisposable
         public int Passed => Total - Failed - NotTested - NotRun;
     }
 
-    private void SendTestSummary(IReadOnlyList<TestOutcome> outcomes, TestCounts counts)
+    private void SendTestSummary(TestCounts counts)
     {
-        foreach (var outcome in outcomes)
-        {
-            Send(new Message("test", new Field("label", outcome.Label), new Field("status", StatusName(outcome.Status)),
-                new Field("seconds", outcome.Duration.TotalSeconds)));
-        }
-
         Send(new Message("test-summary", new Field("passed", counts.Passed), new Field("failed", counts.Failed),
             new Field("not-tested", counts.NotTested > 0 ? counts.NotTested : null),
             new Field("not-run", counts.NotRun > 0 ? counts.NotRun : null), new Field("total", counts.Total)));
@@ -414,6 +412,20 @@ internal sealed class Reporter : IDisposable
             : counts.NotTested > 0
                 ? $"[yellow]{Tests(counts.Passed)} passed, {counts.NotTested} built, not tested[/]"
                 : $"[green]{Tests(counts.Total)} passed[/]";
+
+    /// <summary>How many tests are about to run or to be looked up; for programs alone.</summary>
+    public void TestPlan(int total) => Send(new Message("test-plan", new Field("total", total)));
+
+    /// <summary>A test begins to run; for programs alone.</summary>
+    public void TestStarted(string label) => Send(new Message("test-started", new Field("label", label)));
+
+    /// <summary>A test has ended. Programs hear of it at once; people read the summary at the end.</summary>
+    public void TestEnded(TestOutcome outcome)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+        Send(new Message("test", new Field("label", outcome.Label), new Field("status", StatusName(outcome.Status)),
+            new Field("seconds", outcome.Duration.TotalSeconds), new Field("reports", outcome.Reports.Count > 0 ? outcome.Reports : null)));
+    }
 
     /// <summary>A line a test printed, as it came, under <c>--test-output=streamed</c>.</summary>
     public void TestLine(string label, string line)
