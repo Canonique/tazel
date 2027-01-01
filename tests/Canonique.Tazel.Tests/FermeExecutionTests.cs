@@ -363,6 +363,53 @@ public sealed class FermeExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ABlobThatIsMissingIsNamed()
+    {
+        await StartAsync();
+        using var client = ClientOf(Client);
+        var worker = await WorkerAsync("one", 1);
+
+        // Before the action is queued, in the trailer of the call.
+        var nowhere = Digest.Of("nowhere"u8);
+        using var call = ExecutionOf().Execute(new Re.ExecuteRequest { ActionDigest = nowhere.ToMessage() }, cancellationToken: Cancel);
+        var refused = await Assert.ThrowsAsync<RpcException>(() => call.ResponseStream.MoveNext(Cancel));
+        var details = Google.Rpc.Status.Parser.ParseFrom(refused.Trailers.GetValueBytes("grpc-status-details-bin"));
+        Assert.Equal(((int)StatusCode.FailedPrecondition, refused.Status.Detail), (details.Code, details.Message));
+        var violation = Assert.Single(Assert.Single(details.Details).Unpack<Google.Rpc.PreconditionFailure>().Violations);
+        Assert.Equal(("MISSING", $"blobs/{nowhere.Hash}/{nowhere.Size}"), (violation.Type, violation.Subject));
+        Assert.True((await Assert.ThrowsAsync<GrpcException>(() => client.ExecuteAsync(nowhere, skipCacheLookup: false, Cancel))).LacksBlobs);
+
+        // And when a worker finds out, in the response.
+        async Task<RpcStatus> FailAsync(string argument, params Google.Protobuf.WellKnownTypes.Any[] said)
+        {
+            var asked = client.ExecuteAsync(await UploadAsync(client, argument), skipCacheLookup: false, Cancel);
+            await worker.SendAsync(new WorkerMessage
+            {
+                Finished = new Finished
+                {
+                    Lease = (await worker.LeaseAsync()).Id,
+                    Status = new Google.Rpc.Status { Code = (int)StatusCode.FailedPrecondition, Message = "why", Details = { said } },
+                },
+            });
+            return (await asked).Status!.Value;
+        }
+
+        Assert.True((await FailAsync("a", MissingBlobs.Name(nowhere.Hash, nowhere.Size))).LacksBlobs);
+        Assert.False((await FailAsync("b")).LacksBlobs);
+        Assert.False((await FailAsync("c", Google.Protobuf.WellKnownTypes.Any.Pack(new Re.Action()))).LacksBlobs);
+        // Uploading would not help against the other reason.
+        Assert.False((await FailAsync("d", MissingBlobs.Name(nowhere.Hash, nowhere.Size), Google.Protobuf.WellKnownTypes.Any.Pack(
+            new Google.Rpc.PreconditionFailure { Violations = { new Google.Rpc.PreconditionFailure.Types.Violation { Type = "TOS" } } }))).LacksBlobs);
+    }
+
+    [Fact]
+    public void ATrailerThatIsNoStatusNamesNothing()
+    {
+        Assert.False(MissingBlobs.AreNamedIn((byte[]?)null));
+        Assert.False(MissingBlobs.AreNamedIn([0xff, 0xff]));
+    }
+
+    [Fact]
     public async Task WhatCannotRunIsRefusedAtOnce()
     {
         await StartAsync(settings => settings with { Execution = settings.Execution! with { MaxQueued = 1 } });

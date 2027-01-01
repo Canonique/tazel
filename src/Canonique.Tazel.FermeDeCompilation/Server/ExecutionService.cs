@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.FermeDeCompilation.Scheduling;
+using Canonique.Tazel.Reapi;
 using Google.LongRunning;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
@@ -136,8 +137,12 @@ internal sealed class ExecutionService(FermeSettings settings, FermeStore store,
         }
     }
 
-    private static RpcException NotHere(string what, BlobDigest digest) =>
-        new(new Status(StatusCode.FailedPrecondition, $"{what} {digest} is not here; it has to be uploaded first"));
+    private static RpcException NotHere(string what, BlobDigest digest)
+    {
+        var status = new Status(StatusCode.FailedPrecondition, $"{what} {digest} is not here; it has to be uploaded first");
+        var details = new Google.Rpc.Status { Code = (int)status.StatusCode, Message = status.Detail, Details = { MissingBlobs.Name(digest.Hash, digest.Size) } };
+        return new RpcException(status, new Metadata { { MissingBlobs.Trailer, details.ToByteArray() } });
+    }
 
     private TimeSpan TimeoutOf(Re.Action action)
     {
@@ -208,7 +213,7 @@ internal static class Operations
             {
                 Result = outcome.Result,
                 CachedResult = cached,
-                Status = new Google.Rpc.Status { Code = (int)outcome.Status.StatusCode, Message = outcome.Status.Detail },
+                Status = new Google.Rpc.Status { Code = (int)outcome.Status.StatusCode, Message = outcome.Status.Detail, Details = { outcome.Details } },
             });
         }
 

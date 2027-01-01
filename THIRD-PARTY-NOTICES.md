@@ -34,7 +34,7 @@ DocFX, Grpc.AspNetCore, Microsoft.AspNetCore.TestHost) are not part of what is s
 - `build/bazel/remote/execution/v2/remote_execution.proto` and `build/bazel/semver/semver.proto`, Copyright 2018 The
   Bazel Authors, from <https://github.com/bazelbuild/remote-apis> at `e0c0554bfc8a37abf336c3e78070684367738e1d`;
 - `google/api/{annotations,client,field_behavior,http,launch_stage}.proto`, `google/bytestream/bytestream.proto`,
-  `google/longrunning/operations.proto` and `google/rpc/status.proto`, Copyright Google LLC, from
+  `google/longrunning/operations.proto` and `google/rpc/{error_details,status}.proto`, Copyright Google LLC, from
   <https://github.com/googleapis/googleapis> at `b7ee64375aa4341ae9906acad7f5e7b4a848d696`.
 
 `src/Canonique.Tazel.Reapi/Generated/` is the C# that Grpc.Tools 2.86.0 generates from them (see its README.md), and is

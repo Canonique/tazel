@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.FermeDeCompilation.Scheduling;
+using Canonique.Tazel.Reapi;
 using Canonique.Tazel.Reapi.Ferme;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
@@ -176,7 +177,10 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
         {
             worker.Finish(finished.Lease, new Outcome(null, status.StatusCode == StatusCode.OK
                 ? new Status(StatusCode.Internal, $"the worker {worker.Name} finished without a result")
-                : status));
+                : status)
+            {
+                Details = finished.Status is { } said && MissingBlobs.AreNamedIn(said.Details) ? [.. said.Details] : [],
+            });
             return;
         }
 

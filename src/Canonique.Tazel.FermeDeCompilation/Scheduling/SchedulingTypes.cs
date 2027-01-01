@@ -3,8 +3,11 @@
 
 using System;
 using System.Collections.Generic;
+using Canonique.Tazel.Reapi;
+using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Re = Build.Bazel.Remote.Execution.V2;
+using Status = Grpc.Core.Status;
 
 namespace Canonique.Tazel.FermeDeCompilation.Scheduling;
 
@@ -65,7 +68,11 @@ internal sealed record ExecutionRequest(
     BlobDigest Action, bool Mergeable, int Priority, TimeSpan Timeout, IReadOnlyList<PlatformProperty> Properties);
 
 /// <summary>How an action ended: a result, a status that is not OK, or both when a command that ran out of time left one.</summary>
-internal sealed record Outcome(Re.ActionResult? Result, Status Status);
+internal sealed record Outcome(Re.ActionResult? Result, Status Status)
+{
+    /// <summary>What names the blobs that were missing, for the client to upload them (<see cref="MissingBlobs"/>).</summary>
+    public IReadOnlyList<Any> Details { get; init; } = [];
+}
 
 /// <summary>Where an operation is.</summary>
 /// <param name="Stage">The stage, as the API names it.</param>

@@ -42,11 +42,17 @@ internal readonly record struct Digest(string Hash, long Size)
 /// <summary>A <c>google.rpc.Status</c>.</summary>
 internal readonly record struct RpcStatus(GrpcStatusCode Code, string Message)
 {
+    /// <summary>Whether the server names blobs that it lacks, so that the same call can work once they are uploaded.</summary>
+    public bool LacksBlobs { get; init; }
+
     public static RpcStatus From(Rpc.Status message)
     {
         ArgumentNullException.ThrowIfNull(message);
         return new RpcStatus(message.Code is >= 0 and <= 16 ? (GrpcStatusCode)message.Code : GrpcStatusCode.Unknown,
-            message.Message);
+            message.Message)
+        {
+            LacksBlobs = MissingBlobs.AreNamedIn(message.Details),
+        };
     }
 }
 

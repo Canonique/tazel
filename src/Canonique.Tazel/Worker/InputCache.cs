@@ -286,7 +286,7 @@ internal sealed class InputCache : IInputSource, IDisposable
             {
                 if (!await _fetch(digest, file, cancel).ConfigureAwait(false))
                 {
-                    throw new ActionException(GrpcStatusCode.FailedPrecondition, $"the Ferme does not have {digest}, which the action needs");
+                    throw new MissingInputException(digest);
                 }
 
                 file.Position = 0;

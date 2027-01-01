@@ -207,8 +207,12 @@ internal sealed class RemoteExecution(
             {
                 var response = await client.ExecuteAsync(remote.ActionDigest, skipCacheLookup, cancel).ConfigureAwait(false);
                 return response.Status is { Code: not GrpcStatusCode.Ok } status
-                    ? throw new GrpcException(status.Code, $"the execution failed: {status.Code}: {status.Message}")
+                    ? throw new GrpcException(status.Code, $"the execution failed: {status.Code}: {status.Message}") { LacksBlobs = status.LacksBlobs }
                     : response;
+            }
+            catch (GrpcException error) when (!again && error.LacksBlobs)
+            {
+                // The server has dropped an input since it was asked for it; the next round uploads what it lacks.
             }
             catch (GrpcException error) when (!again && error.Code is GrpcStatusCode.FailedPrecondition or GrpcStatusCode.NotFound &&
                 remote.Toolchains.Any(toolchain => _held[toolchain.Sha256].MayAskAgain(AskAgainAfter)))

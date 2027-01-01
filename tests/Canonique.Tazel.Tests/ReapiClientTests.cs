@@ -808,6 +808,35 @@ public sealed class ReapiClientTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnInputThatTheServerNamesAsMissingIsUploadedOnceMore()
+    {
+        using var workspace = new Workspace();
+        var source = Digest.Of(await System.IO.File.ReadAllBytesAsync(System.IO.Path.Combine(workspace.Root, "src/a.c"), Cancel));
+        var named = new Google.Rpc.Status { Details = { MissingBlobs.Name(source.Hash, source.Size) } };
+        var failure = new RpcException(new Status(StatusCode.FailedPrecondition, "an input is not here"),
+            new Metadata { { MissingBlobs.Trailer, named.ToByteArray() } });
+
+        // It goes between the question what is missing and the run.
+        var drops = 1;
+        _server.ExecuteResult = () =>
+        {
+            if (drops-- > 0)
+            {
+                Assert.True(_server.Blobs.Remove(source, out _));
+            }
+
+            return _server.Blobs.ContainsKey(source) ? ResultWith(Encoding.UTF8.GetBytes("ELF object")) : throw failure;
+        };
+        Assert.Equal(0, (await Executor([]).RunAsync(workspace.Action(), false, Cancel)).Result!.ExitCode);
+        Assert.Equal(2, _server.ExecuteCalls);
+
+        // A server that always loses it is asked twice and not for ever.
+        drops = int.MaxValue;
+        Assert.Contains("an input is not here", (await Executor([]).RunAsync(workspace.Action(), false, Cancel)).WhyLocal, StringComparison.Ordinal);
+        Assert.Equal(4, _server.ExecuteCalls);
+    }
+
+    [Fact]
     public async Task AServerWithoutAWorkerForItIsNotAskedForTheToolchainWithEveryAction()
     {
         using var workspace = new Workspace();
