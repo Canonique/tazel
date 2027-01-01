@@ -552,8 +552,10 @@ internal static class Help
             TAZEL_REGISTRY_<NAME>_TOKEN instead; the environment variable always wins over the keyring.
 
             With --api <url>, reads a Tazel Portal Personal Access Token (tazel_pat_...) from a masked prompt (* per
-            character) or standard input (`echo "$TOKEN" | tazel login --registry ours`). Never pass a token as a
-            command-line argument.
+            character) or standard input, and keeps it in $TAZEL_HOME/User/credentials. TAZEL_PAT_KEY wins over it.
+
+            A token comes from standard input too (`echo "$TOKEN" | tazel login --registry ours`), and never from the
+            command line.
             """),
         ["logout"] = new("tazel logout: remove a stored registry token or Tazel Portal Personal Access Token.", """
             tazel logout [--registry <name> | --api <url>]
@@ -573,7 +575,7 @@ internal static class Help
                         is another plugin; --allow-programs lets its steps run programs through Tazel
               untrust   stops trusting a plugin, named by its group and name or its SHA-256
               trusted   lists the trusted plugins: id, version, SHA-256 and what each may do
-              push      publishes a plugin archive to Tazel Portal Registry using your PAT (TAZEL_PAT_KEY / tazel login);
+              push      publishes a plugin archive to Tazel Portal Registry using your PAT (TAZEL_PAT_KEY / tazel login --api);
                         use `-- --name.tazel.tar.xz` for filenames starting with `--`
               yank      withdraws a published plugin version with a mandatory --reason
               unyank    restores a yanked plugin version

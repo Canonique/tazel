@@ -272,7 +272,7 @@ internal static class PortalCredentials
 
         var temp = $"{path}.{Guid.NewGuid():N}.tmp";
         var sb = new StringBuilder();
-        sb.AppendLine("# Tazel Portal credentials (mode 0600). Managed by `tazel login` and `tazel logout`.");
+        sb.AppendLine("# Tazel Portal credentials (mode 0600). Managed by `tazel login --api` and `tazel logout --api`.");
         foreach (var pair in entries)
         {
             sb.Append(pair.Key).Append('\t').AppendLine(pair.Value);

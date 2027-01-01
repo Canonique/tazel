@@ -59,9 +59,6 @@ public sealed record RegistryEntry(int Priority, string Name, IReadOnlyList<Uri>
 
     /// <summary>Whether every mirror of this registry is a local filesystem directory (needs no authentication token).</summary>
     public bool IsDirectoryOnly => Mirrors.All(u => u.IsFile);
-
-    /// <summary>Whether this registry is a single writable local filesystem directory.</summary>
-    public bool IsWritableDirectory => Mirrors.Count == 1 && Mirrors[0].IsFile;
 }
 
 /// <summary>The effective registry list and where it came from.</summary>

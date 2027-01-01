@@ -50,10 +50,19 @@ public sealed class UserStateCommandTests : IDisposable
     [Fact]
     public async Task SigningOutWhereNobodySignedInSaysSo()
     {
-        var (status, output) = await _module.TazelAsync(".", "logout");
+        var (status, output) = await _module.TazelAsync(".", "logout", "--api", "https://tazel.canoniqueapis.com");
 
         Assert.Equal(0, status);
         Assert.Contains("not signed in to https://", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task APluginCommandWithoutATokenNamesTheSignInThatHelps()
+    {
+        var (status, output) = await _module.TazelAsync(".", "plugin", "yank", "--reason", "broken", "com.example.demo@1.0.0");
+
+        Assert.NotEqual(0, status);
+        Assert.Contains("run `tazel login --api https://tazel.canoniqueapis.com`", output, StringComparison.Ordinal);
     }
 
     [Fact]

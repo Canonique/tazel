@@ -167,7 +167,7 @@ internal sealed class PluginsCommands(
         if (string.IsNullOrEmpty(token))
         {
             throw new InvalidOperationException(
-                $"not signed in to {api.GetLeftPart(UriPartial.Path).TrimEnd('/')}; run `tazel login` or set {PortalCredentials.EnvironmentVariable}");
+                $"not signed in to {api.GetLeftPart(UriPartial.Path).TrimEnd('/')}; run `tazel login --api {api.GetLeftPart(UriPartial.Path).TrimEnd('/')}` or set {PortalCredentials.EnvironmentVariable}");
         }
 
         return token;
