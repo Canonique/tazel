@@ -821,15 +821,8 @@ internal sealed class Workspace
     /// <summary>The path of the package of <paramref name="module"/> that would declare <paramref name="setting"/>; null for another module's.</summary>
     private static string? PackageOf(string setting, LoadedModule module)
     {
-        try
-        {
-            var package = Labels.Target(setting, PackageId.Root).Package;
-            return package.Repository == module.Repository ? package.Path : null;
-        }
-        catch (LabelException)
-        {
-            return null;
-        }
+        var (repository, package) = BuildSettingsRegistry.PackageOf(setting);
+        return repository == module.Repository ? package : null;
     }
 
     private static string SettingsCacheKey(BuildSettingsRegistry registry) =>

@@ -361,6 +361,14 @@ internal sealed partial class BuildSettingsRegistry
             .Select(s => $"{s.Label}={FormatValue(s.Kind, s.EffectiveValue)}")
             .ToList();
 
+    /// <summary>The repository, or null, and the package of a label that <see cref="ResolveLabel"/> gave.</summary>
+    public static (string? Repository, string Package) PackageOf(string canonical)
+    {
+        ArgumentNullException.ThrowIfNull(canonical);
+        var slashes = canonical.IndexOf("//", StringComparison.Ordinal);
+        return (slashes > 0 ? canonical[1..slashes] : null, canonical[(slashes + 2)..canonical.LastIndexOf(':')]);
+    }
+
     /// <summary>Canonicalizes a relative or absolute setting label against the current package and repository.</summary>
     public static string ResolveLabel(string label, string currentPackage, string? currentRepository, string shownFile)
     {
