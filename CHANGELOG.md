@@ -10,6 +10,8 @@
   `tazel coverage` does the same.
 - **Programs hear of tests while they run:** `test-plan` has their number, `test-started` comes when one begins, and `test` when it ends, not
   after all of them. `test` has the JUnit XML files that the framework wrote, with the cases.
+- **`#load` and `#r` in a project file are an error.** With a full path they worked, and a change of the other file went unseen: Tazel
+  kept the result of the old one. Write the code in the project file, or make a plugin of it.
 - **Programs get each problem of a compiler, assembler or linker with its place:** a `diagnostic` message with the file, line, column, severity,
   the tool's own code and the target, for GCC, Clang, Zig, MSVC, GNU as, GNU ld, LLD and mold. Errors in project files give one for each
   place. The whole text comes as before. `action` and `action-failed` name their target, and with several platforms `test-output` has the same

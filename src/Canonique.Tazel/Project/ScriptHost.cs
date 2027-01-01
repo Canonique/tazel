@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2027 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -10,6 +11,7 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Scripting;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
 using Microsoft.CodeAnalysis.Scripting;
 using Canonique.Tazel.Dsl;
@@ -113,7 +115,7 @@ internal static class ScriptHost
         ArgumentNullException.ThrowIfNull(references);
         ArgumentNullException.ThrowIfNull(imports);
         var key = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Join('\0', ["worker", code, shownPath, globals.FullName ?? globals.Name, identity, settingsKey, .. imports]))));
+            string.Join('\0', ["worker/2", code, shownPath, globals.FullName ?? globals.Name, identity, settingsKey, .. imports]))));
         var directory = mainRoot is null ? null : Path.Combine(mainRoot, ModuleFiles.StateDirectory, ScriptCache.Directory);
         if (directory is not null && ScriptCache.TryRead(directory, key) is { } kept)
         {
@@ -125,6 +127,7 @@ internal static class ScriptHost
             .AddImports(imports)
             .WithFilePath(shownPath)
             .WithFileEncoding(Encoding.UTF8);
+        RefuseOtherFiles(code, shownPath);
         var compilation = CSharpScript.Create(OldNames.Rewrite(code), options, globals).GetCompilation();
         using var stream = new MemoryStream();
         var result = compilation.Emit(stream, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded));
@@ -167,6 +170,7 @@ internal static class ScriptHost
             .AddImports(environment.Imports)
             .WithFilePath(shownPath)
             .WithFileEncoding(Encoding.UTF8);
+        RefuseOtherFiles(code, shownPath);
         var compilation = CSharpScript.Create(OldNames.Rewrite(code), options, globals).GetCompilation();
         using var image = new MemoryStream();
         // The debugging information names the lines of the file in the stack trace of an exception it throws.
@@ -210,6 +214,35 @@ internal static class ScriptHost
             .WithOptimizationLevel(OptimizationLevel.Debug)
             .WithAllowUnsafe(false)
             .WithCheckOverflow(true);
+    }
+
+    // The compiled file is kept under a key of its text. What #load and #r bring in is not part of it, and a change there
+    // would go unseen. Those below an #if that is off are refused too, since Roslyn opens the file of such an #r as well.
+    private static void RefuseOtherFiles(string code, string shownPath)
+    {
+        // Nearly no project file has a directive, so nearly none is parsed twice.
+        if (!code.Contains('#', StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var tree = CSharpSyntaxTree.ParseText(code, CSharpParseOptions.Default.WithKind(SourceCodeKind.Script));
+        var directives = tree.GetRoot().DescendantTrivia(descendIntoTrivia: false)
+            .Select(trivia => trivia.GetStructure())
+            .Where(directive => directive is LoadDirectiveTriviaSyntax or ReferenceDirectiveTriviaSyntax);
+        var problems = directives.Select(directive =>
+        {
+            var place = directive!.GetLocation().GetLineSpan().StartLinePosition;
+            var (name, instead) = directive is LoadDirectiveTriviaSyntax
+                ? ("#load", "write what the other file has in this one, or make a plugin of it")
+                : ("#r", "make a plugin of the assembly");
+            return $"{shownPath}:{place.Line + 1}:{place.Character + 1}: {name} is not allowed, since a change of the other file would go " +
+                $"unseen; {instead}";
+        }).ToList();
+        if (problems.Count > 0)
+        {
+            throw new ProjectException(string.Join('\n', problems));
+        }
     }
 
     private static string Describe(IEnumerable<Diagnostic> diagnostics, string shownPath)
