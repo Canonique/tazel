@@ -223,6 +223,8 @@ internal sealed class GrpcChannel : IDisposable
             KeepAlivePingDelay = TimeSpan.FromSeconds(60),
             KeepAlivePingTimeout = TimeSpan.FromSeconds(30),
             ConnectTimeout = TimeSpan.FromSeconds(10),
+            // A redirect would take the headers of the user and the client certificate to another host.
+            AllowAutoRedirect = false,
         };
         if (clientCertificate is not null)
         {
