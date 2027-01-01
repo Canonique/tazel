@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json.Serialization;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -25,13 +28,62 @@ public sealed class RegistryPortalProtocolTests
     private static readonly Uri LoopbackApi = new("http://127.0.0.1:18081/");
     private static readonly string SampleSha = new('a', 64);
 
+    // The schemas are written by hand, so this keeps them and the records from growing apart.
+    [Fact]
+    public void TheSchemasHaveThePropertiesOfTheRecords()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root!.FullName, "Tazel.slnx")))
+        {
+            root = root.Parent;
+        }
+
+        JsonElement Read(string name, string id)
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root.FullName, "schemas", name)));
+            Assert.Equal(id, document.RootElement.GetProperty("$id").GetString());
+            return document.RootElement.Clone();
+        }
+
+        static void Same<T>(JsonElement schema) => Assert.Equal(
+            typeof(T).GetProperties().Select(property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name).OfType<string>().Order(StringComparer.Ordinal),
+            schema.GetProperty("properties").EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+
+        var index = Read("registry-index.json", RegistryProtocolConstants.IndexSchema);
+        Same<RegistryIndex>(index);
+        var version = index.GetProperty("$defs").GetProperty("version");
+        Same<RegistryIndexVersion>(version);
+        Same<RegistryManifestReference>(version.GetProperty("properties").GetProperty("manifest"));
+        Same<RegistryDependency>(index.GetProperty("$defs").GetProperty("dependency"));
+
+        var manifest = Read("registry-manifest.json", RegistryProtocolConstants.ManifestSchema);
+        Same<RegistryManifest>(manifest);
+        Same<RegistryFileEntry>(manifest.GetProperty("$defs").GetProperty("file"));
+        Same<RegistryDependency>(manifest.GetProperty("$defs").GetProperty("dependency"));
+
+        // What is not there is left out, never null, which the schemas refuse.
+        Assert.DoesNotContain("null", JsonSerializer.Serialize(
+            new RegistryIndexVersion("1.0.0", DateTimeOffset.UnixEpoch, false, null, null, [], new("versions/1.0.0/manifest.json", SampleSha)), RegistryProtocolJson.Options),
+            StringComparison.Ordinal);
+
+        // The patterns agree with the code.
+        static bool Takes(JsonElement property, string value) =>
+            System.Text.RegularExpressions.Regex.IsMatch(value, property.GetProperty("pattern").GetString()!);
+        var path = manifest.GetProperty("$defs").GetProperty("file").GetProperty("properties").GetProperty("path");
+        Assert.All(["a.tazel.tar.xz", "versions/0.1.0/manifest.json", "..a/b..", ".hidden"], value => Assert.True(Takes(path, value), value));
+        Assert.All(["../a", "a/../b", "a/..", ".", "./a", "/a", "a//b", "a/", "a\\b", "c:a", "a%2e"], value => Assert.False(Takes(path, value), value));
+        var repository = manifest.GetProperty("properties").GetProperty("gitRepository");
+        Assert.All(["https://example.com/a.git", "HTTPS://example.com", "https://example.com/@a"], value => Assert.True(Takes(repository, value), value));
+        Assert.All(["http://example.com", "https://user:secret@example.com/a.git", "https://", "https:///a"], value => Assert.False(Takes(repository, value), value));
+    }
+
     [Fact]
     public void ConstantsAndExceptionConstructorsWork()
     {
         Assert.Equal("https://registry.tazel.net/", RegistryProtocolConstants.DefaultRepositoryAddress.ToString());
         Assert.Equal("https://tazel.canoniqueapis.com/", RegistryProtocolConstants.DefaultApiAddress.ToString());
-        Assert.Equal("https://schemas.canonique.co/tazel-registry-index.json", RegistryProtocolConstants.IndexSchema);
-        Assert.Equal("https://schemas.canonique.co/tazel-registry-manifest.json", RegistryProtocolConstants.ManifestSchema);
+        Assert.Equal("https://schemas.tazel.net/registry-index.json", RegistryProtocolConstants.IndexSchema);
+        Assert.Equal("https://schemas.tazel.net/registry-manifest.json", RegistryProtocolConstants.ManifestSchema);
         Assert.Equal("module", RegistryProtocolConstants.ModuleKind);
         Assert.Equal("plugin", RegistryProtocolConstants.PluginKind);
 

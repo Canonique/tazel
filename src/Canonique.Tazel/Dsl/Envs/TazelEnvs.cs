@@ -219,9 +219,11 @@ internal sealed class ModuleEnvironment : IEnvironmentValues
     private readonly ConcurrentDictionary<string, Lazy<string>> _values = new(StringComparer.Ordinal);
     private readonly string _root;
     private readonly string _shown;
+    private readonly Dictionary<string, Configuration.Layer> _layers;
 
-    private ModuleEnvironment(string root, string shown, IReadOnlyList<EnvEntry> entries)
+    private ModuleEnvironment(string root, string shown, IReadOnlyList<EnvEntry> entries, Dictionary<string, Configuration.Layer> layers)
     {
+        _layers = layers;
         _root = root;
         _shown = shown;
         _entries = entries.ToDictionary(entry => entry.Name, StringComparer.Ordinal);
@@ -248,12 +250,12 @@ internal sealed class ModuleEnvironment : IEnvironmentValues
         // The main module takes the layers of tazel_envs.txt around its root, a value of a higher layer replacing the
         // one of the same name; a module it depends on takes its own file alone, so it sees nothing of the user's or
         // the main module's. Every value runs in the root of its module.
-        IEnumerable<string> files;
+        IEnumerable<Configuration.Layer> files;
         if (inherit)
         {
             try
             {
-                files = Configuration.ConfigurationLayers.For(TazelEnvsFile.FileName, root).Select(layer => layer.File);
+                files = Configuration.ConfigurationLayers.For(TazelEnvsFile.FileName, root);
             }
             catch (Configuration.ConfigurationHomeException error)
             {
@@ -263,23 +265,29 @@ internal sealed class ModuleEnvironment : IEnvironmentValues
         else
         {
             var own = Path.Join(root, TazelEnvsFile.FileName);
-            files = File.Exists(own) ? [own] : [];
+            files = File.Exists(own) ? [new Configuration.Layer(Configuration.LayerKind.Local, own)] : [];
         }
 
         var entries = new Dictionary<string, EnvEntry>(StringComparer.Ordinal);
+        var layers = new Dictionary<string, Configuration.Layer>(StringComparer.Ordinal);
         var any = false;
-        foreach (var file in files)
+        foreach (var layer in files)
         {
             any = true;
+            var file = layer.File;
             var name = file == Path.Join(root, TazelEnvsFile.FileName) ? shown : file;
             foreach (var entry in TazelEnvsFile.Parse(File.ReadAllText(file), name, file, context))
             {
                 entries[entry.Name] = entry;
+                layers[entry.Name] = layer;
             }
         }
 
-        return any ? new ModuleEnvironment(root, shown, entries.Values.ToList()) : null;
+        return any ? new ModuleEnvironment(root, shown, entries.Values.ToList(), layers) : null;
     }
+
+    /// <summary>The layer whose file has the value of <paramref name="name"/>, or null when none has it.</summary>
+    internal Configuration.Layer? LayerOf(string name) => _layers.GetValueOrDefault(name);
 
     public string? Get(string name)
     {

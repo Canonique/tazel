@@ -120,7 +120,7 @@ internal static class PlanInputs
         var settingsEnv = environment switch
         {
             Dsl.Settings.SettingsEnvironment direct => direct,
-            Workspace.LayeredEnvironmentValues layered => layered.Primary,
+            Workspace.LayeredEnvironmentValues layered => layered.Settings,
             _ => null,
         };
         if (settingsEnv is not null && settingsEnv.AccessedValues.Count > 0)

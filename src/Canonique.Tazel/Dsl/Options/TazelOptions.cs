@@ -423,7 +423,7 @@ public static class TazelOptionsFile
             },
             sandboxFile,
             origins,
-            [.. legacy.Layers.Concat(ini.Layers).OrderBy(layer => layer.Kind).ThenBy(DepthOf)]);
+            [.. legacy.Layers.Concat(ini.Layers).OrderBy(layer => layer.Kind).ThenBy(layer => layer.Depth)]);
     }
 
     // The settings of tazel_settings.txt, the options of tazel_options.txt they replace, and how to take one over.
@@ -446,10 +446,7 @@ public static class TazelOptionsFile
     // Whether the file that decided an option is of a higher layer: a project's old file still wins over the user's new one.
     // In one place the new file wins.
     private static bool Outranks(IReadOnlyDictionary<string, Configuration.Layer> origins, string option, Configuration.Layer other) =>
-        origins.TryGetValue(option, out var layer) && (layer.Kind, DepthOf(layer)).CompareTo((other.Kind, DepthOf(other))) > 0;
-
-    // Of the directories above, the nearer one is higher, and its path the longer one.
-    private static int DepthOf(Configuration.Layer layer) => layer.Kind == Configuration.LayerKind.Parent ? Path.GetDirectoryName(layer.File)?.Length ?? 0 : 0;
+        origins.TryGetValue(option, out var layer) && layer.Outranks(other);
 
     private static string ReadText(string file)
     {

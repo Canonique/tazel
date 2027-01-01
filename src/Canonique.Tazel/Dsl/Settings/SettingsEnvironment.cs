@@ -10,6 +10,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Driver;
+using Canonique.Tazel.Dsl.Configuration;
 using Canonique.Tazel.Dsl.Custom;
 using Canonique.Tazel.Dsl.Environment;
 
@@ -36,6 +37,7 @@ internal sealed class SettingsEnvironment : IEnvironmentValues
     private readonly bool _isLinux;
     private readonly bool _isMacOS;
     private readonly bool _isWindows;
+    private IReadOnlyDictionary<string, Layer> _layers = new Dictionary<string, Layer>(StringComparer.Ordinal);
 
     internal SettingsEnvironment(
         string root,
@@ -77,6 +79,7 @@ internal sealed class SettingsEnvironment : IEnvironmentValues
     {
         ArgumentNullException.ThrowIfNull(root);
         TazelSettings settings;
+        IReadOnlyDictionary<string, Layer> origins;
         if (inherit)
         {
             var layered = TazelSettingsFile.Layered(root);
@@ -86,6 +89,7 @@ internal sealed class SettingsEnvironment : IEnvironmentValues
             }
 
             settings = layered.Settings;
+            origins = layered.Origins;
         }
         else
         {
@@ -104,10 +108,15 @@ internal sealed class SettingsEnvironment : IEnvironmentValues
             }
 
             settings = parsed.Settings with { ShellOutputs = userSettings.ShellOutputs };
+            var layer = new Layer(LayerKind.Local, own);
+            origins = settings.Environment.Keys.ToDictionary(name => $"SetEnvironment.{name}", _ => layer, StringComparer.Ordinal);
         }
 
-        return new SettingsEnvironment(root, settings.Environment, settings.ShellOutputs);
+        return new SettingsEnvironment(root, settings.Environment, settings.ShellOutputs) { _layers = origins };
     }
+
+    /// <summary>The layer whose file has the value of <paramref name="name"/>, or null when none has it.</summary>
+    internal Layer? LayerOf(string name) => _layers.GetValueOrDefault($"SetEnvironment.{name}");
 
     /// <inheritdoc />
     public string? Get(string name)

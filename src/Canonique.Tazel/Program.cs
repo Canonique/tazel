@@ -275,10 +275,6 @@ internal static class Program
             // The command itself reports it, as it does without the daemon.
             return false;
         }
-        catch (Dsl.Settings.TazelSettingsException)
-        {
-            return false;
-        }
     }
 
     /// <summary>
@@ -333,10 +329,6 @@ internal static class Program
             return TazelOptionsFile.Effective(directory).Options;
         }
         catch (TazelOptionsException)
-        {
-            return new TazelOptions();
-        }
-        catch (Dsl.Settings.TazelSettingsException)
         {
             return new TazelOptions();
         }
