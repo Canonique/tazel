@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 
 namespace Canonique.Tazel.Runtime;
 
@@ -15,20 +16,12 @@ internal static class OwnPaths
     /// a root is the user's own affair. <c>/home</c> is a link on some systems, and <c>/var</c> on macOS.
     /// </summary>
     /// <exception cref="IOException">There is such a link.</exception>
-    public static void RejectLinks(string path, params ReadOnlySpan<string> roots)
+    public static void RejectLinks(string path, params string[] roots)
     {
         var full = Path.GetFullPath(path);
-        var nearest = Path.GetDirectoryName(full) ?? full;
-        var found = false;
-        foreach (var root in roots)
-        {
-            var candidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-            if (IsBelow(full, candidate) && (!found || candidate.Length > nearest.Length))
-            {
-                (nearest, found) = (candidate, true);
-            }
-        }
-
+        // Of the roots above the file the nearest has the longest path. Without any, only the file itself counts.
+        var nearest = roots.Select(Path.GetFullPath).Where(root => IsBelow(full, root)).MaxBy(root => root.Length)
+            ?? Path.GetFullPath(Path.Combine(full, ".."));
         var current = nearest;
         foreach (var part in Path.GetRelativePath(nearest, full).Split(Path.DirectorySeparatorChar))
         {

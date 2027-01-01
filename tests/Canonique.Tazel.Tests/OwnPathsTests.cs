@@ -57,6 +57,10 @@ public sealed class OwnPathsTests : IDisposable
 
         var directory = Assert.Throws<IOException>(() => OwnPaths.RejectLinks(Path.Combine(Project, "away", "a.txt"), _root, Project));
         Assert.Equal($"refusing to use '{Path.Combine(Project, "away", "a.txt")}', because '{Path.Combine(Project, "away")}' is a symbolic link", directory.Message);
+        // The nearest root counts, in whatever order they come, and with a separator at its end.
+        OwnPaths.RejectLinks(Path.Combine(Project, "a.txt"), Project + Path.DirectorySeparatorChar, _root);
+        OwnPaths.RejectLinks(Path.Combine(Project, "a.txt"), _root, Project);
+        Assert.Throws<IOException>(() => OwnPaths.RejectLinks(Path.Combine(Project, "a.txt"), _root));
         // Its target is not there, and it is a link all the same.
         Assert.Throws<IOException>(() => OwnPaths.RejectLinks(Path.Combine(Project, "file.txt")));
         Assert.Throws<IOException>(() => OwnPaths.RejectLinks(Path.Combine(_root, "home"), _root));
