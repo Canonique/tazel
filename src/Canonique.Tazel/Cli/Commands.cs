@@ -55,7 +55,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             CoverageCommand coverage => ThenCollectTrash(BuildAsync(coverage.Labels, coverage.Flags, BuildKind.Coverage, null, cancel)),
             DistCommand dist => ThenCollectTrash(WithStateLockAsync("dist", () => DistAsync(dist, cancel), cancel)),
             RunCommand run => ThenCollectTrash(BuildAsync(run.Label is null ? [] : [run.Label], run.Flags, BuildKind.Run, run.Arguments, cancel)),
-            QueryCommand query => QueryAsync(query),
+            QueryCommand query => QueryAsync(query, cancel),
             FetchCommand fetch => ThenCollectTrash(WithStateLockAsync("fetch", () => FetchAsync(fetch), cancel)),
             ModulesCommand modules => new ModulesCommands(reporter, workingDirectory, TazelVersion).RunAsync(modules, cancel),
             UpdateCommand update => new ModulesCommands(reporter, workingDirectory, TazelVersion).UpdateAsync(update, cancel),
@@ -680,6 +680,15 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         var buildOptions = OptionsOf(flags, workspace.Main.Globals.execution?.Settings, kind, platform, mode, workspace.NonDefaultBuildSettings,
             ResourcesOf(flags), SourceDigestsOf(flags, workingDirectory, platform));
         var selected = Select(new Selector(workspace, platform), labels, kind, platform);
+        if (flags.Since is not null)
+        {
+            selected = OnlyAffected(workspace, selected, flags.Since, await GitChanges.SinceAsync(workspace.Main.Root, flags.Since, cancel).ConfigureAwait(false));
+            if (selected.Count == 0)
+            {
+                return 0;
+            }
+        }
+
         CheckResources(selected, buildOptions);
         var built = await RunBuildAsync(workspace, buildOptions, flags, selected, kind, cancel).ConfigureAwait(false);
         return kind switch
@@ -713,6 +722,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         ActionGraph? graph = null;
         var graphOpened = false;
         var warned = false;
+        GitChanges? changes = null;
         foreach (var (platform, mode) in matrix)
         {
             reporter.Status($"loading the module for {platform.Name()}, {mode.ToString().ToLowerInvariant()}");
@@ -728,6 +738,12 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             var buildOptions = OptionsOf(flags, workspace.Main.Globals.execution?.Settings, kind, platform, mode, workspace.NonDefaultBuildSettings,
             ResourcesOf(flags), SourceDigestsOf(flags, workingDirectory, platform));
             var selected = Select(new Selector(workspace, platform), labels, kind, platform);
+            if (flags.Since is not null)
+            {
+                changes ??= await GitChanges.SinceAsync(workspace.Main.Root, flags.Since, cancel).ConfigureAwait(false);
+                selected = OnlyAffected(workspace, selected, flags.Since, changes);
+            }
+
             CheckResources(selected, buildOptions);
             var chooser = new ToolchainChooser(workspace, platform);
             var planner = new Planner(workspace, buildOptions, chooser);
@@ -768,6 +784,11 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         var (slices, distinctGoals, digests, graph) = await PlanMatrixSlicesAsync(labels, flags, kind, matrix, cancel).ConfigureAwait(false);
         CheckWorkingSet(flags, slices.SelectMany(slice => slice.Planned.Select(entry => entry.Target)));
         var totalTargets = slices.Sum(slice => slice.Planned.Count);
+        if (totalTargets == 0 && flags.Since is not null)
+        {
+            return 0;
+        }
+
         reporter.Status($"building {totalTargets} target{(totalTargets == 1 ? "" : "s")} across {matrix.Count} configurations");
         var first = slices[0];
         var cacheSettings = first.Workspace.Main.Globals.cache?.Settings;
@@ -1010,6 +1031,17 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
 
         return selected;
+    }
+
+    /// <summary>Those of <paramref name="selected"/> that <paramref name="changes"/> can affect, and says how many they are.</summary>
+    private List<ProjectTarget> OnlyAffected(Workspace workspace, IReadOnlyList<ProjectTarget> selected, string since, GitChanges changes)
+    {
+        var affected = new AffectedTargets(workspace, changes);
+        var kept = selected.Where(affected.Contains).ToList();
+        reporter.Status($"--since {since}: " + (affected.Everything is { } why
+            ? $"{why}, so all {selected.Count} targets count as affected"
+            : $"{kept.Count} of {selected.Count} targets can be affected"));
+        return kept;
     }
 
     private async Task<Built> RunBuildAsync(

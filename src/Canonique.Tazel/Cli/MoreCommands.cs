@@ -25,7 +25,7 @@ namespace Canonique.Tazel.Cli;
 /// <summary>The queries, fetching and vendoring, and Tazel Portal Modules.</summary>
 internal sealed partial class Commands
 {
-    private async Task<int> QueryAsync(QueryCommand query)
+    private async Task<int> QueryAsync(QueryCommand query, CancellationToken cancel)
     {
         RefuseWithoutSandbox();
         var (options, _) = TazelOptionsFile.Effective(workingDirectory);
@@ -55,6 +55,11 @@ internal sealed partial class Commands
             reporter.Status, [query.Expression]).ConfigureAwait(false);
         var evaluation = new Query(workspace, CurrentPackage(workspace));
         var targets = evaluation.Evaluate(query.Expression);
+        if (query.Flags.Since is { } since)
+        {
+            targets = OnlyAffected(workspace, targets, since, await GitChanges.SinceAsync(workspace.Main.Root, since, cancel).ConfigureAwait(false));
+        }
+
         switch (query.Kind)
         {
             case QueryKind.Query:

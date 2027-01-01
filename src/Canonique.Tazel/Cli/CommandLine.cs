@@ -122,6 +122,7 @@ internal static class CommandLine
         new("test-timeout", OptionKind.Value, null, "test", "coverage"),
         new("local-test-jobs", OptionKind.Value, null, "test", "coverage"),
         new("runs-per-test", OptionKind.Value, null, "test", "coverage"),
+        new("since", OptionKind.Value, null, "build", "test", "coverage", "query"),
         new("flaky-test-attempts", OptionKind.Value, null, "test", "coverage"),
         new("test-output", OptionKind.Value, ["summary", "errors", "all", "streamed"], "test", "coverage"),
         new("test-summary", OptionKind.Value, ["short", "terse", "detailed", "none"], "test", "coverage"),

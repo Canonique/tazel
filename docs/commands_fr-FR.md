@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:20597d8f1cd73bd26b09d63fef6bfcecb4ee79c1c240779b07f883bd5b768dd6 -->
+<!-- translation-of: commands.md sha256:103ae629c537085f62e3a5bfd683dd0ae3c97e6e608c8a0a54d3b96cc1683e3c -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -128,6 +128,7 @@ avant `--`. Une commande, une option ou une valeur mal écrite reçoit une sugge
 | `--test-timeout <seconds>` | test, coverage | un seul délai pour tous les tests, leur propre `Timeout` compris ; ou quatre, séparés par des virgules, pour les tests small, medium, large et enormous sans `Timeout`, avec `-1` pour la valeur par défaut d'une taille |
 | `--local-test-jobs <n>` | test, coverage | combien de tests s'exécutent à la fois sur cette machine, indépendamment de `--jobs`, qui compte les actions de build ; un test marqué `exclusive` s'exécute toujours seul |
 | `--runs-per-test <n>` | test, coverage | chaque test s'exécute `n` fois (1 à 1000), et aucun ne vient du cache ; un test dont les exécutions divergent est signalé `FLAKY (runs disagree)` et échoue, avec le résultat de chaque exécution dans son journal |
+| `--since <commit>` | build, test, coverage, query | seulement les cibles qu'un changement depuis le commit peut toucher ; voir [Seulement ce qui a changé](#seulement-ce-qui-a-changé) |
 | `--flaky-test-attempts <n>\|default` | test, coverage | combien d'essais a chaque test avant d'échouer (1 à 10), comme `--flaky_test_attempts` de Bazel ; `default` en donne trois à un test marqué `Flaky` et un aux autres. Un test qui réussit à un essai ultérieur est signalé `FLAKY` et réussit |
 | `--test-output summary\|errors\|all\|streamed` | test, coverage | quels journaux de tests sont affichés : aucun, ceux des tests en échec (par défaut), tous, ou chaque ligne à mesure qu'elle arrive, les tests s'exécutant un par un |
 | `--test-summary short\|terse\|detailed\|none` | test, coverage | le tableau après les tests : une ligne par test (par défaut), des lignes seulement pour les tests qui n'ont pas réussi, toutes les lignes avec le fichier qui garde leur journal, ou pas de tableau |
@@ -631,6 +632,32 @@ prennent des guillemets doubles, simples ou des accents graves, et n'ont pas d'�
 tous les arguments. Le nom le plus long qui convient à la ligne de commande l'emporte, et `--` termine le nom. Chaque commande finit par
 `;`, que la dernière du fichier peut omettre, comme le peuvent la dernière option de `tazel_options.txt` et la dernière valeur de
 `tazel_envs.txt`.
+
+## Seulement ce qui a changé
+
+```sh
+tazel test //... --since main
+```
+
+Parmi les cibles que nomment les étiquettes, cette commande prend celles qu'un changement peut toucher. Un changement est ce qui diffère entre
+le commit que `main` et `HEAD` ont en commun et les fichiers tels qu'ils sont maintenant, commités ou non. C'est surtout utile en CI, où une
+machine neuve n'a pas de cache. `tazel query //... --since main` affiche les mêmes cibles.
+
+| Ce qui a changé | Ce qui est pris |
+| --- | --- |
+| un fichier qu'une cible nomme, ou auquel mène un de ses fichiers par `#include`, `@import` ou un équivalent | la cible et tout ce qui en dépend |
+| `BUILD.csx`, ou un fichier qui a disparu | toutes les cibles du paquet et ce qui en dépend |
+| `MODULE.csx`, `LOCK.sqlite3`, un fichier de réglages, de registres ou d'exclusions, `vendor/`, un fichier que nomme `MODULE.csx`, un sous-module | tout |
+| le `BUILD.csx` d'un paquet qui a des toolchains, des plateformes ou des réglages de build | tout |
+| le reste, comme un `README.md` | rien |
+
+Rien n'est compilé pour le savoir ; dans le doute, Tazel en prend donc plus : chaque fichier qu'un nom peut désigner, chaque cible qui a un
+`#include` d'une macro, et chaque paquet dont le `BUILD.csx` lit lui-même des fichiers. Tazel dit combien de cibles il a prises, et pourquoi
+quand il les a toutes prises. S'il n'y en a aucune, la commande se termine avec 0. Ce qui n'est pas dans Git n'est pas vu : un fichier ignoré,
+un compilateur mis à jour, une variable d'environnement.
+
+Un clone superficiel n'atteint pas toujours le commit en commun, ce qui est une erreur. `actions/checkout` prend tout l'historique avec
+`fetch-depth: 0`.
 
 ## Requêtes
 

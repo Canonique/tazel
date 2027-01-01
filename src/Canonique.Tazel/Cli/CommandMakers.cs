@@ -1040,6 +1040,9 @@ internal static class CommandMakers
             WorkingSet = workingSet,
             WorkingSetDisabled = workingSetDisabled,
             WorkingSetStrict = workingSetStrict,
+            Since = scanned.Last("since") is not { } since ? null
+                : since.Trim().Length > 0 ? since.Trim()
+                : throw new CommandLineException("--since needs a commit, such as --since main"),
             SourceDigests = SourceDigestsOf(scanned),
             CpuLoadScheduling = scanned.Has("cpu-load-scheduling"),
             MemoryLoadScheduling = scanned.Has("memory-load-scheduling"),
