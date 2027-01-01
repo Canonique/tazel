@@ -1,4 +1,4 @@
-<!-- translation-of: messages.md sha256:e238c1aecfcb1635c7e176aacc5002de0d1b0126337625b9b9b8e972e7036b30 -->
+<!-- translation-of: messages.md sha256:90062e019a5e91eaa7a5d1a5cc1036ad6d7e84fbac35c94ef72032b511e1add7 -->
 <!-- SPDX-FileCopyrightText: 2027 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
@@ -81,6 +81,11 @@ tazel build //... --message-format=jsonl
 | `test-summary` | `not-tested` | le nombre de tests construits pour une autre plateforme ; omis à 0 |
 | `test-summary` | `not-run` | le nombre de tests non lancés ; omis à 0 |
 | `test-summary` | `total` | leur nombre total |
+| `program` | `label` | l'étiquette du programme, avec `tazel run --print-command` |
+| `program` | `program` | son fichier |
+| `program` | `arguments` | ses arguments, une liste |
+| `program` | `environment` | les variables qu'il reçoit en plus de celles de Tazel, une liste de `NOM=valeur` |
+| `program` | `directory` | le répertoire où il démarre |
 | `output` | `text` | ce que la commande affiche comme résultat |
 | `output` | `format` | `json` quand le texte est un document JSON |
 | `table` | `columns` | l'en-tête, une liste |

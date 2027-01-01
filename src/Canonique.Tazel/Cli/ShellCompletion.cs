@@ -48,6 +48,7 @@ internal static class ShellCompletion
         "--working-set",
         "--working-set-strict",
         "--since",
+        "--print-command",
         "--source-digests",
         "--nosource-digests",
         "--io-priority",

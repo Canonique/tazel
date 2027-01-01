@@ -444,6 +444,18 @@ internal sealed class Reporter : IDisposable
         }
     }
 
+    /// <summary>How to start a program that was built: where, with which command, and with which variables besides the ones of Tazel.</summary>
+    public void Program(string label, IReadOnlyList<string> command, IReadOnlyList<string> environment, string directory)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(environment);
+        if (!Send(new Message("program", new Field("label", label), new Field("program", command[0]), new Field("arguments", command.Skip(1).ToList()),
+                new Field("environment", environment), new Field("directory", directory))))
+        {
+            Plain(string.Join('\n', [$"directory: {directory}", .. environment.Select(variable => $"environment: {variable}"), $"command: {Quote(command)}"]));
+        }
+    }
+
     /// <summary>Plain text, as help prints it.</summary>
     public void Plain(string text)
     {

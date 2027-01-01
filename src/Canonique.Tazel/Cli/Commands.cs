@@ -54,7 +54,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             TestCommand test => ThenCollectTrash(BuildAsync(test.Labels, test.Flags, BuildKind.Test, null, cancel)),
             CoverageCommand coverage => ThenCollectTrash(BuildAsync(coverage.Labels, coverage.Flags, BuildKind.Coverage, null, cancel)),
             DistCommand dist => ThenCollectTrash(WithStateLockAsync("dist", () => DistAsync(dist, cancel), cancel)),
-            RunCommand run => ThenCollectTrash(BuildAsync(run.Label is null ? [] : [run.Label], run.Flags, BuildKind.Run, run.Arguments, cancel)),
+            RunCommand run => ThenCollectTrash(BuildAsync(run.Label is null ? [] : [run.Label], run.Flags, BuildKind.Run, run, cancel)),
             QueryCommand query => QueryAsync(query, cancel),
             FetchCommand fetch => ThenCollectTrash(WithStateLockAsync("fetch", () => FetchAsync(fetch), cancel)),
             ModulesCommand modules => new ModulesCommands(reporter, workingDirectory, TazelVersion).RunAsync(modules, cancel),
@@ -603,7 +603,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         List<(ProjectTarget Target, TargetProducts Products)> Planned);
 
     private async Task<int> BuildAsync(
-        IReadOnlyList<string> labels, BuildFlags flags, BuildKind kind, IReadOnlyList<string>? programArguments,
+        IReadOnlyList<string> labels, BuildFlags flags, BuildKind kind, RunCommand? run,
         CancellationToken cancel)
     {
         RefuseWithoutSandbox();
@@ -616,7 +616,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         var held = LockState(kind.ToString().ToLowerInvariant(), cancel);
         try
         {
-            return await LockedBuildAsync(labels, flags, kind, programArguments, () => { held?.Dispose(); held = null; }, cancel)
+            return await LockedBuildAsync(labels, flags, kind, run, () => { held?.Dispose(); held = null; }, cancel)
                 .ConfigureAwait(false);
         }
         finally
@@ -646,7 +646,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
     }
 
     private async Task<int> LockedBuildAsync(
-        IReadOnlyList<string> labels, BuildFlags flags, BuildKind kind, IReadOnlyList<string>? programArguments,
+        IReadOnlyList<string> labels, BuildFlags flags, BuildKind kind, RunCommand? run,
         Action release, CancellationToken cancel)
     {
         if (flags.Locked || flags.Frozen)
@@ -695,7 +695,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         {
             BuildKind.Test or BuildKind.Coverage => await FinishTestsAsync(built, kind, cancel).ConfigureAwait(false),
             // The program is the user's, not a writer of .tazel/: another command may build while it runs.
-            BuildKind.Run => built.Succeeded ? RunAfter(release, built, programArguments) : 1,
+            BuildKind.Run => built.Succeeded ? RunAfter(release, built, run) : 1,
             _ => FinishBuild(built, selected.Count),
         };
     }
@@ -1276,13 +1276,13 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         return passed && reported ? 0 : 1;
     }
 
-    private static int RunAfter(Action release, Built built, IReadOnlyList<string>? programArguments)
+    private int RunAfter(Action release, Built built, RunCommand? run)
     {
         release();
-        return RunProgram(built, programArguments);
+        return RunProgram(built, run);
     }
 
-    private static int RunProgram(Built built, IReadOnlyList<string>? programArguments)
+    private int RunProgram(Built built, RunCommand? run)
     {
         var (target, products) = built.Planned[0];
         var layout = built.Planner.Layout;
@@ -1295,8 +1295,18 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
 
         Runfiles.AddLibraryPath(environment, products, layout);
-        List<string> command = [layout.Full(products.Executable!), .. settings.Arguments, .. programArguments ?? []];
-        return Processes.RunAttached(command, runfiles, environment);
+        List<string> command = [layout.Full(products.Executable!), .. settings.Arguments, .. run?.Arguments ?? []];
+        if (run is not { PrintCommand: true })
+        {
+            return Processes.RunAttached(command, runfiles, environment);
+        }
+
+        // Only what the program gets besides the environment of whoever starts it: the rest may hold secrets, and the reader has it.
+        var inherited = Processes.Inherited();
+        reporter.Program(target.Label.ToString(), command,
+            [.. environment.Where(variable => inherited.GetValueOrDefault(variable.Key) != variable.Value)
+                .OrderBy(variable => variable.Key, StringComparer.Ordinal).Select(variable => $"{variable.Key}={variable.Value}")], runfiles);
+        return 0;
     }
 
     private async Task<int> DistAsync(DistCommand command, CancellationToken cancel)
