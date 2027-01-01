@@ -1,4 +1,4 @@
-<!-- translation-of: architecture.md sha256:b8b2a43720d6ff277081c9fe409fb742fcc93b985809a50a7214f1f283d9ed89 -->
+<!-- translation-of: architecture.md sha256:33d58366f031e1849f149d5c5834b7f9eaa9dbbc05d58b2a48699c50b1a005e7 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -13,7 +13,7 @@
 | --- | --- |
 | `src/Canonique.Tazel.Dsl` | les types avec lesquels s'écrivent les fichiers de projet ; les scripts ne référencent que cette assembly |
 | `src/Canonique.Tazel` | la commande `tazel` |
-| `src/Canonique.Tazel.Client` | ce qu'un utilisateur lance comme `tazel` sous Linux et macOS, en C11 : il remet `build`, `test` et `query` à un daemon qui tourne, et lance `tazel-net`, le programme de `src/Canonique.Tazel`, pour tout le reste |
+| `src/Canonique.Tazel.Client` | ce qu'un utilisateur lance comme `tazel`, en C11 : il remet `build`, `test` et `query` à un daemon qui tourne, et lance `tazel-net`, le programme de `src/Canonique.Tazel`, pour tout le reste |
 | `src/Canonique.Tazel.PluginApi` | l'API des plugins et de leurs étapes de build (NuGet `Canonique.Tazel.PluginApi`) |
 | `src/Canonique.Tazel.PluginSdk` | le SDK de projet MSBuild des plugins et la tâche qui les empaquette |
 | `src/Canonique.Tazel.PluginTemplates` | `dotnet new tazel-plugin` |
@@ -73,14 +73,17 @@
 
 ## Le client et le daemon
 
-Sous Linux et macOS, `tazel` est un petit programme en C11 (`src/Canonique.Tazel.Client`). Il connaît trois commandes par leur nom :
+`tazel` est un petit programme en C11 (`src/Canonique.Tazel.Client`). Il connaît trois commandes par leur nom :
 `build`, `test` et `query`. Pour elles, il se connecte au socket Unix du daemon et envoie les mots tels qu'ils ont été tapés, le répertoire
 de travail, l'environnement et la taille du terminal. Il affiche ensuite ce qui revient et se termine avec le code de sortie de la commande.
 Il ne lit pas les mots plus avant : le seul analyseur est `CommandLine`, en C#.
 
 Pour toute autre commande, et quand aucun daemon ne tourne ou que le daemon ne prend pas la commande, le client lance `tazel-net` à sa propre
-place. C'est Tazel lui-même, le programme .NET, dans le même répertoire. Sous Windows, `tazel.exe` est le programme .NET et parle lui-même au
-daemon.
+place. C'est Tazel lui-même, le programme .NET, dans le même répertoire. Windows ne sait pas mettre un programme à la place d'un autre ;
+le client y lance donc `tazel-net.exe`, l'attend et se termine avec son code de sortie.
+
+Ce qui diffère entre les systèmes est derrière `Tazel.Platform.h`, avec `Tazel.Platform.Posix.c` pour Linux et macOS et
+`Tazel.Platform.Windows.c`. Tout ce qui passe par là est en UTF-8 ; sous Windows, ce fichier le convertit en UTF-16 et inversement.
 
 Le client en C ne démarre jamais le daemon. `tazel-net` le fait, dans `DaemonStart`, après n'en avoir trouvé aucun : le droit d'une commande
 d'en démarrer un dépend des options de l'utilisateur, et seul C# les lit. Un fichier qu'un seul processus tient ouvert empêche deux commandes

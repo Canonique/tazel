@@ -27,7 +27,11 @@
 /* From 1601, where Windows begins to count, to 1970, in steps of 100 ns. */
 #define TAZEL_WINDOWS_EPOCH      116444736000000000LL
 #define TAZEL_WINDOWS_INTERRUPTS 3
-#define TAZEL_WINDOWS_WIDE       ((int) TAZEL_PLATFORM_PATH)
+/* How long a reader that has stopped is waited for after an interrupt, and how often it is looked
+ * at, in milliseconds. */
+#define TAZEL_WINDOWS_BLOCKED_LIMIT 3000U
+#define TAZEL_WINDOWS_WATCH_STEP    250U
+#define TAZEL_WINDOWS_WIDE          ((int) TAZEL_PLATFORM_PATH)
 /* The most bytes of output that are turned into UTF-16 at once. */
 #define TAZEL_WINDOWS_CHUNK 4096
 
@@ -43,6 +47,9 @@ typedef struct Rest
 /* What the handler of Ctrl+C needs; it runs in a thread of its own. */
 static volatile LONG64 gsSocket     = (LONG64) -1;
 static volatile LONG   gsInterrupts = 0;
+
+/* Goes up when a write of output begins and when it ends, so it is odd during one. */
+static volatile LONG gsWrites = 0;
 
 static tRest gsRests[ 2 ];
 
@@ -104,6 +111,35 @@ ToWide(const char* aIn_pText, wchar_t* aOut_pWide)
 }
 
 /**
+ * @brief Ends this process when output that nobody reads keeps it after an interrupt.
+ *
+ * A write to a pipe cannot be told to give up, so a thread of its own looks at it.
+ *
+ * @param[in] aIn_pNothing Not used.
+ * @return Nothing: it ends with the process.
+ */
+static DWORD WINAPI
+WatchOutput(LPVOID aIn_pNothing)
+{
+        LONG  last    = 0;
+        DWORD blocked = 0U;
+
+        (void) aIn_pNothing;
+
+        while(blocked < TAZEL_WINDOWS_BLOCKED_LIMIT)
+        {
+                Sleep(TAZEL_WINDOWS_WATCH_STEP);
+
+                LONG now = InterlockedCompareExchange(&gsWrites, 0, 0);
+
+                blocked = now % 2 != 0 && now == last ? blocked + TAZEL_WINDOWS_WATCH_STEP : 0U;
+                last    = now;
+        }
+
+        ExitProcess(TAZEL_PLATFORM_CANCELLED);
+}
+
+/**
  * @brief Asks the daemon to cancel the command, and ends this process at the third interrupt.
  *
  * The daemon may hang, and then nothing would answer. It is left alone: it may work for others.
@@ -120,7 +156,17 @@ HandleInterrupt(DWORD aEvent)
         if(aEvent != CTRL_C_EVENT && aEvent != CTRL_BREAK_EVENT)
                 return (FALSE);
 
-        if(InterlockedIncrement(&gsInterrupts) >= TAZEL_WINDOWS_INTERRUPTS)
+        LONG count = InterlockedIncrement(&gsInterrupts);
+
+        if(count == 1)
+        {
+                HANDLE watch = CreateThread(NULL, 0U, WatchOutput, NULL, 0U, NULL);
+
+                if(watch != NULL)
+                        (void) CloseHandle(watch);
+        }
+
+        if(count >= TAZEL_WINDOWS_INTERRUPTS)
         {
                 DWORD written = 0U;
 
@@ -540,8 +586,13 @@ Tazel_Platform_Forward(bool aIsError, const char* aIn_pData, size_t aSize)
                 DWORD written = 0U;
                 DWORD part    = aSize < (size_t) INT_MAX ? (DWORD) aSize : (DWORD) INT_MAX;
 
-                /* Nobody reads it. A reader that has stopped is left with the third Ctrl+C. */
-                if(!WriteFile(output, aIn_pData, part, &written, NULL) || written == 0U)
+                (void) InterlockedIncrement(&gsWrites);
+
+                BOOL wasWritten = WriteFile(output, aIn_pData, part, &written, NULL);
+
+                (void) InterlockedIncrement(&gsWrites);
+
+                if(!wasWritten || written == 0U)
                         return (true);
 
                 aIn_pData += written;

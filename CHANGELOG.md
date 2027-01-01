@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- **On Windows, too, `tazel` is a small program in C** that hands `build`, `test` and `query` to a running daemon without starting .NET.
+  The .NET program is `tazel-net.exe` beside it. Output goes to the console as UTF-16, whatever its code page is.
 - A module or plugin that could come from the Tazel Portal alone is an error that says that the portal is not open yet, and what to use
   instead. It was a network error, and Tazel asks the portal nothing now.
 - **A `BUILD.csx` reads build settings of every module it may name, whichever loads first.** It failed when a dependency read a setting

@@ -10,7 +10,7 @@
 | --- | --- |
 | `src/Canonique.Tazel.Dsl` | the types project files are written against; scripts reference this assembly alone |
 | `src/Canonique.Tazel` | the `tazel` command |
-| `src/Canonique.Tazel.Client` | what a user starts as `tazel` on Linux and macOS, in C11: it hands `build`, `test` and `query` to a running daemon, and starts `tazel-net`, the program of `src/Canonique.Tazel`, for everything else |
+| `src/Canonique.Tazel.Client` | what a user starts as `tazel`, in C11: it hands `build`, `test` and `query` to a running daemon, and starts `tazel-net`, the program of `src/Canonique.Tazel`, for everything else |
 | `src/Canonique.Tazel.PluginApi` | the API of plugins and their build steps (NuGet `Canonique.Tazel.PluginApi`) |
 | `src/Canonique.Tazel.PluginSdk` | the MSBuild project SDK of plugins and the task that packs them |
 | `src/Canonique.Tazel.PluginTemplates` | `dotnet new tazel-plugin` |
@@ -70,14 +70,17 @@
 
 ## The client and the daemon
 
-On Linux and macOS, `tazel` is a small program in C11 (`src/Canonique.Tazel.Client`). It knows three commands by name:
+`tazel` is a small program in C11 (`src/Canonique.Tazel.Client`). It knows three commands by name:
 `build`, `test` and `query`. For these it connects to the daemon's Unix socket and sends the words as they were typed, the
 working directory, the environment and the size of the terminal. It then prints what comes back and ends with the exit
 status of the command. It does not read the words any further: the only parser is `CommandLine`, in C#.
 
 For every other command, and when no daemon runs or the daemon does not take the command, the client starts `tazel-net` in
-its own place. That is Tazel itself, the .NET program, in the same directory. On Windows, `tazel.exe` is the .NET program and
-talks to the daemon itself.
+its own place. That is Tazel itself, the .NET program, in the same directory. Windows has no way to put one program in the place of
+another, so there the client starts `tazel-net.exe`, waits for it and ends with its exit status.
+
+What differs between the systems is behind `Tazel.Platform.h`, with `Tazel.Platform.Posix.c` for Linux and macOS and
+`Tazel.Platform.Windows.c`. Everything that passes through it is UTF-8; on Windows that file turns it into UTF-16 and back.
 
 The client in C never starts the daemon. `tazel-net` does, in `DaemonStart`, after it found none: whether a command may start one
 depends on the user's options, and only C# reads them. A file that one process has open keeps two commands from starting one each.

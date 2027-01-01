@@ -36,7 +36,7 @@ internal static partial class DaemonStart
     /// <summary>
     /// Whether this process may not leave its command to a daemon. The daemon runs as the user who started it and with the
     /// priority it was started with, so a command under <c>sudo</c> or <c>nice</c> would get neither.
-    /// <c>IsOnItsOwn</c> in <c>Tazel.Client.c</c> says the same.
+    /// <c>Tazel_Platform_IsOnItsOwn</c> of the client in C says the same.
     /// </summary>
     public static bool IsOnItsOwn() => !OperatingSystem.IsWindows() &&
         ((Environment.IsPrivilegedProcess && Environment.GetEnvironmentVariable("SUDO_UID") is { Length: > 0 }) ||

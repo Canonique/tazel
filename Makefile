@@ -28,8 +28,10 @@ PUBLISH_OUT   ?= artifacts/publish
 PACKAGES_OUT  ?= artifacts/packages
 COVERAGE_OUT  ?= artifacts/coverage
 
-CLIENT_SRCS   := $(CLIENT_DIR)/Tazel.Client.c $(CLIENT_DIR)/Tazel.Sha256.c
-CLIENT_HDRS   := $(CLIENT_DIR)/Tazel.Sha256.h
+# Windows has a file of its own, which MSVC compiles; it is formatted here as well.
+CLIENT_WINDOWS := $(CLIENT_DIR)/Tazel.Platform.Windows.c
+CLIENT_SRCS   := $(filter-out $(CLIENT_WINDOWS),$(wildcard $(CLIENT_DIR)/*.c))
+CLIENT_HDRS   := $(wildcard $(CLIENT_DIR)/*.h)
 CLIENT_OBJS   := $(patsubst $(CLIENT_DIR)/%.c,$(CLIENT_OUT)/%.o,$(CLIENT_SRCS))
 CLIENT_DEPS   := $(CLIENT_OBJS:.o=.d)
 CLIENT_BIN    := $(CLIENT_OUT)/tazel
@@ -152,11 +154,11 @@ client-check:
 	fi; \
 	if command -v clang-format >/dev/null 2>&1; then \
 		echo "==> Checking C11 client formatting with clang-format"; \
-		clang-format --dry-run --Werror $(CLIENT_SRCS) $(CLIENT_HDRS); \
+		clang-format --dry-run --Werror $(CLIENT_SRCS) $(CLIENT_WINDOWS) $(CLIENT_HDRS); \
 	fi
 
 client-format:
-	clang-format -i $(CLIENT_SRCS) $(CLIENT_HDRS)
+	clang-format -i $(CLIENT_SRCS) $(CLIENT_WINDOWS) $(CLIENT_HDRS)
 
 clean-client:
 	rm -rf $(CLIENT_OUT)

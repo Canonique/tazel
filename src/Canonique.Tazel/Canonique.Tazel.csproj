@@ -54,24 +54,30 @@
     <ProjectReference Include="../Canonique.Tazel.Portal.RegistryProtocol/Canonique.Tazel.Portal.RegistryProtocol.csproj" />
   </ItemGroup>
   <!--
-    On Linux and macOS a published Tazel starts with a small C program, src/Canonique.Tazel.Client: it hands commands to a
-    running daemon without waiting for .NET to start, and starts tazel-net, the .NET program, for everything else.
-    TazelClientCompiler is the compiler for the platform that Tazel is published for, and has a default only for that of this
-    machine; TazelClient=false leaves the client out.
+    A published Tazel starts with a small C program, src/Canonique.Tazel.Client: it hands commands to a running daemon without
+    waiting for .NET to start, and starts tazel-net, the .NET program, for everything else. TazelClientCompiler is the compiler for
+    the platform that Tazel is published for, and has a default only for that of this machine: cc, and on Windows cl of MSVC, whose
+    environment has to be set up; TazelClient=false leaves the client out.
   -->
   <PropertyGroup>
-    <TazelClient Condition="'$(TazelClient)' == '' and ($(RuntimeIdentifier.StartsWith('linux')) or $(RuntimeIdentifier.StartsWith('osx')))">true</TazelClient>
+    <TazelClientIsWindows>$(RuntimeIdentifier.StartsWith('win'))</TazelClientIsWindows>
+    <TazelClient Condition="'$(TazelClient)' == '' and ('$(TazelClientIsWindows)' == 'true' or $(RuntimeIdentifier.StartsWith('linux')) or $(RuntimeIdentifier.StartsWith('osx')))">true</TazelClient>
     <TazelClientHost Condition="$([MSBuild]::IsOSPlatform('linux'))">linux</TazelClientHost>
     <TazelClientHost Condition="$([MSBuild]::IsOSPlatform('osx'))">osx</TazelClientHost>
+    <TazelClientHost Condition="$([MSBuild]::IsOSPlatform('windows'))">win</TazelClientHost>
     <TazelClientHost>$(TazelClientHost)-$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</TazelClientHost>
+    <TazelClientCompiler Condition="'$(TazelClientCompiler)' == '' and '$(RuntimeIdentifier)' == '$(TazelClientHost)' and '$(TazelClientIsWindows)' == 'true'">cl</TazelClientCompiler>
     <TazelClientCompiler Condition="'$(TazelClientCompiler)' == '' and '$(RuntimeIdentifier)' == '$(TazelClientHost)'">cc</TazelClientCompiler>
-    <TazelClientSources>../Canonique.Tazel.Client/Tazel.Client.c ../Canonique.Tazel.Client/Tazel.Platform.Posix.c ../Canonique.Tazel.Client/Tazel.Settings.c ../Canonique.Tazel.Client/Tazel.Sha256.c ../Canonique.Tazel.Client/Tazel.Text.c</TazelClientSources>
+    <TazelClientSources>../Canonique.Tazel.Client/Tazel.Client.c ../Canonique.Tazel.Client/Tazel.Settings.c ../Canonique.Tazel.Client/Tazel.Sha256.c ../Canonique.Tazel.Client/Tazel.Text.c</TazelClientSources>
     <TazelClientWarnings>-Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wdouble-promotion -Wformat=2 -Wformat-security -Wformat-nonliteral -Wstrict-prototypes -Wold-style-definition -Wmissing-prototypes -Wmissing-declarations -Wredundant-decls -Wnested-externs -Wcast-qual -Wcast-align -Wwrite-strings -Wpointer-arith -Wundef -Wbad-function-cast -Wstrict-overflow=5 -Wswitch-default -Wswitch-enum -Wunreachable-code -Wnull-dereference -Wvla -Wfloat-equal -Wfloat-conversion -Winit-self -Wmissing-include-dirs -Warray-bounds -Wimplicit-fallthrough -Wuninitialized -Wdate-time -Wdisabled-optimization -Wpacked -Wunused -Wunused-macros -Wcast-function-type -Wdeprecated-declarations -Wenum-conversion -Wint-conversion -Wincompatible-pointer-types -Wimplicit-function-declaration -Wimplicit-int -Woverlength-strings -Wpointer-sign -Wunused-const-variable</TazelClientWarnings>
   </PropertyGroup>
   <Target Name="PublishClient" AfterTargets="Publish" Condition="'$(TazelClient)' == 'true'">
-    <Error Condition="'$(TazelClientCompiler)' == ''" Text="The client of Tazel needs a C compiler for $(RuntimeIdentifier), such as -p:TazelClientCompiler=&quot;clang --target=aarch64-linux-musl -fuse-ld=lld -static&quot;; -p:TazelClient=false publishes without the client." />
-    <Move SourceFiles="$(PublishDir)tazel" DestinationFiles="$(PublishDir)tazel-net" />
-    <Exec Command="$(TazelClientCompiler) -std=c11 -pedantic-errors $(TazelClientWarnings) -O2 -o &quot;$(PublishDir)tazel&quot; $(TazelClientSources)" />
+    <Error Condition="'$(TazelClientCompiler)' == ''" Text="The client of Tazel needs a C compiler for $(RuntimeIdentifier), such as -p:TazelClientCompiler=&quot;clang --target=aarch64-linux-musl -fuse-ld=lld -static&quot;, or cl of MSVC for Windows; -p:TazelClient=false publishes without the client." />
+    <Move Condition="'$(TazelClientIsWindows)' != 'true'" SourceFiles="$(PublishDir)tazel" DestinationFiles="$(PublishDir)tazel-net" />
+    <Exec Condition="'$(TazelClientIsWindows)' != 'true'" Command="$(TazelClientCompiler) -std=c11 -pedantic-errors $(TazelClientWarnings) -O2 -o &quot;$(PublishDir)tazel&quot; $(TazelClientSources) ../Canonique.Tazel.Client/Tazel.Platform.Posix.c" />
+    <Move Condition="'$(TazelClientIsWindows)' == 'true'" SourceFiles="$(PublishDir)tazel.exe" DestinationFiles="$(PublishDir)tazel-net.exe" />
+    <MakeDir Condition="'$(TazelClientIsWindows)' == 'true'" Directories="$(IntermediateOutputPath)client" />
+    <Exec Condition="'$(TazelClientIsWindows)' == 'true'" Command="$(TazelClientCompiler) /nologo /std:c11 /utf-8 /W4 /WX /O2 /MT /Fo&quot;$(IntermediateOutputPath)client/&quot; /Fe&quot;$(PublishDir)tazel.exe&quot; $(TazelClientSources) ../Canonique.Tazel.Client/Tazel.Platform.Windows.c ws2_32.lib" />
   </Target>
   <ItemGroup>
     <InternalsVisibleTo Include="Canonique.Tazel.Tests" />
