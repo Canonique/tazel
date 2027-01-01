@@ -6,6 +6,17 @@
 
 ## Unreleased
 
+## 0.8.7 - 2027-01-01
+
+- **Security: `tazel ferme token revoke` stops a worker that is connected.** It went on getting leases and bringing results for as long
+  as its connection lasted.
+- **Security: Tazel follows no redirect of an HTTP remote cache.** With a client certificate, a proxy or `--remote-max-connections` it did,
+  and took the headers of `--remote-header` and the certificate to the other host.
+- **A compiler, archiver or linker that changed in place builds again.** After an update of Clang or GCC by the system, Tazel took the
+  results of the one before, and a program could link objects of two compilers. The first build with 0.8.7 compiles everything once,
+  and entries of a remote cache are made anew.
+- The daemon goes on after an error of one connection. On Windows it could end when a thread of it did.
+
 ## 0.8.6 - 2026-12-28
 
 - **Security: an archive of a module has to be the one `LOCK.sqlite3` names.** Tazel wrote its SHA-256 into the lock and compared a
