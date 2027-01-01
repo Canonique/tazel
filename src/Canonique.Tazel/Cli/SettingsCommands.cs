@@ -13,6 +13,7 @@ using Canonique.Tazel.Dsl.Configuration;
 using Canonique.Tazel.Dsl.Settings;
 using Canonique.Tazel.INI;
 using Canonique.Tazel.Output;
+using Canonique.Tazel.Runtime;
 
 namespace Canonique.Tazel.Cli;
 
@@ -599,7 +600,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         }
     }
 
-    private static void EditIniFile(
+    private void EditIniFile(
         string file,
         string section,
         IReadOnlyList<string> operations,
@@ -670,7 +671,7 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         AtomicWrite(file, updated);
     }
 
-    private static void DeleteFromIniFile(
+    private void DeleteFromIniFile(
         string file,
         string target,
         IReadOnlyList<string> knownSections,
@@ -710,50 +711,22 @@ internal sealed class SettingsCommands(Reporter reporter, string workingDirector
         AtomicWrite(file, updated);
     }
 
-    private static void AtomicWrite(string file, string content)
+    private void AtomicWrite(string file, string content)
     {
         var canonical = Path.GetFullPath(file);
-        RejectReparsePoints(canonical);
-        Directory.CreateDirectory(Path.GetDirectoryName(canonical)!);
-        RejectReparsePoints(canonical);
-        var partial = $"{canonical}.{Guid.NewGuid():N}.partial";
-        File.WriteAllText(partial, content, new UTF8Encoding(false));
-        File.Move(partial, canonical, overwrite: true);
-    }
-
-    private static void RejectReparsePoints(string canonicalPath)
-    {
-        if (File.Exists(canonicalPath) && new FileInfo(canonicalPath).LinkTarget is not null)
+        try
         {
-            throw new IOException($"refusing to write through symbolic link or reparse point '{canonicalPath}'");
+            OwnPaths.RejectLinks(canonical, workingDirectory, TazelHome.Directory());
+            Directory.CreateDirectory(Path.GetDirectoryName(canonical)!);
+            var partial = $"{canonical}.{Guid.NewGuid():N}.partial";
+            File.WriteAllText(partial, content, new UTF8Encoding(false));
+            File.Move(partial, canonical, overwrite: true);
         }
-
-        var current = Path.GetDirectoryName(canonicalPath);
-        while (!string.IsNullOrEmpty(current))
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            var parent = Path.GetDirectoryName(current);
-            if (parent is null)
-            {
-                break;
-            }
-
-            if (!IsMacSystemRootLink(current) &&
-                Directory.Exists(current) &&
-                new DirectoryInfo(current).LinkTarget is not null)
-            {
-                throw new IOException($"refusing to write under symbolic link or reparse point directory '{current}'");
-            }
-
-            current = parent;
+            throw new TazelSettingsException($"{canonical} could not be written: {error.Message}", error);
         }
     }
-
-    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "macOS system root firmlinks (/tmp, /var, /etc -> /private/*).")]
-    private static bool IsMacSystemRootLink(string path) =>
-        OperatingSystem.IsMacOS() &&
-        (string.Equals(path, "/tmp", StringComparison.Ordinal) ||
-         string.Equals(path, "/var", StringComparison.Ordinal) ||
-         string.Equals(path, "/etc", StringComparison.Ordinal));
 
     private static FileStream Lock(string file)
     {

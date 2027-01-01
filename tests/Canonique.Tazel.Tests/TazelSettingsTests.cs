@@ -833,7 +833,7 @@ public sealed class TazelSettingsTests : IDisposable
         try
         {
             File.CreateSymbolicLink(symTarget, realTarget);
-            Assert.Throws<IOException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "Ferme", ["Instance=x"])));
+            Assert.Throws<TazelSettingsException>(() => cmds.RunFerme(new FermeSettingsCommand(plainOutput, "edit", "Ferme", ["Instance=x"])));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
