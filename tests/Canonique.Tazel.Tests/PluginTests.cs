@@ -398,7 +398,7 @@ public sealed class PluginLoadingTests
     }
 
     // An archive of a plugin that adds nothing, below the module; its path there.
-    private static string PackPlugin(TemporaryModule module)
+    internal static string PackPlugin(TemporaryModule module)
     {
         var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
         var compilation = CSharpCompilation.Create(

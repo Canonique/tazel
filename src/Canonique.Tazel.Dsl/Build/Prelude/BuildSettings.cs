@@ -156,15 +156,33 @@ internal sealed partial class BuildSettingsRegistry
 
     private readonly ConcurrentDictionary<string, DeclaredBuildSetting> _declared = new(StringComparer.Ordinal);
     private readonly IReadOnlyList<BuildSettingOverride> _overrides;
-    private readonly Func<string, bool>? _ensurePackageLoaded;
+    private readonly BuildSettingsRegistry? _others;
 
-    public BuildSettingsRegistry(
-        IReadOnlyList<BuildSettingOverride>? overrides = null,
-        Func<string, bool>? ensurePackageLoaded = null)
+    public BuildSettingsRegistry(IReadOnlyList<BuildSettingOverride>? overrides = null) => _overrides = overrides ?? [];
+
+    private BuildSettingsRegistry(BuildSettingsRegistry others)
+        : this(others._overrides) => _others = others;
+
+    /// <summary>
+    /// A registry for one BUILD.csx: it reads the settings here and keeps those the file declares to itself, until
+    /// <see cref="Take"/>. So no file sees a part of what another one declares, whichever runs first.
+    /// </summary>
+    public BuildSettingsRegistry ForPackage() => new(this);
+
+    /// <summary>Takes the settings that a BUILD.csx declared, now that all of it ran.</summary>
+    public void Take(BuildSettingsRegistry package)
     {
-        _overrides = overrides ?? [];
-        _ensurePackageLoaded = ensurePackageLoaded;
+        ArgumentNullException.ThrowIfNull(package);
+        foreach (var (label, setting) in package._declared)
+        {
+            _declared[label] = setting;
+        }
     }
+
+    /// <summary>The label of the last setting that was read and is not declared, or null. Its package may not have run yet.</summary>
+    public string? Missing { get; set; }
+
+    private DeclaredBuildSetting? Find(string label) => _declared.GetValueOrDefault(label) ?? _others?.Find(label);
 
     /// <summary>An empty registry with no CLI overrides.</summary>
     public static BuildSettingsRegistry Empty { get; } = new();
@@ -185,7 +203,9 @@ internal sealed partial class BuildSettingsRegistry
     public IReadOnlyList<BuildSettingOverride> Overrides => _overrides;
 
     /// <summary>All declared settings, keyed by canonical label.</summary>
-    public IReadOnlyDictionary<string, DeclaredBuildSetting> Declared => _declared;
+    public IReadOnlyDictionary<string, DeclaredBuildSetting> Declared => _others is null
+        ? _declared
+        : new Dictionary<string, DeclaredBuildSetting>(_others.Declared.Concat(_declared), StringComparer.Ordinal);
 
     /// <summary>Validates a setting name against <c>[A-Za-z0-9_.-]+</c>.</summary>
     public static void CheckSettingName(string name, string place)
@@ -300,14 +320,10 @@ internal sealed partial class BuildSettingsRegistry
         ArgumentNullException.ThrowIfNull(label);
         var scope = Declarations.Current;
         var canonical = ResolveLabel(label, scope.PackagePath, scope.Repository, scope.File);
-        if (!_declared.TryGetValue(canonical, out var setting) && _ensurePackageLoaded is not null && _ensurePackageLoaded(canonical))
+        if (Find(canonical) is not { } setting)
         {
-            _declared.TryGetValue(canonical, out setting);
-        }
-
-        if (setting is null)
-        {
-            var near = Nearest(canonical, _declared.Keys);
+            Missing = canonical;
+            var near = Nearest(canonical, Declared.Keys);
             throw new DslException(
                 $"{scope.File}: '{label}' ({canonical}) is not a declared build setting{(near is null ? "" : $"; did you mean '{near}'?")}");
         }

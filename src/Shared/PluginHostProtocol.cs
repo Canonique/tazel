@@ -217,7 +217,10 @@ internal sealed record EnvironmentValueRequest(uint EvaluateId, string Name);
 internal sealed record EnvironmentValueReply(string? Value, string? Error);
 
 /// <summary>Why a request failed.</summary>
-internal sealed record FailedReply(FailureKind Kind, string Message);
+/// <param name="Kind">The kind of the failure.</param>
+/// <param name="Message">What to say.</param>
+/// <param name="MissingSetting">The label of a build setting that the project file read and nobody has declared, or null.</param>
+internal sealed record FailedReply(FailureKind Kind, string Message, string? MissingSetting = null);
 
 /// <summary>A message that breaks the protocol; the connection ends.</summary>
 internal sealed class PluginHostProtocolException : Exception
@@ -796,6 +799,7 @@ internal static class PluginHostProtocol
         var writer = new PayloadWriter();
         writer.Int((int)reply.Kind);
         writer.String(reply.Message);
+        writer.OptionalString(reply.MissingSetting);
         return writer.ToArray();
     }
 
@@ -809,7 +813,7 @@ internal static class PluginHostProtocol
             throw new PluginHostProtocolException($"a failure has the kind {kind}");
         }
 
-        var reply = new FailedReply((FailureKind)kind, reader.String());
+        var reply = new FailedReply((FailureKind)kind, reader.String(), reader.OptionalString());
         reader.End();
         return reply;
     }

@@ -746,19 +746,89 @@ internal sealed class Workspace
         }
     }
 
+    /// <summary>
+    /// Runs the BUILD.csx files of <paramref name="packages"/>, those of a round at once. A file sees the build settings of
+    /// the packages that are done, and one that reads a setting of another package runs again when that one is. So
+    /// the order does not decide what a file sees, and files that wait for each other are an error each time.
+    /// </summary>
     private async Task LoadPackageListAsync(LoadedModule module, IReadOnlyList<(string Path, string File)> packages, BuildContext build)
     {
-        // Evaluate the module root package first when present so root-level settings (//:name) are declared before subpackages read them.
-        var rootPackages = packages.Where(p => p.Path.Length == 0).ToList();
-        var otherPackages = packages.Where(p => p.Path.Length > 0).ToList();
-        if (rootPackages.Count > 0)
+        // The package at the root first, since most settings are there: the others read them without running twice.
+        var root = packages.Where(package => package.Path.Length == 0).ToList();
+        var listed = packages.Select(package => package.Path).ToHashSet(StringComparer.Ordinal);
+        await LoadRoundsAsync(module, root, listed, build).ConfigureAwait(false);
+        await LoadRoundsAsync(module, packages, listed, build).ConfigureAwait(false);
+    }
+
+    private async Task LoadRoundsAsync(
+        LoadedModule module, IReadOnlyList<(string Path, string File)> packages, HashSet<string> listed, BuildContext build)
+    {
+        bool IsLoaded(string path) => Packages.Contains(new PackageId(module.Repository, path));
+        var pending = packages.Where(package => !IsLoaded(package.Path)).ToList();
+        while (pending.Count > 0)
         {
-            await LoadPackageBatchAsync(module, rootPackages, build).ConfigureAwait(false);
+            var results = await Task.WhenAll(pending.Select(package => Task.Run(() => RunBuildFileAsync(module, package, build)))).ConfigureAwait(false);
+            var waiting = new Dictionary<string, (string File, string Setting, string For)>(StringComparer.Ordinal);
+            foreach (var result in results)
+            {
+                if (result.Waits is { } setting)
+                {
+                    waiting[result.Package.Path] = (result.Scope.File, setting, PackageOf(setting, module)!);
+                    continue;
+                }
+
+                build.SettingsRegistry.Take(result.Settings);
+                AddPackage(module, result.Package, result.Scope, result.OldNames);
+            }
+
+            var next = pending.Where(package => waiting.ContainsKey(package.Path)).ToList();
+            foreach (var path in waiting.Values.Select(wait => wait.For).Distinct(StringComparer.Ordinal).ToList())
+            {
+                if (!IsLoaded(path) && !waiting.ContainsKey(path))
+                {
+                    next.Add(ModuleFiles.PackageAt(module.Root, path)!.Value);
+                    if (!listed.Contains(path))
+                    {
+                        IgnoredPackages.Add(new PackageId(module.Repository, path));
+                    }
+                }
+            }
+
+            if (next.Count == waiting.Count && waiting.Count == pending.Count)
+            {
+                throw new ProjectException(Circle(waiting));
+            }
+
+            pending = next;
+        }
+    }
+
+    // Each of them waits for another one of them, so a walk from any comes to one it has seen.
+    private static string Circle(Dictionary<string, (string File, string Setting, string For)> waiting)
+    {
+        var walk = new List<string>();
+        var at = waiting.Keys.Order(StringComparer.Ordinal).First();
+        while (!walk.Contains(at, StringComparer.Ordinal))
+        {
+            walk.Add(at);
+            at = waiting[at].For;
         }
 
-        if (otherPackages.Count > 0)
+        var circle = walk.Skip(walk.IndexOf(at)).Select(path => $"{waiting[path].File} reads {waiting[path].Setting}");
+        return $"build settings wait for each other: {string.Join(", ", circle)}; declare them in a package that reads none of the others";
+    }
+
+    /// <summary>The path of the package of <paramref name="module"/> that would declare <paramref name="setting"/>; null for another module's.</summary>
+    private static string? PackageOf(string setting, LoadedModule module)
+    {
+        try
         {
-            await LoadPackageBatchAsync(module, otherPackages, build).ConfigureAwait(false);
+            var package = Labels.Target(setting, PackageId.Root).Package;
+            return package.Repository == module.Repository ? package.Path : null;
+        }
+        catch (LabelException)
+        {
+            return null;
         }
     }
 
@@ -767,96 +837,96 @@ internal sealed class Workspace
             ? ""
             : string.Join('\n', registry.Overrides.Select(o => $"{o.Label}={(o.IsNegated ? "!false" : o.RawValue ?? "!true")}"));
 
-    private async Task LoadPackageBatchAsync(LoadedModule module, IReadOnlyList<(string Path, string File)> packages, BuildContext build)
+    private sealed record BuildFileRun(
+        (string Path, string File) Package, DeclarationScope Scope, BuildSettingsRegistry Settings, bool OldNames, string? Waits);
+
+    private async Task<BuildFileRun> RunBuildFileAsync(LoadedModule module, (string Path, string File) package, BuildContext whole)
     {
         var worker = _workers.GetValueOrDefault(module.Repository ?? "");
-        var settingsKey = SettingsCacheKey(build.SettingsRegistry);
-        var scopes = await Task.WhenAll(packages.Select(package => Task.Run(async () =>
+        var settingsKey = SettingsCacheKey(whole.SettingsRegistry);
+        var settings = whole.SettingsRegistry.ForPackage();
+        var build = new BuildContext(whole.Mode, whole.Platform, settings);
+        var shown = module.Shown(FileSets.ToRoot(package.File, module.Root));
+        var scope = new DeclarationScope(package.Path, shown, module.Repository);
+        var code = await File.ReadAllTextAsync(package.File).ConfigureAwait(false);
+        try
         {
-            var shown = module.Shown(FileSets.ToRoot(package.File, module.Root));
-            var scope = new DeclarationScope(package.Path, shown, module.Repository);
-            var code = await File.ReadAllTextAsync(package.File).ConfigureAwait(false);
             if (worker is not null)
             {
                 // Tazel compiles against the plugins' assemblies without loading them; the worker runs the image.
                 var image = ScriptHost.CompileForWorker(code, shown, typeof(BuildGlobals), worker.References, worker.Imports,
                     worker.Identity, Main.Root, settingsKey);
-                try
-                {
-                    await worker.RunBuildAsync(shown, scope, image, build, module.Environment, System.Threading.CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                catch (PluginHost.PluginHostException error)
-                {
-                    throw new ProjectException(error.Message, error);
-                }
-                catch (BuildSettingCliException error)
-                {
-                    throw new Cli.CommandLineException(error.Message, error);
-                }
+                await worker.RunBuildAsync(shown, scope, image, build, module.Environment, System.Threading.CancellationToken.None)
+                    .ConfigureAwait(false);
             }
             else
             {
                 using (Declarations.Enter(scope))
-                using (build.SettingsRegistry.Enter())
+                using (settings.Enter())
                 using (Dsl.Environment.EnvironmentValues.Enter(module.Environment))
                 {
-                    try
-                    {
-                        await ScriptHost.RunAsync(code, shown, new BuildGlobals(build), Main.Root, settingsKey: settingsKey)
-                            .ConfigureAwait(false);
-                    }
-                    catch (BuildSettingCliException error)
-                    {
-                        throw new Cli.CommandLineException(error.Message, error);
-                    }
+                    await ScriptHost.RunAsync(code, shown, new BuildGlobals(build), Main.Root, settingsKey: settingsKey)
+                        .ConfigureAwait(false);
                 }
             }
-
-            return (Package: package, Scope: scope, OldNames: OldNames.In(code));
-        }))).ConfigureAwait(false);
-
-        foreach (var (package, scope, oldNames) in scopes)
+        }
+        catch (PluginHost.PluginHostException error)
         {
-            if (oldNames && module.Repository is null)
-            {
-                FilesWithOldNames.Add(module.Shown(FileSets.ToRoot(package.File, module.Root)));
-            }
+            throw new ProjectException(error.Message, error);
+        }
+        catch (BuildSettingCliException error)
+        {
+            throw new Cli.CommandLineException(error.Message, error);
+        }
+        catch (ProjectException) when (settings.Missing is { } missing && PackageOf(missing, module) is { } other && other != package.Path &&
+            !Packages.Contains(new PackageId(module.Repository, other)) && ModuleFiles.PackageAt(module.Root, other) is not null)
+        {
+            return new BuildFileRun(package, scope, settings, OldNames: false, missing);
+        }
 
-            var id = new PackageId(module.Repository, package.Path);
-            Packages.Add(id);
-            var directory = Path.GetDirectoryName(package.File)!;
-            foreach (var declared in scope.Targets)
-            {
-                var label = new TargetLabel(id, declared.Name);
-                var settings = (TargetSettings)declared.Settings;
-                var constraints = settings.TargetConstraints.Count == 0 && declared.Family == Family.ObjectiveC
-                    ? ObjectiveCDefaults.Platforms
-                    : settings.TargetConstraints;
-                Targets[label] = new ProjectTarget
-                {
-                    Label = label,
-                    Family = declared.Family,
-                    Kind = declared.Kind,
-                    Settings = settings,
-                    Place = $"{declared.File}:{declared.Line}",
-                    PackageDirectory = directory,
-                    Module = module,
-                    Constraints = constraints,
-                };
-            }
+        return new BuildFileRun(package, scope, settings, OldNames.In(code), Waits: null);
+    }
 
-            foreach (var declared in scope.Toolchains)
-            {
-                var label = new TargetLabel(id, declared.Name);
-                Toolchains[label] = new ProjectToolchain(label, declared.Family, declared.Settings, $"{declared.File}:{declared.Line}");
-            }
+    private void AddPackage(LoadedModule module, (string Path, string File) package, DeclarationScope scope, bool oldNames)
+    {
+        if (oldNames && module.Repository is null)
+        {
+            FilesWithOldNames.Add(module.Shown(FileSets.ToRoot(package.File, module.Root)));
+        }
 
-            foreach (var declared in scope.Definitions)
+        var id = new PackageId(module.Repository, package.Path);
+        Packages.Add(id);
+        var directory = Path.GetDirectoryName(package.File)!;
+        foreach (var declared in scope.Targets)
+        {
+            var label = new TargetLabel(id, declared.Name);
+            var settings = (TargetSettings)declared.Settings;
+            var constraints = settings.TargetConstraints.Count == 0 && declared.Family == Family.ObjectiveC
+                ? ObjectiveCDefaults.Platforms
+                : settings.TargetConstraints;
+            Targets[label] = new ProjectTarget
             {
-                var label = new TargetLabel(id, declared.Name);
-                Definitions[label] = new ProjectDefinition(label, declared.Value, $"{declared.File}:{declared.Line}");
-            }
+                Label = label,
+                Family = declared.Family,
+                Kind = declared.Kind,
+                Settings = settings,
+                Place = $"{declared.File}:{declared.Line}",
+                PackageDirectory = directory,
+                Module = module,
+                Constraints = constraints,
+            };
+        }
+
+        foreach (var declared in scope.Toolchains)
+        {
+            var label = new TargetLabel(id, declared.Name);
+            Toolchains[label] = new ProjectToolchain(label, declared.Family, declared.Settings, $"{declared.File}:{declared.Line}");
+        }
+
+        foreach (var declared in scope.Definitions)
+        {
+            var label = new TargetLabel(id, declared.Name);
+            Definitions[label] = new ProjectDefinition(label, declared.Value, $"{declared.File}:{declared.Line}");
         }
     }
 

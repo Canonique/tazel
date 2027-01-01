@@ -175,7 +175,7 @@ internal sealed class PluginHostConnection : IAsyncDisposable
                     throw new OperationCanceledException(failure.Message, cancel);
                 }
 
-                throw new PluginHostFailure(failure.Kind, failure.Message);
+                throw new PluginHostFailure(failure.Kind, failure.Message) { MissingSetting = failure.MissingSetting };
             }
 
             return reply.Body;
@@ -415,6 +415,9 @@ internal sealed class PluginHostFailure : Exception
     /// <summary>A failure of a kind.</summary>
     public PluginHostFailure(FailureKind kind, string message)
         : base(message) => Kind = kind;
+
+    /// <summary>The label of a build setting that the project file read and nobody has declared, or null.</summary>
+    public string? MissingSetting { get; init; }
 
     /// <summary>Nothing to say.</summary>
     public PluginHostFailure()

@@ -78,8 +78,7 @@ public sealed class BuildSettingsBranchCoverageTests
             new("//:unknown_far_xyz", "1", false, "--//:unknown_far_xyz=1"),
         };
 
-        var loaderCalls = 0;
-        var reg = new BuildSettingsRegistry(overrides, _ => { loaderCalls++; return loaderCalls == 1; });
+        var reg = new BuildSettingsRegistry(overrides);
         using (Declarations.Enter(new DeclarationScope("", "BUILD.csx")))
         using (reg.Enter())
         {
@@ -109,8 +108,9 @@ public sealed class BuildSettingsBranchCoverageTests
             Assert.Throws<DslException>(() => reg.Get<double>("//:k_ilist"));
             Assert.Throws<DslException>(() => reg.Get<string>("//:worker"));
 
-            // ensurePackageLoaded returns true (1st call) and false (2nd call), plus Nearest with/without match
+            // Nearest with and without a match
             Assert.Throws<DslException>(() => reg.Get<string>("//:free_str1"));
+            Assert.Equal("//:free_str1", reg.Missing);
             Assert.Throws<DslException>(() => reg.Get<string>("//:completely_unrelated_setting_name_zzzzz"));
 
             // ValidateAllOverrides without near match & with near match
