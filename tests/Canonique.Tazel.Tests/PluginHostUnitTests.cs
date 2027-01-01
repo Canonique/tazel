@@ -274,6 +274,7 @@ public sealed class PluginHostUnitTests
             List(glob);
             List<FilePattern>("a.c", glob);
             List(files, Files.None);
+            List<Canonique.Tazel.Dsl.Module.Prelude.KeyList>(["a", "b"], []);
             List<TargetReference>("//:a", TargetReference.Exec("//:b"));
             List(references, TargetReferences.None);
             List(DependencyTransition.Exec(BuildMode.Release), DependencyTransition.OnPlatform("board"), DependencyTransition.None);
