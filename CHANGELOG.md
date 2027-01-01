@@ -10,6 +10,10 @@
   `tazel coverage` does the same.
 - **Programs hear of tests while they run:** `test-plan` has their number, `test-started` comes when one begins, and `test` when it ends, not
   after all of them. `test` has the JUnit XML files that the framework wrote, with the cases.
+- **Programs get each problem of a compiler, assembler or linker with its place:** a `diagnostic` message with the file, line, column, severity,
+  the tool's own code and the target, for GCC, Clang, Zig, MSVC, GNU as, GNU ld, LLD and mold. Errors in project files give one for each
+  place. The whole text comes as before. `action` and `action-failed` name their target, and with several platforms `test-output` has the same
+  label as `test`.
 - **`ShardCount` and `--test-filter` work with Catch3.** Tests get `BAZEL_TEST=1`, without which Catch3 ignores both, so every shard ran all
   cases. They get `XML_OUTPUT_FILE` too, where GoogleTest and Catch3 write their cases.
 - **`tazel run --print-command` builds a program and says how to start it, without starting it:** its file, arguments, directory and the

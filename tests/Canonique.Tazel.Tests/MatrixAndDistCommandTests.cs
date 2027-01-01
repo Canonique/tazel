@@ -79,6 +79,32 @@ public sealed class MatrixAndDistCommandTests
     }
 
     [Fact]
+    public async Task TheLinesOfAMatrixTestHaveTheLabelOfItsMessages()
+    {
+        Assert.SkipWhen(Host.Which("clang") is null && Host.Which("gcc") is null && Host.Which("cc") is null, "no C compiler on PATH");
+        using var module = new TemporaryModule()
+            .Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write("BUILD.csx", """
+                using Canonique.Tazel.Dsl.Build.Prelude;
+                CC.Test("says_test", new() { Sources = ["says.c"] });
+                """)
+            .Write("says.c", "int puts(const char *text);\nint main(void) { puts(\"hello\"); return 0; }\n");
+
+        var (status, output) = await module.TazelAsync(
+            ".", "test", "//...", "--mode=debug,release", "--test-output=streamed", "--message-format=jsonl");
+
+        Assert.True(status == 0, output);
+        Assert.Equal(2, Labels("test").Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(Labels("test"), Labels("test-started"));
+        Assert.Equal(Labels("test"), Labels("test-output").Distinct(StringComparer.Ordinal));
+
+        string[] Labels(string kind) =>
+            [.. output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => System.Text.Json.JsonDocument.Parse(line).RootElement)
+                .Where(message => message.GetProperty("kind").GetString() == kind)
+                .Select(message => message.GetProperty("label").GetString()!).Order(StringComparer.Ordinal)];
+    }
+
+    [Fact]
     public async Task AMatrixTestReportsTheConfigurationThatFailsAndCoverageIsWrittenForEach()
     {
         Assert.SkipWhen(Host.Which("clang") is null || Host.Which("llvm-profdata") is null || Host.Which("llvm-cov") is null,

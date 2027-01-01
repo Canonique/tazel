@@ -38,6 +38,15 @@ tazel build //... --message-format=jsonl
 `tazel version -o json` and the JSON formats of `tazel query` print a document. With `--message-format=jsonl` it is the `text`
 of an `output` message, which then has `"format":"json"`. To get the document alone, leave `--message-format` out.
 
+## Problems with Their Place
+
+With `jsonl` and `xml`, each problem that a compiler, assembler or linker prints is a `diagnostic` message too, after the `action` or
+`action-failed` message whose `output` has the whole text. Tazel knows the forms of GCC, Clang, Zig, MSVC, GNU as, GNU ld, LLD
+and mold; what it does not know is in `output` alone. A linker often names no line, and sometimes no file. An action that is up
+to date does not run, so its warnings do not come again.
+
+An error in project files that names places is a `diagnostic` for each of them, and then one `error` with the whole text.
+
 ## Kinds and Fields
 
 | Kind | Field | Value |
@@ -48,19 +57,23 @@ of an `output` message, which then has `"format":"json"`. To get the document al
 | `action` | `done` | how many actions have ended |
 | `action` | `total` | how many there are |
 | `action` | `description` | what the action makes, such as `Compiling a.c` |
+| `action` | `target` | the label of the target it belongs to |
 | `action` | `output` | what its command printed |
 | `action-failed` | `description` | as above |
+| `action-failed` | `target` | as above |
 | `action-failed` | `command` | the command line, a list |
 | `action-failed` | `output` | what it printed |
 | `error` | `code` | the code that `tazel explain` takes |
 | `error` | `message` | what is wrong |
 | `error` | `help` | what to do |
 | `error` | `joke` | a light line, for people |
-| `diagnostic` | `code` | the same as of `error` |
+| `diagnostic` | `severity` | `error`, `warning` or `note` |
+| `diagnostic` | `code` | the code of Tazel's error, or the tool's own, such as `CS1002`, `C2065` or `-Wunused-variable` |
 | `diagnostic` | `message` | what is wrong |
-| `diagnostic` | `file` | the file, relative to the module |
+| `diagnostic` | `file` | the file, relative to the module, or its full path outside it |
 | `diagnostic` | `line` | the line, from 1 |
-| `diagnostic` | `column` | the column, from 1 |
+| `diagnostic` | `column` | the column, from 1, as the tool counts it |
+| `diagnostic` | `target` | the label of the target that was being built, for a problem of a compiler or linker |
 | `diagnostic` | `width` | how many characters it is about |
 | `diagnostic` | `label` | what to say at that place |
 | `diagnostic` | `source` | the text of the line |

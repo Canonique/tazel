@@ -235,7 +235,7 @@ internal static class Program
                 TazelOptionsException or Dsl.Settings.TazelSettingsException => ErrorCodes.OptionsUnreadable,
                 _ => ErrorCodes.Project,
             };
-            reporter.Error(code, error.Message, null, Jokes.ForProject(error.Message));
+            reporter.ProjectError(code, error.Message, Jokes.ForProject(error.Message));
             return 1;
         }
         catch (OperationCanceledException)
