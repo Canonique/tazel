@@ -1,4 +1,4 @@
-<!-- translation-of: ferme.md sha256:9ca96890c82f6a357e9ac8983f1202fe162ac868e70c2076a3d807b9519361d4 -->
+<!-- translation-of: ferme.md sha256:56d36fbe7aa4b93e544e5219b2d0090ee474b35b4e0e65dd7d97c8dd774204b2 -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
@@ -95,7 +95,8 @@ anonymous: cache-read;
   l'[exécution](#workers). Un jeton qui n'a que `cache-write` peut stocker et demander ce qui manque, mais ne lit aucun fichier
   ni aucun résultat. `tazel ferme token create <name>` en affiche un nouveau ; la Ferme n'en garde que le SHA-256.
   `tazel ferme token list` montre les noms, les portées et les dates, et `tazel ferme token revoke <name>` en révoque un
-  aussitôt, pendant que le serveur tourne. Ces commandes prennent `--directory`, comme `serve`.
+  aussitôt, pendant que le serveur tourne. Un worker connecté avec ce jeton ne reçoit plus de bail, et ses résultats ne sont plus
+  acceptés. Ces commandes prennent `--directory`, comme `serve`.
 - **`grpcs://`** est du TLS. Utilisez-le partout où d'autres partagent le réseau.
 - **`grpc+unix://`** est un socket que seul votre propre utilisateur peut ouvrir.
 - **`grpc://`** n'a pas de TLS ; les clients n'y envoient donc pas de jeton, et `anonymous` doit dire ce que chacun sur ce

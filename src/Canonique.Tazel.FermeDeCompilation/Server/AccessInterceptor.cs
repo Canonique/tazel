@@ -21,12 +21,24 @@ internal sealed class AccessInterceptor(FermeSettings settings, TokenFile tokens
     private const Scopes Running = Scopes.Execute | Scopes.Worker;
     private const Scopes Any = Scopes.CacheRead | Scopes.CacheWrite | Running;
     private static readonly object ScopesKey = new();
+    private static readonly object AgainKey = new();
 
     /// <summary>What the client of <paramref name="context"/> may do.</summary>
     public static Scopes ScopesOf(ServerCallContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         return context.UserState.TryGetValue(ScopesKey, out var scopes) ? (Scopes)scopes : Scopes.None;
+    }
+
+    /// <summary>
+    /// Looks again whether the client of <paramref name="context"/> may make its call, for one that stays open: its token
+    /// may have been revoked since.
+    /// </summary>
+    /// <exception cref="RpcException">It may not any more.</exception>
+    public static void CheckAgain(ServerCallContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ((Action)context.UserState[AgainKey])();
     }
 
     /// <inheritdoc/>
@@ -85,6 +97,12 @@ internal sealed class AccessInterceptor(FermeSettings settings, TokenFile tokens
 
     private void Check(ServerCallContext context)
     {
+        context.UserState[ScopesKey] = Allowed(context);
+        context.UserState[AgainKey] = () => { _ = Allowed(context); };
+    }
+
+    private Scopes Allowed(ServerCallContext context)
+    {
         if (Needed(context.Method) is not { } needed)
         {
             throw new RpcException(new Status(StatusCode.Unimplemented, $"{context.Method} is not offered here"));
@@ -110,7 +128,7 @@ internal sealed class AccessInterceptor(FermeSettings settings, TokenFile tokens
             throw new RpcException(new Status(StatusCode.PermissionDenied, $"this needs the scope {TokenFile.NamesOf(needed)}"));
         }
 
-        context.UserState[ScopesKey] = scopes;
+        return scopes;
     }
 
     private Scopes FromFile(string token)

@@ -43,7 +43,7 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
             }, ending.Token).ConfigureAwait(false);
 
             using var worker = scheduler.Connect(description);
-            await SpeakAsync(worker, requestStream, responseStream, ending).ConfigureAwait(false);
+            await SpeakAsync(worker, requestStream, responseStream, context, ending).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (server.ApplicationStopping.IsCancellationRequested)
         {
@@ -55,12 +55,15 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
         }
     }
 
-    // Both directions, until one ends: it ends the other, and its failure, if it is one, is the call's.
+    // Both directions, until one ends: it ends the other, and its failure, if it is one, is the call's. The call may be
+    // open for days, so the token is looked at again before each message counts: a worker whose token is revoked gets no
+    // lease and brings no result any more. It says something within every lease time, so it is gone by then.
     private async Task SpeakAsync(
-        Scheduler.Worker worker, IAsyncStreamReader<WorkerMessage> from, IServerStreamWriter<FermeMessage> to, CancellationTokenSource ending)
+        Scheduler.Worker worker, IAsyncStreamReader<WorkerMessage> from, IServerStreamWriter<FermeMessage> to, ServerCallContext context,
+        CancellationTokenSource ending)
     {
-        var telling = TellAsync(worker, to, ending.Token);
-        var hearing = HearAsync(worker, from, ending.Token);
+        var telling = TellAsync(worker, to, context, ending.Token);
+        var hearing = HearAsync(worker, from, context, ending.Token);
         var first = await Task.WhenAny(telling, hearing).ConfigureAwait(false);
         await ending.CancelAsync().ConfigureAwait(false);
         await Task.WhenAll(telling, hearing).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -109,10 +112,12 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
         return new WorkerDescription(hello.Name, (int)hello.Slots, [.. hello.Properties.Select(property => new PlatformProperty(property.Name, property.Value))]);
     }
 
-    private static async Task TellAsync(Scheduler.Worker worker, IServerStreamWriter<FermeMessage> stream, CancellationToken cancel)
+    private static async Task TellAsync(
+        Scheduler.Worker worker, IServerStreamWriter<FermeMessage> stream, ServerCallContext context, CancellationToken cancel)
     {
         await foreach (var command in worker.Commands.ReadAllAsync(cancel).ConfigureAwait(false))
         {
+            AccessInterceptor.CheckAgain(context);
             await stream.WriteAsync(command switch
             {
                 WorkerCommand.Run run => new FermeMessage
@@ -132,10 +137,12 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
         throw new RpcException(new Status(StatusCode.DeadlineExceeded, "the worker did not renew its leases in time"));
     }
 
-    private async Task HearAsync(Scheduler.Worker worker, IAsyncStreamReader<WorkerMessage> stream, CancellationToken cancel)
+    private async Task HearAsync(
+        Scheduler.Worker worker, IAsyncStreamReader<WorkerMessage> stream, ServerCallContext context, CancellationToken cancel)
     {
         while (await stream.MoveNext(cancel).ConfigureAwait(false))
         {
+            AccessInterceptor.CheckAgain(context);
             var message = stream.Current;
             switch (message.MessageCase)
             {
@@ -143,7 +150,7 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
                     worker.Renew(message.Running.Leases);
                     break;
                 case WorkerMessage.MessageOneofCase.Finished:
-                    await FinishAsync(worker, message.Finished, cancel).ConfigureAwait(false);
+                    await FinishAsync(worker, message.Finished, context, cancel).ConfigureAwait(false);
                     break;
                 case WorkerMessage.MessageOneofCase.Drain:
                     worker.Drain();
@@ -154,7 +161,7 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
         }
     }
 
-    private async Task FinishAsync(Scheduler.Worker worker, Finished finished, CancellationToken cancel)
+    private async Task FinishAsync(Scheduler.Worker worker, Finished finished, ServerCallContext context, CancellationToken cancel)
     {
         // Of a lease that is over, nothing is looked at.
         if (worker.RequestOf(finished.Lease) is not { } request)
@@ -178,6 +185,8 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
             result.ExecutionMetadata ??= new Re.ExecutedActionMetadata();
             result.ExecutionMetadata.Worker = worker.Name;
             var blobs = await ResultBlobs.OfAsync(store, result, cancel).ConfigureAwait(false);
+            // Reading them may have taken a while.
+            AccessInterceptor.CheckAgain(context);
             // Only what worked is worth finding again, as with Tazel's own cache.
             if (request.Mergeable && result.ExitCode == 0 && status.StatusCode == StatusCode.OK)
             {
@@ -192,7 +201,7 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
         {
             // The result is good, and cannot be kept: the client still gets it.
         }
-        catch (Exception error) when (error is StoreException or RpcException)
+        catch (Exception error) when (error is StoreException or RpcException { StatusCode: not (StatusCode.Unauthenticated or StatusCode.PermissionDenied or StatusCode.Unavailable) })
         {
             // A client could not use it. Another worker may do better, unless this one says itself why there is no more.
             (result, status) = (null, status.StatusCode != StatusCode.OK ? status : new Status(StatusCode.Internal, $"the result of the worker {worker.Name} cannot be used: {(error as RpcException)?.Status.Detail ?? error.Message}"));
