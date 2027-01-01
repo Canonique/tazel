@@ -315,6 +315,7 @@ internal sealed partial class Commands
         if (command.Patterns.Count == 0)
         {
             var whole = await Workspace.LoadAsync(workingDirectory, build, TazelVersion, reporter.Status).ConfigureAwait(false);
+            WarnAboutYanked(whole.YankedModules);
             reporter.Success(Fetched(whole));
             return 0;
         }
@@ -323,6 +324,7 @@ internal sealed partial class Commands
             reporter.Status, command.Patterns,
             loaded => new Selector(loaded, platform).Select(command.Patterns, workingDirectory, _ => true, "a target"))
             .ConfigureAwait(false);
+        WarnAboutYanked(workspace.YankedModules);
         var left = unneeded.Count == 0
             ? ""
             : $"; {unneeded.Count} module{(unneeded.Count == 1 ? "" : "s")} of Tazel Portal Modules not needed by them " +
@@ -354,6 +356,7 @@ internal sealed partial class Commands
             }
         }
 
+        WarnAboutYanked(registries.Yanked);
         reporter.Success(modules.Count == 0
             ? "the module depends on no module of Tazel Portal Modules; its local modules and plugins are in it already"
             : $"vendor/ holds the {modules.Count} module{(modules.Count == 1 ? "" : "s")} of Tazel Portal Modules the module needs");

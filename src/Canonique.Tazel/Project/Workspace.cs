@@ -129,6 +129,9 @@ internal sealed class Workspace
     /// </summary>
     public List<string> FilesWithOldNames { get; } = [];
 
+    /// <summary>A sentence for each version of a module that was chosen or fetched now and that its registry marks as yanked.</summary>
+    public List<string> YankedModules { get; } = [];
+
     /// <summary>The build settings declared across loaded modules and their effective values.</summary>
     public BuildSettingsRegistry SettingsRegistry { get; private set; } = BuildSettingsRegistry.Empty;
 
@@ -449,6 +452,8 @@ internal sealed class Workspace
         {
             await FetchPortalModuleAsync(module, registries, tazelVersion).ConfigureAwait(false);
         }
+
+        YankedModules.AddRange(registries.Yanked);
     }
 
     /// <summary>The modules of Tazel Portal Modules a resolution chose, none of which may take a local module's name.</summary>
@@ -519,6 +524,7 @@ internal sealed class Workspace
         await workspace.LoadNamedPackagesAsync(build, labels, here).ConfigureAwait(false);
         var selected = select(workspace);
         await workspace.WalkAsync(selected, NeedAsync, () => workspace.LoadNamedPackagesAsync(build, labels, here)).ConfigureAwait(false);
+        workspace.YankedModules.AddRange(registries.Yanked);
         return (workspace, selected, pending.Values.OrderBy(module => module.Key, StringComparer.Ordinal).ToList());
     }
 
@@ -615,7 +621,7 @@ internal sealed class Workspace
         // The local modules loaded so far, each with the requests of its own MODULE.csx.
         var locals = External.ToDictionary(entry => entry.Key,
             entry => (IReadOnlyList<Lock.LockRequest>)ModuleResolution.Requests(entry.Value), StringComparer.Ordinal);
-        var document = await ModuleResolution.ResolveAsync(Main, requests, locals, existing, registries, tazelVersion, cancel)
+        var document = await ModuleResolution.ResolveAsync(Main, requests, locals, existing, registries, tazelVersion, cancel, refresh)
             .ConfigureAwait(false);
         Lock.Lockfile.Write(path, document);
         return document;

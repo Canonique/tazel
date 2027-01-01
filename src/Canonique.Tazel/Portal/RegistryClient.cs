@@ -45,6 +45,9 @@ internal sealed class RegistryClient(
     /// <summary>What a message calls it.</summary>
     public string Shown => isVendor ? Name : $"the registry {Name}";
 
+    /// <summary>Is told when the manifest of a version is read that the index marks as yanked.</summary>
+    public Action<string, RegistryIndexVersion>? OnYanked { get; set; }
+
     /// <summary>The path of a module's index below a registry.</summary>
     public static string IndexPath(string group, string module) => $"{group}/{module}/index.json";
 
@@ -87,6 +90,11 @@ internal sealed class RegistryClient(
         if (await ManifestBytesAsync(path, entry.Manifest.Sha256, cancel).ConfigureAwait(false) is not { } bytes)
         {
             return null;
+        }
+
+        if (entry.Yanked)
+        {
+            OnYanked?.Invoke($"{group}:{module}", entry);
         }
 
         var manifest = Read<RegistryManifest>(bytes, path);

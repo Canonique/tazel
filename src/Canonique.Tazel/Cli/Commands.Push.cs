@@ -94,6 +94,26 @@ internal sealed partial class Commands
         return 0;
     }
 
+    private async Task<int> YankAsync(YankCommand command, CancellationToken cancel)
+    {
+        var (registry, directory) = WritableRegistry(TazelRegistriesFile.Load(workingDirectory), command.Registry, command.Group);
+        var shown = $"{command.Group}:{command.Name} {command.Version.ToNormalizedString()}";
+        var changed = await new RegistryWriter(registry, directory)
+            .YankAsync(command.Group, command.Name, command.Version, command.Reason, DateTimeOffset.UtcNow, cancel).ConfigureAwait(false);
+        if (!changed)
+        {
+            reporter.Status(command.Reason is null ? $"{shown} is not yanked in the registry {registry}" : $"{shown} is yanked in the registry {registry} already");
+        }
+        else
+        {
+            reporter.Success(command.Reason is null
+                ? $"{shown} can be chosen again from the registry {registry}"
+                : $"yanked {shown} in the registry {registry}: who does not have it yet no longer gets it");
+        }
+
+        return 0;
+    }
+
     // A registry behind https is such a directory on a web server, so it is written where that directory is.
     private static (string Name, string Directory) WritableRegistry(ResolvedRegistries registries, string? name, string group)
     {
@@ -105,7 +125,7 @@ internal sealed partial class Commands
 
         string[] writable = [.. registries.Entries.Where(entry => entry is { Enabled: true, Mirrors: [{ IsFile: true }] }).Select(entry => entry.Name)];
         throw new ProjectException(
-            $"the registry {chosen.Name} at {chosen.Address} can only be read: tazel push writes into a registry that is a directory; " +
+            $"the registry {chosen.Name} at {chosen.Address} can only be read: Tazel writes into a registry that is a directory; " +
             (writable.Length > 0
                 ? $"pass --registry with {string.Join(" or ", writable)}"
                 : $"add one to {TazelRegistriesFile.FileName}, with Mirror=<directory>"));

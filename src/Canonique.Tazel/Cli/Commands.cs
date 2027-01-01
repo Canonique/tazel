@@ -62,6 +62,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             VendorCommand => ThenCollectTrash(WithStateLockAsync("vendor", () => VendorAsync(cancel), cancel)),
             PackageCommand package => WithStateLockAsync("package", () => PackageAsync(package, cancel), cancel),
             PushCommand push => PushAsync(push, cancel),
+            YankCommand yank => YankAsync(yank, cancel),
             GitAddCommand => new GitCommands(reporter, workingDirectory).AddAsync(TazelVersion),
             NewCommand create => Task.FromResult(new NewInitCommands(reporter, workingDirectory).New(create.Name, create.Force)),
             InitCommand init => Task.FromResult(new NewInitCommands(reporter, workingDirectory).Init(init.Force)),
@@ -215,6 +216,14 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         return 0;
     }
 
+    private void WarnAboutYanked(IEnumerable<string> modules)
+    {
+        foreach (var module in modules)
+        {
+            reporter.Warning(module);
+        }
+    }
+
     /// <summary>
     /// Says which settings of MODULE.csx this Tazel reads but does not act on, so none is taken for granted, and which
     /// project files use names that go away.
@@ -228,6 +237,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
                 "since Tazel 0.8.0, and the old name is removed in 1.0.0; tazel limited-time C# rewrites it");
         }
 
+        WarnAboutYanked(workspace.YankedModules);
         if (workspace.Main.Globals.execution?.Settings.Memory is not null)
         {
             reporter.Warning("MODULE.csx sets Execution.Memory; this Tazel limits the actions by Jobs only");

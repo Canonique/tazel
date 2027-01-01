@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using NuGet.Versioning;
 using Canonique.Tazel.Lock;
 using Canonique.Tazel.Portal;
+using Canonique.Tazel.Portal.RegistryProtocol;
 
 namespace Canonique.Tazel.Project;
 
@@ -55,7 +56,8 @@ internal static class ModuleResolution
     /// (from vendor/ first, then from the registries in priority order: <see cref="Registries"/>), each version a candidate with its dependencies as
     /// implications; the versions of <paramref name="existing"/> stay candidates, yanked or not; local modules carry the
     /// requests of their own <c>MODULE.csx</c> (<paramref name="locals"/>). Z3 chooses, and the archive SHA-256 of each
-    /// chosen registry version is read from its manifest.
+    /// chosen registry version is read from its manifest. With <paramref name="refresh"/> a yanked version of
+    /// <paramref name="existing"/> is left for another one where that is possible.
     /// </summary>
     public static async Task<LockDocument> ResolveAsync(
         LoadedModule root,
@@ -64,7 +66,8 @@ internal static class ModuleResolution
         LockDocument? existing,
         Registries registries,
         Version tazelVersion,
-        CancellationToken cancel)
+        CancellationToken cancel,
+        bool refresh = false)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(requests);
@@ -86,18 +89,41 @@ internal static class ModuleResolution
         }
 
         AddLocals(root, locals, catalog);
-        await AddManifestsAsync(requests.Concat(locals.Values.SelectMany(list => list)), registries, catalog, cancel).ConfigureAwait(false);
+        var yanked = new Dictionary<string, RegistryIndexVersion>(StringComparer.Ordinal);
+        await AddManifestsAsync(requests.Concat(locals.Values.SelectMany(list => list)), registries, catalog, yanked, cancel).ConfigureAwait(false);
 
         var definition = root.Globals.module!.Definition;
         var lockedKeys = existing?.Modules.Select(m => $"{m.Key}@{m.Version}").ToHashSet(StringComparer.Ordinal)
             ?? new HashSet<string>(StringComparer.Ordinal);
+        var candidates = catalog.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<CandidateModuleVersion>)[.. kv.Value.Values], StringComparer.Ordinal);
+        LockDocument Solve(IReadOnlySet<string> kept) => Z3ModuleResolver.Resolve(
+            tazelVersion.ToString(3), definition.Group, definition.Name, definition.Version, requests, candidates, kept,
+            Z3ModuleResolver.DefaultResourceLimit, Z3ModuleResolver.DefaultTimeoutMilliseconds);
         LockDocument document;
         try
         {
-            document = Z3ModuleResolver.Resolve(tazelVersion.ToString(3), definition.Group, definition.Name, definition.Version,
-                requests, catalog.ToDictionary(kv => kv.Key,
-                    kv => (IReadOnlyList<CandidateModuleVersion>)[.. kv.Value.Values], StringComparer.Ordinal),
-                lockedKeys, Z3ModuleResolver.DefaultResourceLimit, Z3ModuleResolver.DefaultTimeoutMilliseconds);
+            try
+            {
+                document = Solve(refresh ? new HashSet<string>(StringComparer.Ordinal) : lockedKeys);
+            }
+            catch (ResolutionException) when (refresh && yanked.Count > 0)
+            {
+                // One of them has to stay, and only those that have to.
+                document = Solve(lockedKeys);
+                var kept = lockedKeys.Where(yanked.ContainsKey).ToHashSet(StringComparer.Ordinal);
+                foreach (var key in kept.Order(StringComparer.Ordinal).ToList())
+                {
+                    kept.Remove(key);
+                    try
+                    {
+                        document = Solve(kept);
+                    }
+                    catch (ResolutionException)
+                    {
+                        kept.Add(key);
+                    }
+                }
+            }
         }
         catch (ResolutionException error)
         {
@@ -107,6 +133,11 @@ internal static class ModuleResolution
         var modules = new List<LockModule>(document.Modules.Count);
         foreach (var module in document.Modules)
         {
+            if (yanked.TryGetValue($"{module.Key}@{module.Version}", out var entry))
+            {
+                registries.SayYanked(module.Key, entry);
+            }
+
             modules.Add(module.SourceKind == "registry" && string.IsNullOrEmpty(module.ArchiveSha256)
                 ? module with { ArchiveSha256 = RegistryClient.ArchiveOf((await registries.ManifestAsync(
                     module.Group, module.Module, NuGetVersion.Parse(module.Version), module.Registry, cancel).ConfigureAwait(false)).Manifest).Sha256 }
@@ -176,7 +207,8 @@ internal static class ModuleResolution
     // Breadth first from the requests: every version of every module reached, with its dependencies.
     private static async Task AddManifestsAsync(
         IEnumerable<LockRequest> requests, Registries registries,
-        Dictionary<string, Dictionary<NuGetVersion, CandidateModuleVersion>> catalog, CancellationToken cancel)
+        Dictionary<string, Dictionary<NuGetVersion, CandidateModuleVersion>> catalog, Dictionary<string, RegistryIndexVersion> yanked,
+        CancellationToken cancel)
     {
         var pending = new Queue<(string Group, string Module, string Why)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -206,6 +238,11 @@ internal static class ModuleResolution
             foreach (var entry in read.Index.Versions)
             {
                 var version = NuGetVersion.Parse(entry.Version);
+                if (entry.Yanked)
+                {
+                    yanked[$"{key}@{version.ToNormalizedString()}"] = entry;
+                }
+
                 var edges = new List<LockEdge>();
                 foreach (var dependency in entry.Dependencies ?? [])
                 {

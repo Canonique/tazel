@@ -24,7 +24,7 @@ internal static class CommandLine
 {
     /// <summary>The commands, as <c>tazel help</c> lists them.</summary>
     public static IReadOnlyList<string> Commands { get; } =
-        ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "mod", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "push", "custom", "exec",
+        ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "mod", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "push", "yank", "custom", "exec",
             "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "settings", "options", "custom-cmds", "envs", "tool", "ignore", "registries", "toolchain", "ferme", "plugin", "login", "logout", "doc", "machine-readable"];
 
     private static readonly string[] Building = ["build", "run", "test", "coverage", "dist", "cquery", "aquery", "ide"];
@@ -57,8 +57,9 @@ internal static class CommandLine
         new("dry-run", OptionKind.Flag, null, "clean", "trash", "push"),
         new("allow-programs", OptionKind.Flag, null, "plugin"),
         new("api", OptionKind.Value, null, "login", "logout", "plugin"),
-        new("registry", OptionKind.Value, null, "login", "logout", "push"),
-        new("reason", OptionKind.Value, null, "plugin"),
+        new("registry", OptionKind.Value, null, "login", "logout", "push", "yank"),
+        new("reason", OptionKind.Value, null, "plugin", "yank"),
+        new("undo", OptionKind.Flag, null, "yank"),
         new("manifest", OptionKind.Value, null, "plugin"),
         new("sbom", OptionKind.Value, null, "plugin"),
         new("from", OptionKind.Value, null, "ignore"),
