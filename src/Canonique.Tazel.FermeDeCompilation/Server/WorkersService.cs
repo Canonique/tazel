@@ -150,7 +150,7 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
                     worker.Renew(message.Running.Leases);
                     break;
                 case WorkerMessage.MessageOneofCase.Finished:
-                    await FinishAsync(worker, message.Finished, cancel).ConfigureAwait(false);
+                    await FinishAsync(worker, message.Finished, context, cancel).ConfigureAwait(false);
                     break;
                 case WorkerMessage.MessageOneofCase.Drain:
                     worker.Drain();
@@ -161,7 +161,7 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
         }
     }
 
-    private async Task FinishAsync(Scheduler.Worker worker, Finished finished, CancellationToken cancel)
+    private async Task FinishAsync(Scheduler.Worker worker, Finished finished, ServerCallContext context, CancellationToken cancel)
     {
         // Of a lease that is over, nothing is looked at.
         if (worker.RequestOf(finished.Lease) is not { } request)
@@ -185,6 +185,8 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
             result.ExecutionMetadata ??= new Re.ExecutedActionMetadata();
             result.ExecutionMetadata.Worker = worker.Name;
             var blobs = await ResultBlobs.OfAsync(store, result, cancel).ConfigureAwait(false);
+            // Reading them may have taken a while.
+            AccessInterceptor.CheckAgain(context);
             // Only what worked is worth finding again, as with Tazel's own cache.
             if (request.Mergeable && result.ExitCode == 0 && status.StatusCode == StatusCode.OK)
             {
@@ -199,7 +201,7 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
         {
             // The result is good, and cannot be kept: the client still gets it.
         }
-        catch (Exception error) when (error is StoreException or RpcException)
+        catch (Exception error) when (error is StoreException or RpcException { StatusCode: not (StatusCode.Unauthenticated or StatusCode.PermissionDenied or StatusCode.Unavailable) })
         {
             // A client could not use it. Another worker may do better, unless this one says itself why there is no more.
             (result, status) = (null, status.StatusCode != StatusCode.OK ? status : new Status(StatusCode.Internal, $"the result of the worker {worker.Name} cannot be used: {(error as RpcException)?.Status.Detail ?? error.Message}"));
