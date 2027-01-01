@@ -1,4 +1,4 @@
-<!-- translation-of: project-files.md sha256:2f8bbcb47f2dc5ec735277d88fa8b872366fbc2f8fd2dfec89ea84488b49b915 -->
+<!-- translation-of: project-files.md sha256:935e5bb455acb069de3163a2b5659567c47b154de4588b3b0773df97ea3bef2a -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -378,6 +378,10 @@ if (Build.Get<bool>(":self"))
     CC.StaticLibrary("self_commands", new() { Sources = ["src/self.cpp"] });
 }
 ```
+
+Un `BUILD.csx` peut lire un réglage de n'importe quel paquet de son module, et l'ordre dans lequel les fichiers s'exécutent ne compte
+pas. Celui qui lit un réglage d'un paquet qui ne s'est pas encore exécuté s'exécute de nouveau après lui ; il ne devrait donc faire que
+des déclarations. Des paquets qui lisent des réglages les uns des autres sont une erreur.
 
 Sur la ligne de commande (acceptés par `build`, `run`, `test`, `coverage`, `cquery`, `aquery`, `ide` et `toolchain which`), passez
 `--//pkg:name=value`, `--//pkg:name:value`, `--//pkg:name` seul (`Bool` = true), `--no//pkg:name` (`Bool` = false), ou

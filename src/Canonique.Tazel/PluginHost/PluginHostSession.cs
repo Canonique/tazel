@@ -188,7 +188,27 @@ internal sealed class PluginHostSession : IScriptWorker, IAsyncDisposable
             build.SettingsRegistry.Declared.Values.Select(setting => new KnownSetting(setting.Label, setting.Kind,
                 BuildSettingsRegistry.ToTexts(setting.Kind, setting.EffectiveValue), setting.Place)).ToList(),
             scope.Repository);
-        var reply = await EvaluateAsync(request, environment, cancel).ConfigureAwait(false);
+        EvaluatedReply reply;
+        try
+        {
+            reply = await EvaluateAsync(request, environment, cancel).ConfigureAwait(false);
+        }
+        catch (ProjectException error) when (error.InnerException is PluginHostFailure failure)
+        {
+            Miss(failure.MissingSettings);
+            throw;
+        }
+
+        Miss(reply.MissingSettings ?? []);
+
+        void Miss(IEnumerable<string> settings)
+        {
+            foreach (var setting in settings)
+            {
+                build.SettingsRegistry.Miss(setting);
+            }
+        }
+
         if (reply.ModuleGlobals.Length != 0)
         {
             throw new PluginHostException($"{shown}: tazel-plugin-host says a BUILD.csx set module globals");
