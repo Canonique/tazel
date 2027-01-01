@@ -328,6 +328,9 @@ internal sealed class FakeRemoteCache : IDisposable
     /// <summary>Whether every PUT is answered with 500.</summary>
     public bool RefuseWrites { get; set; }
 
+    /// <summary>Where every request is sent on to, or null.</summary>
+    public string? RedirectTo { get; set; }
+
     public void Dispose()
     {
         _stop.Cancel();
@@ -367,6 +370,13 @@ internal sealed class FakeRemoteCache : IDisposable
     private async Task AnswerAsync(HttpListenerContext context)
     {
         Authorizations.Add(context.Request.Headers["Authorization"] ?? "");
+        if (RedirectTo is { } other)
+        {
+            context.Response.StatusCode = 307;
+            context.Response.RedirectLocation = other + context.Request.Url!.AbsolutePath;
+            return;
+        }
+
         var parts = context.Request.Url!.AbsolutePath.Trim('/').Split('/');
         var store = parts is ["ac", _] ? Actions : parts is ["cas", _] ? Content : null;
         if (store is null || parts[1].Length != 64)

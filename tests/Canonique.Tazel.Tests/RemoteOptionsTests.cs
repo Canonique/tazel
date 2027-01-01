@@ -139,6 +139,24 @@ public sealed class RemoteOptionsTests
         }
     }
 
+    // With a limit of connections, a proxy or a client certificate the handler is another one.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(4)]
+    public async Task AnHttpCacheIsNotFollowedToAnotherHost(int? connections)
+    {
+        using var other = new FakeRemoteCache();
+        using var first = new FakeRemoteCache { RedirectTo = other.Address };
+        var key = new string('a', 64);
+        other.Actions[key] = [1];
+        using var store = RemoteServices.OpenStore(Remote.From(first.Address, new RemoteSettings { Token = "t" }),
+            new RemoteOptions { MaxConnections = connections, CacheHeaders = [("x-team", "secret")] });
+        var cache = Assert.IsType<RemoteCache>(store);
+        await Assert.ThrowsAsync<RemoteCacheException>(() => cache.GetActionAsync(key, TestContext.Current.CancellationToken));
+        Assert.Single(first.Authorizations);
+        Assert.Empty(other.Authorizations);
+    }
+
     [Fact]
     public async Task AnHttpCacheSendsTheHeaders()
     {
