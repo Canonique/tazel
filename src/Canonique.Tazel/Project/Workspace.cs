@@ -492,14 +492,19 @@ internal sealed class Workspace
         ArgumentNullException.ThrowIfNull(labels);
         ArgumentNullException.ThrowIfNull(select);
         var report = status ?? (_ => { });
-        var (workspace, here) = await LoadLocalAsync(directory, build, tazelVersion, report).ConfigureAwait(false);
+        var root = ModuleFiles.FindRoot(directory);
+        var main = await LoadModuleAsync(root, null, tazelVersion, root, build.Platform).ConfigureAwait(false);
+        var workspace = new Workspace(main) { _target = build.Platform };
+        await workspace.LoadDependenciesAsync(main, tazelVersion).ConfigureAwait(false);
+        var below = Path.GetRelativePath(root, Path.GetFullPath(directory)).Replace('\\', '/');
+        var here = new PackageId(null, below == "." ? "" : below);
         if (workspace.PortalRequests.Count == 0)
         {
+            await workspace.LoadLocalPackagesAsync(build, report).ConfigureAwait(false);
             await workspace.LoadNamedPackagesAsync(build, labels, here).ConfigureAwait(false);
             return (workspace, select(workspace), []);
         }
 
-        var main = workspace.Main;
         using var registries = Portal.Registries.For(main.Root, Path.Combine(main.Root, PortalDependencies.VendorDirectory), Network.IsForbidden);
         var document = await workspace.LockedOrResolvedAsync(tazelVersion, registries, System.Threading.CancellationToken.None)
             .ConfigureAwait(false);
@@ -515,6 +520,10 @@ internal sealed class Workspace
             }
         }
 
+        // A module whose build setting is read is needed, whatever the targets are.
+        workspace._leftOut = (pending.ContainsKey, NeedAsync);
+        await workspace.LoadLocalPackagesAsync(build, report).ConfigureAwait(false);
+
         // The repositories the command line and the registered toolchains name come first, so their patterns select.
         foreach (var text in labels.Concat(main.Globals.toolchains?.Labels ?? []))
         {
@@ -528,23 +537,22 @@ internal sealed class Workspace
         return (workspace, selected, pending.Values.OrderBy(module => module.Key, StringComparer.Ordinal).ToList());
     }
 
-    /// <summary>The main module and its local modules with their packages, and the package of <paramref name="directory"/>.</summary>
-    private static async Task<(Workspace Workspace, PackageId Here)> LoadLocalAsync(
-        string directory, BuildContext build, Version tazelVersion, Action<string> report)
+    // As a build does: the dependencies before the main module, which may read their build settings.
+    private async Task LoadLocalPackagesAsync(BuildContext build, Action<string> report)
     {
-        var root = ModuleFiles.FindRoot(directory);
-        var main = await LoadModuleAsync(root, null, tazelVersion, root, build.Platform).ConfigureAwait(false);
-        var workspace = new Workspace(main) { _target = build.Platform };
-        await workspace.LoadDependenciesAsync(main, tazelVersion).ConfigureAwait(false);
-        await workspace.LoadPackagesAsync(main, build, report).ConfigureAwait(false);
-        foreach (var module in workspace.External.Values.ToList())
+        foreach (var module in External.Values.ToList())
         {
-            await workspace.LoadPackagesAsync(module, build, report).ConfigureAwait(false);
+            await LoadPackagesAsync(module, build, report).ConfigureAwait(false);
         }
 
-        var here = Path.GetRelativePath(root, Path.GetFullPath(directory)).Replace('\\', '/');
-        return (workspace, new PackageId(null, here == "." ? "" : here));
+        await LoadPackagesAsync(Main, build, report).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The modules that <c>tazel fetch</c> has left out so far, and how one of them is fetched and loaded; null when every
+    /// module is loaded before those that name it.
+    /// </summary>
+    private (Func<string, bool> Has, Func<string, Task> BringInAsync)? _leftOut;
 
     /// <summary>
     /// Walks from <paramref name="selected"/> through what each target depends on, calling <paramref name="need"/>
@@ -769,10 +777,25 @@ internal sealed class Workspace
         {
             var results = await Task.WhenAll(pending.Select(package => Task.Run(() => RunBuildFileAsync(module, package, build)))).ConfigureAwait(false);
             var waiting = new Dictionary<string, (string File, string Setting, string For)>(StringComparer.Ordinal);
+            var again = new HashSet<string>(StringComparer.Ordinal);
             foreach (var result in results)
             {
                 if (result.Waits is { } setting)
                 {
+                    if (LeftOutModuleOf(setting) is { } other)
+                    {
+                        again.Add(result.Package.Path);
+                        await _leftOut!.Value.BringInAsync(other).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    if (PackageOf(setting, module) is null)
+                    {
+                        // Its module was brought in for another file of this round.
+                        again.Add(result.Package.Path);
+                        continue;
+                    }
+
                     waiting[result.Package.Path] = (result.Scope.File, setting, PackageOf(setting, module)!);
                     continue;
                 }
@@ -781,7 +804,7 @@ internal sealed class Workspace
                 AddPackage(module, result.Package, result.Scope, result.OldNames);
             }
 
-            var next = pending.Where(package => waiting.ContainsKey(package.Path)).ToList();
+            var next = pending.Where(package => waiting.ContainsKey(package.Path) || again.Contains(package.Path)).ToList();
             foreach (var path in waiting.Values.Select(wait => wait.For).Distinct(StringComparer.Ordinal).ToList())
             {
                 if (!IsLoaded(path) && !waiting.ContainsKey(path))
@@ -816,6 +839,19 @@ internal sealed class Workspace
 
         var circle = walk.Skip(walk.IndexOf(at)).Select(path => $"{waiting[path].File} reads {waiting[path].Setting}");
         return $"build settings wait for each other: {string.Join(", ", circle)}; declare them in a package that reads none of the others";
+    }
+
+    /// <summary>The module that <c>tazel fetch</c> has left out and that would declare <paramref name="setting"/>; null for any other.</summary>
+    private string? LeftOutModuleOf(string setting)
+    {
+        try
+        {
+            return Labels.Target(setting, PackageId.Root).Package.Repository is { } repository && _leftOut?.Has(repository) == true ? repository : null;
+        }
+        catch (LabelException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The path of the package of <paramref name="module"/> that would declare <paramref name="setting"/>; null for another module's.</summary>
@@ -886,8 +922,9 @@ internal sealed class Workspace
         return new BuildFileRun(package, scope, settings, OldNames.In(code), WaitsFor());
 
         // Also when the file caught the error and went on without the setting: it would declare something else with it.
-        string? WaitsFor() => settings.Missing.FirstOrDefault(setting => PackageOf(setting, module) is { } other && other != package.Path &&
-            !Packages.Contains(new PackageId(module.Repository, other)) && ModuleFiles.PackageAt(module.Root, other) is not null);
+        string? WaitsFor() => settings.Missing.FirstOrDefault(setting => LeftOutModuleOf(setting) is not null ||
+            (PackageOf(setting, module) is { } other && other != package.Path &&
+                !Packages.Contains(new PackageId(module.Repository, other)) && ModuleFiles.PackageAt(module.Root, other) is not null));
     }
 
     private void AddPackage(LoadedModule module, (string Path, string File) package, DeclarationScope scope, bool oldNames)
