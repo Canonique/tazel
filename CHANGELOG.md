@@ -15,7 +15,8 @@
   - `;` begins a comment at the start of a line, and after a value belongs to it; `#` begins one after a value too.
   - `[Customize]` says how Tazel prints when the command line does not: `Color`, `Progress` and `Quiet` as the options of those names,
     and `Verbose` as that of `tazel version`.
-  - An old file and a new one count in one order: a project's `tazel_options.txt` wins over the user's `tazel_settings.txt`.
+  - An old file and a new one count in one order: a project's `tazel_options.txt` or `tazel_envs.txt`
+    wins over the user's `tazel_settings.txt`.
   - A size without a suffix is in bytes, as `TAZEL_DAEMON_MAX_HEAP` was. `trash-max-size` was in MiB: `10240` becomes `MaxSize=10240M`,
     and less than `1M` is refused.
 - **The daemon answers its own user only.** It refuses a command from a process of another user, and its directory is open to its

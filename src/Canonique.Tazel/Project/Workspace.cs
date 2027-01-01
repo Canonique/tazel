@@ -346,12 +346,18 @@ internal sealed class Workspace
         };
     }
 
+    // The values of tazel_settings.txt and of tazel_envs.txt together. The file of the higher layer wins, so a project's old
+    // file wins over the user's new one; in one directory the new file wins.
     internal sealed class LayeredEnvironmentValues(
-        Dsl.Settings.SettingsEnvironment primary,
-        Dsl.Envs.ModuleEnvironment fallback) : Dsl.Environment.IEnvironmentValues
+        Dsl.Settings.SettingsEnvironment settings,
+        Dsl.Envs.ModuleEnvironment old) : Dsl.Environment.IEnvironmentValues
     {
-        public Dsl.Settings.SettingsEnvironment Primary => primary;
-        public string? Get(string name) => primary.Get(name) ?? fallback.Get(name);
+        public Dsl.Settings.SettingsEnvironment Settings => settings;
+
+        public string? Get(string name) =>
+            old.LayerOf(name) is { } layer && settings.LayerOf(name) is { } other && layer.Outranks(other)
+                ? old.Get(name)
+                : settings.Get(name) ?? old.Get(name);
     }
 
     /// <summary>The version of a module, once its name, group, version and Tazel compatibility are checked.</summary>

@@ -40,9 +40,6 @@ internal sealed record ServeSettings(FermeSettings Ferme, IReadOnlyList<Uri> Lis
     private const long DefaultMaxBytes = 10L << 30;
     private static readonly string[] Schemes = ["grpcs", "grpc", "grpc+unix"];
 
-    /// <summary>The primary listen address (first entry of <see cref="Listeners"/>).</summary>
-    public Uri Listen => Listeners[0];
-
     /// <summary>Reads the settings; those not given have their defaults.</summary>
     /// <exception cref="SettingException">One is missing or wrong, or two do not go together.</exception>
     public static ServeSettings From(IReadOnlyDictionary<string, string> values)
