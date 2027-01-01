@@ -168,7 +168,7 @@ internal sealed class Reporter : IDisposable
     }
 
     /// <summary>An action finished; its output, when it printed any, follows it.</summary>
-    public void ActionDone(int done, int total, string description, string output)
+    public void ActionDone(int done, int total, string description, string output, string? target = null)
     {
         if (_quiet && output.Length == 0)
         {
@@ -176,8 +176,9 @@ internal sealed class Reporter : IDisposable
         }
 
         if (Send(new Message("action", new Field("done", done), new Field("total", total),
-                new Field("description", description), new Field("output", Some(output)))))
+                new Field("description", description), new Field("target", target), new Field("output", Some(output)))))
         {
+            SendProblems(Structured && output.Length > 0 ? Problem.OfTool(output) : [], target);
             return;
         }
 
@@ -197,11 +198,12 @@ internal sealed class Reporter : IDisposable
     }
 
     /// <summary>An action failed, with its command line and what it printed.</summary>
-    public void ActionFailed(string description, IReadOnlyList<string> command, string output)
+    public void ActionFailed(string description, IReadOnlyList<string> command, string output, string? target = null)
     {
-        if (Send(new Message("action-failed", new Field("description", description), new Field("command", command),
-                new Field("output", Some(output)))))
+        if (Send(new Message("action-failed", new Field("description", description), new Field("target", target),
+                new Field("command", command), new Field("output", Some(output)))))
         {
+            SendProblems(Structured ? Problem.OfTool(output) : [], target);
             return;
         }
 
@@ -214,6 +216,29 @@ internal sealed class Reporter : IDisposable
                 Console.WriteLine(output.TrimEnd('\n'));
             }
         }
+    }
+
+    // The formats that programs read have each problem by itself; the plain lines have the text, which says the same.
+    private bool Structured => _writer is JsonlWriter or XmlMessageWriter;
+
+    private void SendProblems(IEnumerable<Problem> problems, string? target, string? code = null)
+    {
+        foreach (var problem in problems)
+        {
+            Send(new Message("diagnostic", new Field("severity", problem.Severity), new Field("code", problem.Code ?? code),
+                new Field("message", problem.Message), new Field("file", problem.File is { } file ? Shown(file) : null),
+                new Field("line", problem.Line), new Field("column", problem.Column), new Field("target", target)));
+        }
+    }
+
+    /// <summary>
+    /// An error of the project's files, ending the command: programs get a <c>diagnostic</c> for each place it names, and then
+    /// the whole as <see cref="Error"/> writes it.
+    /// </summary>
+    public void ProjectError(string code, string message, string? joke = null)
+    {
+        SendProblems(Structured ? Problem.OfProject(message) : [], target: null, code);
+        Error(code, message, null, joke);
     }
 
     /// <summary>What went wrong, ending the command, with how to fix it and a light line when there are ones.</summary>
@@ -250,7 +275,7 @@ internal sealed class Reporter : IDisposable
     public void Diagnostic(Dsl.Custom.Diagnostic problem)
     {
         ArgumentNullException.ThrowIfNull(problem);
-        if (Send(new Message("diagnostic", new Field("code", problem.Code), new Field("message", problem.Message),
+        if (Send(new Message("diagnostic", new Field("severity", "error"), new Field("code", problem.Code), new Field("message", problem.Message),
                 new Field("file", Shown(problem.File)), new Field("line", problem.Line), new Field("column", problem.Column),
                 new Field("width", Math.Max(1, problem.Width)), new Field("label", problem.Label),
                 new Field("source", problem.SourceLine), new Field("help", problem.Help), new Field("joke", problem.Joke))))

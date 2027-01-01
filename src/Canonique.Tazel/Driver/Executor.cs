@@ -62,7 +62,7 @@ internal sealed class Executor(
         var output = result.ExitCode == 0 ? result.Output + $"{missing} was not written{hint}\n" : result.Output;
         Interlocked.Increment(ref _failed);
         timeline?.AddFailure(action);
-        reporter.ActionFailed(action.Description, action.Command, output);
+        reporter.ActionFailed(action.Description, action.Command, output, action.Target);
         if (!keepGoing)
         {
             await stop.CancelAsync().ConfigureAwait(false);
@@ -371,7 +371,7 @@ internal sealed class Executor(
 
         action.After?.Invoke();
         _made[action] = true;
-        reporter.ActionDone(Interlocked.Increment(ref _done), total, description, output);
+        reporter.ActionDone(Interlocked.Increment(ref _done), total, description, output, action.Target);
     }
 
     private static List<BuildAction> Closure(IEnumerable<BuildAction> goals)

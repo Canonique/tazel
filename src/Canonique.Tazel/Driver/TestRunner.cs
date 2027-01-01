@@ -229,8 +229,9 @@ internal sealed class TestRunner(
 
     /// <summary>Where a test's runs go: its runfiles and its log directory; and the key its pass is recorded under.</summary>
     private sealed record TestRun(
-        ProjectTarget Target, ITestSettings Settings, TargetProducts Products, string Runfiles, string Logs, string? Key)
+        ProjectTarget Target, ITestSettings Settings, TargetProducts Products, string Runfiles, string Logs, string? Key, string DisplayLabel)
     {
+        /// <summary>The label under which the run is recorded; <see cref="DisplayLabel"/> has the platform too, when there are several.</summary>
         public string Label => Target.Label.ToString();
 
         public string LogFile => Path.Combine(Logs, "test.log");
@@ -250,7 +251,7 @@ internal sealed class TestRunner(
                   target.Settings.Tags.Contains("no-cache", StringComparer.Ordinal)
             ? null
             : CacheKey(target, settings, products, runfiles);
-        var run = new TestRun(target, settings, products, runfiles, layout.Full($"{layout.TestLogs}/{name}"), key);
+        var run = new TestRun(target, settings, products, runfiles, layout.Full($"{layout.TestLogs}/{name}"), key, displayLabel);
         if (await CachedAsync(run, cancel).ConfigureAwait(false) is { } cached)
         {
             return cached;
@@ -413,7 +414,7 @@ internal sealed class TestRunner(
             File.Delete(ReportOf(run.Logs, shard, settings.ShardCount));
             Runfiles.AddLibraryPath(environment, run.Products, layout);
             List<string> command = [layout.Full(run.Products.Executable!), .. settings.Arguments, .. test.Arguments];
-            Action<string>? stream = test.Output == TestOutputMode.Streamed ? line => reporter.TestLine(run.Label, line) : null;
+            Action<string>? stream = test.Output == TestOutputMode.Streamed ? line => reporter.TestLine(run.DisplayLabel, line) : null;
             var result = await Processes.RunAsync(command, run.Runfiles, environment, timeout, cancel, stream).ConfigureAwait(false);
             if (settings.ShardCount > 1)
             {

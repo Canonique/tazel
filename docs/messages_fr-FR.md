@@ -1,4 +1,4 @@
-<!-- translation-of: messages.md sha256:75faf9d5db6492b030cd347fc58670b22fdc7faaf457c19c572225606e758404 -->
+<!-- translation-of: messages.md sha256:c43492be1499c28e949ec433e3ec4da3a1e0415443701b8daec5795a28f7fbe6 -->
 <!-- SPDX-FileCopyrightText: 2027 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
@@ -39,6 +39,17 @@ tazel build //... --message-format=jsonl
 `tazel version -o json` et les formats JSON de `tazel query` affichent un document. Avec `--message-format=jsonl`, il est le `text` d'un message
 `output`, qui a alors `"format":"json"`. Pour avoir le document seul, n'utilisez pas `--message-format`.
 
+## Les problèmes avec leur emplacement
+
+Avec `jsonl` et `xml`, chaque problème qu'affiche un compilateur, un assembleur ou un éditeur de liens est aussi un message
+`diagnostic`, après le message `action` ou `action-failed` dont `output` contient le texte entier. Tazel connaît les formes de
+GCC, Clang, Zig, MSVC, GNU as, GNU ld, LLD et mold ; ce qu'il ne connaît pas se trouve seulement dans `output`. Un éditeur de
+liens ne donne souvent pas de ligne, et parfois pas de fichier. Une action à jour ne s'exécute pas : ses avertissements ne
+reviennent donc pas.
+
+Une erreur des fichiers du projet qui nomme des emplacements donne un `diagnostic` pour chacun, puis un seul `error` avec le
+texte entier.
+
 ## Genres et champs
 
 | Genre | Champ | Valeur |
@@ -49,19 +60,23 @@ tazel build //... --message-format=jsonl
 | `action` | `done` | le nombre d'actions terminées |
 | `action` | `total` | leur nombre total |
 | `action` | `description` | ce que fait l'action, comme `Compiling a.c` |
+| `action` | `target` | le label de la cible à laquelle elle appartient |
 | `action` | `output` | ce que sa commande a affiché |
 | `action-failed` | `description` | comme ci-dessus |
+| `action-failed` | `target` | comme ci-dessus |
 | `action-failed` | `command` | la ligne de commande, une liste |
 | `action-failed` | `output` | ce qu'elle a affiché |
 | `error` | `code` | le code que prend `tazel explain` |
 | `error` | `message` | ce qui ne va pas |
 | `error` | `help` | que faire |
 | `error` | `joke` | une phrase légère, pour les humains |
-| `diagnostic` | `code` | le même que celui de `error` |
+| `diagnostic` | `severity` | `error`, `warning` ou `note` |
+| `diagnostic` | `code` | le code de l'erreur de Tazel, ou celui de l'outil, comme `CS1002`, `C2065` ou `-Wunused-variable` |
 | `diagnostic` | `message` | ce qui ne va pas |
-| `diagnostic` | `file` | le fichier, relatif au module |
+| `diagnostic` | `file` | le fichier, relatif au module, ou son chemin complet en dehors de celui-ci |
 | `diagnostic` | `line` | la ligne, à partir de 1 |
-| `diagnostic` | `column` | la colonne, à partir de 1 |
+| `diagnostic` | `column` | la colonne, à partir de 1, telle que l'outil la compte |
+| `diagnostic` | `target` | le label de la cible en cours de construction, pour un problème d'un compilateur ou d'un éditeur de liens |
 | `diagnostic` | `width` | le nombre de caractères concernés |
 | `diagnostic` | `label` | ce qu'il faut dire à cet endroit |
 | `diagnostic` | `source` | le texte de la ligne |

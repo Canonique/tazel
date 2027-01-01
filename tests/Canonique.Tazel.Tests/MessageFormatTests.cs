@@ -23,7 +23,7 @@ public sealed class MessageFormatTests
         using (var reporter = new Reporter(format, output, When.Always, quiet, When.Always))
         {
             reporter.Status("loading");
-            reporter.ActionDone(1, 2, "Compiling a.c", "a.c:1: warning: x\n");
+            reporter.ActionDone(1, 2, "Compiling a.c", "a.c:1: warning: x\n", "//:a");
             reporter.ActionDone(2, 2, "Linking app", "");
             reporter.ActionFailed("Compiling b.c", ["cc", "-c", "b c.c"], "b.c:1: error: y\n");
             reporter.Error("E0500", "no package //nope", "check the label", "a joke");
@@ -114,21 +114,23 @@ public sealed class MessageFormatTests
     {
         var lines = Everything(MessageFormat.Jsonl).TrimEnd('\n').Split('\n');
         var kinds = lines.Select(line => JsonDocument.Parse(line).RootElement.GetProperty("kind").GetString()).ToList();
-        Assert.Equal(["start", "status", "action", "action", "action-failed", "error", "diagnostic", "warning", "success", "test-plan", "test-started", "test",
+        Assert.Equal(["start", "status", "action", "diagnostic", "action", "action-failed", "diagnostic", "error", "diagnostic", "warning", "success", "test-plan", "test-started", "test",
             "test", "test-summary", "test-log", "test-output", "output", "output", "output", "table"], kinds);
-        var diagnostic = JsonDocument.Parse(lines[6]).RootElement;
+        var diagnostic = JsonDocument.Parse(lines[8]).RootElement;
+        Assert.Equal("error", diagnostic.GetProperty("severity").GetString());
+        Assert.Equal("//:a", JsonDocument.Parse(lines[3]).RootElement.GetProperty("target").GetString());
         Assert.Equal(2, diagnostic.GetProperty("line").GetInt32());
         Assert.Equal(5, diagnostic.GetProperty("column").GetInt32());
         Assert.Equal("tazel_envs.txt", diagnostic.GetProperty("file").GetString());
         // An action with no output has no output field; a list stays a list.
-        Assert.False(JsonDocument.Parse(lines[3]).RootElement.TryGetProperty("output", out _));
+        Assert.False(JsonDocument.Parse(lines[4]).RootElement.TryGetProperty("output", out _));
         Assert.Equal(["cc", "-c", "b c.c"],
-            JsonDocument.Parse(lines[4]).RootElement.GetProperty("command").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal(1.25, JsonDocument.Parse(lines[11]).RootElement.GetProperty("seconds").GetDouble());
-        Assert.Equal("/logs/test.xml", JsonDocument.Parse(lines[11]).RootElement.GetProperty("reports")[0].GetString());
-        Assert.False(JsonDocument.Parse(lines[12]).RootElement.TryGetProperty("reports", out _));
-        Assert.Equal("timed-out", JsonDocument.Parse(lines[12]).RootElement.GetProperty("status").GetString());
-        Assert.Equal("0.9.0 yanked", JsonDocument.Parse(lines[19]).RootElement.GetProperty("rows")[1][0].GetString());
+            JsonDocument.Parse(lines[5]).RootElement.GetProperty("command").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(1.25, JsonDocument.Parse(lines[13]).RootElement.GetProperty("seconds").GetDouble());
+        Assert.Equal("/logs/test.xml", JsonDocument.Parse(lines[13]).RootElement.GetProperty("reports")[0].GetString());
+        Assert.False(JsonDocument.Parse(lines[14]).RootElement.TryGetProperty("reports", out _));
+        Assert.Equal("timed-out", JsonDocument.Parse(lines[14]).RootElement.GetProperty("status").GetString());
+        Assert.Equal("0.9.0 yanked", JsonDocument.Parse(lines[21]).RootElement.GetProperty("rows")[1][0].GetString());
     }
 
     [Fact]
@@ -203,7 +205,7 @@ public sealed class MessageFormatTests
     {
         var document = XDocument.Parse(Everything(MessageFormat.Xml));
         Assert.Equal("tazel", document.Root!.Name.LocalName);
-        Assert.Equal(19, document.Root.Elements().Count());
+        Assert.Equal(21, document.Root.Elements().Count());
         Assert.Equal(("1", Commands.TazelVersion.ToString(3)), (document.Root.Attribute("protocol")!.Value, document.Root.Attribute("version")!.Value));
         var failed = document.Root.Element("action-failed")!;
         Assert.Equal(["cc", "-c", "b c.c"], failed.Element("command")!.Elements("item").Select(e => e.Value));
