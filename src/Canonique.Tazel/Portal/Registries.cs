@@ -105,7 +105,9 @@ internal sealed class Registries : IDisposable
             IRegistryFiles BuildMirror(Uri address) => address.IsFile
                 ? new DirectoryRegistryFiles(entry.Name, address.LocalPath)
                 : new HttpRegistryFiles(entry.Name, address, token: Token);
-            IRegistryFiles files = mirrors.Count == 1
+            IRegistryFiles files = IsClosed(entry)
+                ? new ClosedPortalFiles()
+                : mirrors.Count == 1
                 ? BuildMirror(mirrors[0])
                 : new MirrorListRegistryFiles([.. mirrors.Select(BuildMirror)]);
             return new RegistrySource(entry, new RegistryClient(entry.Name, mirrors[0], files, offline,
@@ -169,8 +171,15 @@ internal sealed class Registries : IDisposable
             return (vendored, asked.Find(client => client.Name.Equals(normalizedLocked, StringComparison.OrdinalIgnoreCase)) ?? asked[0]);
         }
 
+        var without = new List<string>();
         foreach (var client in asked)
         {
+            if (_sources.Exists(source => source.Client == client && IsClosed(source.Entry)))
+            {
+                throw new ProjectException(ClosedPortalFiles.Says($"{group}:{module}", string.Join(", ", without)));
+            }
+
+            without.Add(client.Name);
             if (await client.IndexAsync(group, module, cancel).ConfigureAwait(false) is var (index, _))
             {
                 return (index, client);
@@ -263,6 +272,8 @@ internal sealed class Registries : IDisposable
     {
         public void Dispose() => PortalTestOverride.Value = previous;
     }
+
+    private static bool IsClosed(RegistryEntry entry) => entry.IsBuiltIn && PortalTestOverride.Value is null;
 
     private static IReadOnlyList<Uri> MirrorsOf(RegistryEntry entry) =>
         entry.IsBuiltIn && PortalTestOverride.Value is { } testUri

@@ -428,7 +428,7 @@ public sealed class PluginLoadingTests
         using var module = new TemporaryModule()
             .Write("MODULE.csx", TemporaryModule.ModuleFile + "\nplugins = Plugins.Define(Plugin.From(\"com.example\", \"x\", \"1.0.0\"));");
         var error = await Assert.ThrowsAsync<ProjectException>(() => module.LoadAsync());
-        Assert.Contains("this Tazel fetches no plugins; use LocalPlugin.From", error.Message, StringComparison.Ordinal);
+        Assert.Contains("which is not open yet; use LocalPlugin.From", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]

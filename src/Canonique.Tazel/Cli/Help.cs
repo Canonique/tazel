@@ -202,9 +202,9 @@ internal static class Help
         ["fetch"] = new("tazel fetch: downloads and checks what the module depends on.", """
             tazel fetch [<target-pattern>...] [--locked] [--frozen] [--offline]
 
-            Downloads and checks the modules of Tazel Portal Modules and the plugins the module depends on, and unpacks
+            Downloads and checks the modules of registries and the plugins the module depends on, and unpacks
             its local modules and plugins, without building. With target patterns, such as //... or //app:server, it
-            fetches only the modules of Tazel Portal Modules those targets, the targets they depend on and the
+            fetches only the modules of registries those targets, the targets they depend on and the
             registered toolchains are in; without, everything the module depends on.
             """),
         ["mod"] = new("tazel mod <action>: manages dependency resolution and LOCK.sqlite3.", """
@@ -228,10 +228,10 @@ internal static class Help
             Refreshes project dependencies and writes an updated LOCK.sqlite3. Refuses to modify LOCK.sqlite3 when
             --locked or --frozen is set.
             """),
-        ["vendor"] = new("tazel vendor: copies the modules of Tazel Portal Modules into vendor/.", """
+        ["vendor"] = new("tazel vendor: copies the modules of registries into vendor/.", """
             tazel vendor
 
-            Copies every module of Tazel Portal Modules the module depends on into vendor/, with its .sha256sums.
+            Copies every module of a registry the module depends on into vendor/, with its .sha256sums.
             Builds take an archive from vendor/ before they download it, so a module with vendor/ builds offline.
             """),
         ["clean"] = new("tazel clean [--expunge]: removes what builds made.", """
