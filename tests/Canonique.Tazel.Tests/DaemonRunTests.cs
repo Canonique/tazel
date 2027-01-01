@@ -512,6 +512,30 @@ public sealed class DaemonRunTests : IAsyncLifetime
         Assert.Equal(0, _output.Length + _errors.Length);
     }
 
+    [Theory]
+    [InlineData(SocketError.ConnectionAborted, true)]
+    [InlineData(SocketError.ConnectionReset, true)]
+    [InlineData(SocketError.OperationAborted, true)]
+    [InlineData(SocketError.Interrupted, true)]
+    [InlineData(SocketError.TooManyOpenSockets, false)]
+    [InlineData(SocketError.NotSocket, false)]
+    public void OnlyAnErrorOfOneClientIsPassedOver(SocketError error, bool passedOver) =>
+        Assert.Equal(passedOver, DaemonServer.IsOfOneClient(error));
+
+    [Fact]
+    public async Task ClientsThatLeaveAtOnceDoNotEndTheDaemon()
+    {
+        await StartAsync((_, _, _, _, _) => Task.FromResult(0));
+        // Fewer than may wait for the daemon to take them.
+        for (var client = 0; client < 10; client++)
+        {
+            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            await socket.ConnectAsync(new UnixDomainSocketEndPoint(Config.SocketPath), Cancel);
+        }
+
+        Assert.Equal(0, await RunAsync());
+    }
+
     [Fact]
     public async Task AFaultEndsTheCommandAndNotTheDaemon()
     {

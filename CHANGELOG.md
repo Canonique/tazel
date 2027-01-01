@@ -6,6 +6,7 @@
 
 ## Unreleased
 
+- A client that leaves before the daemon takes its connection no longer ends the daemon, and neither does a wait that Windows gives up.
 - **`tazel push` puts a module into a registry that is a directory.** It checks what `MODULE.csx` says, the lockfile and that
   every file is committed, builds and tests the unpacked archive in release, and writes the archive, a CycloneDX SBOM and the
   manifest. `--dry-run`, `--noverify` and `--allow-dirty` are its options.
