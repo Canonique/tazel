@@ -1,0 +1,289 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.tazel.net/registry-manifest.json",
+  "title": "Manifest of a version in a Tazel registry",
+  "description": "The manifest.json of one version of a module or plugin: what it is, and its files with their SHA-256. It never changes.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "kind",
+    "group",
+    "name",
+    "version",
+    "description",
+    "authors",
+    "files"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "description": "This schema: https://schemas.tazel.net/registry-manifest.json.",
+      "type": "string",
+      "format": "uri"
+    },
+    "schemaVersion": {
+      "description": "The version of this format.",
+      "const": 1
+    },
+    "kind": {
+      "description": "What the package is.",
+      "enum": [
+        "module",
+        "plugin"
+      ]
+    },
+    "group": {
+      "description": "The reverse-DNS group.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "examples": [
+        "com.example"
+      ]
+    },
+    "name": {
+      "description": "The name of the package.",
+      "type": "string",
+      "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_+.-]+$",
+      "examples": [
+        "json"
+      ]
+    },
+    "version": {
+      "description": "A NuGet version.",
+      "type": "string",
+      "minLength": 1,
+      "examples": [
+        "0.1.0"
+      ]
+    },
+    "description": {
+      "description": "What the package is, in short.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "license": {
+      "description": "An SPDX license expression, for a license on the SPDX License List.",
+      "type": "string",
+      "minLength": 1,
+      "examples": [
+        "MIT"
+      ]
+    },
+    "licenseFile": {
+      "description": "The file of the license inside the archive, for a license that is not on the SPDX License List.",
+      "type": "string",
+      "pattern": "^(?!(.*/)?\\.{1,2}(/|$))[^/\\\\?#:%]+(/[^/\\\\?#:%]+)*$",
+      "examples": [
+        "LICENSE.txt"
+      ]
+    },
+    "authors": {
+      "description": "Who wrote it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      }
+    },
+    "homepage": {
+      "description": "Its web page.",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/?#@]+([/?#].*)?$"
+    },
+    "gitRepository": {
+      "description": "Its Git repository, without a name or password in the address.",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/?#@]+([/?#].*)?$"
+    },
+    "tazel": {
+      "description": "The versions of Tazel it works with, as a NuGet version range.",
+      "type": "string",
+      "minLength": 1,
+      "examples": [
+        "[0.9.0,)"
+      ]
+    },
+    "dependencies": {
+      "description": "The packages this version depends on.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/dependency"
+      }
+    },
+    "files": {
+      "description": "The files of this version: one archive, and at most one SBOM.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/file"
+      },
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "role"
+            ],
+            "properties": {
+              "role": {
+                "const": "archive"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "role"
+            ],
+            "properties": {
+              "role": {
+                "const": "sbom"
+              }
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1
+        }
+      ]
+    },
+    "pluginApi": {
+      "description": "Of a plugin: the versions of Canonique.Tazel.PluginApi it works with, as a NuGet version range.",
+      "type": "string",
+      "minLength": 1
+    },
+    "runsPrograms": {
+      "description": "Of a plugin: whether it asks to start programs.",
+      "type": "boolean"
+    }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "license"
+      ]
+    },
+    {
+      "required": [
+        "licenseFile"
+      ]
+    }
+  ],
+  "if": {
+    "required": [
+      "kind"
+    ],
+    "properties": {
+      "kind": {
+        "const": "plugin"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "pluginApi"
+    ]
+  },
+  "else": {
+    "properties": {
+      "pluginApi": false,
+      "runsPrograms": false
+    }
+  },
+  "$defs": {
+    "dependency": {
+      "type": "object",
+      "required": [
+        "group",
+        "name",
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "group": {
+          "description": "The reverse-DNS group.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "examples": [
+            "com.example"
+          ]
+        },
+        "name": {
+          "description": "The name of the package.",
+          "type": "string",
+          "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_+.-]+$",
+          "examples": [
+            "json"
+          ]
+        },
+        "version": {
+          "description": "A NuGet version, range or floating version.",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "1.2.*"
+          ]
+        }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": [
+        "role",
+        "path",
+        "size",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "description": "What the file is: the archive, or its CycloneDX SBOM.",
+          "enum": [
+            "archive",
+            "sbom"
+          ]
+        },
+        "path": {
+          "description": "Where it is, from the directory of this file.",
+          "type": "string",
+          "pattern": "^(?!(.*/)?\\.{1,2}(/|$))[^/\\\\?#:%]+(/[^/\\\\?#:%]+)*$",
+          "examples": [
+            "json-0.1.0.tazel.tar.xz"
+          ]
+        },
+        "size": {
+          "description": "Its size in bytes.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "description": "Its SHA-256.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "if": {
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "const": "archive"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "path": {
+            "pattern": "\\.tazel\\.tar\\.xz$"
+          }
+        }
+      }
+    }
+  }
+}

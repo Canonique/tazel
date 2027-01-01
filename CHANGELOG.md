@@ -26,7 +26,7 @@
   - `tazel ignore` verbs are aligned to `validate [<file>]`, `why <path>`, `new --from=<path>`, `add <pattern>`, and `delete <pattern>` (`create-from` and `del` warn until Tazel 1.0.0).
 - **Unified registry protocol (`Canonique.Tazel.Portal.RegistryProtocol`).** Replaces the separate `ModulesProtocol` and
   `PluginsProtocol` NuGet packages with a single contract targeting `https://registry.tazel.net` and
-  `https://schemas.canonique.co/...`. Every `index.json` and `manifest.json` now carries `"kind": "module" | "plugin"`,
+  the schemas `https://schemas.tazel.net/registry-index.json` and `registry-manifest.json`, which `schemas/` holds. Every `index.json` and `manifest.json` now carries `"kind": "module" | "plugin"`,
   manifests support both `license` and `licenseFile` under the SPDX recommendation policy, and HTTP redirects are disabled
   on registry clients so bearer tokens are never forwarded across origins.
 - **`tazel_registries.txt` now uses `Canonique.Tazel.INI`, `portal-registry`, `Mirror`/`MirrorList`, `Doc`, case-sensitive `True`/`False`, and `tazel registries`.**
