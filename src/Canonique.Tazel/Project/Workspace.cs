@@ -201,12 +201,7 @@ internal sealed class Workspace
 
         await workspace.LoadDependenciesAsync(main, tazelVersion).ConfigureAwait(false);
         await workspace.LoadPortalModulesAsync(tazelVersion).ConfigureAwait(false);
-        foreach (var module in workspace.External.Values)
-        {
-            await workspace.LoadPackagesAsync(module, build, status ?? (_ => { })).ConfigureAwait(false);
-        }
-
-        await workspace.LoadPackagesAsync(main, build, status ?? (_ => { })).ConfigureAwait(false);
+        await workspace.LoadModulesAsync(build, status ?? (_ => { })).ConfigureAwait(false);
 
         var here = Path.GetRelativePath(root, Path.GetFullPath(directory)).Replace('\\', '/');
         await workspace.LoadNamedPackagesAsync(build, labels, new PackageId(null, here == "." ? "" : here)).ConfigureAwait(false);
@@ -500,7 +495,7 @@ internal sealed class Workspace
         var here = new PackageId(null, below == "." ? "" : below);
         if (workspace.PortalRequests.Count == 0)
         {
-            await workspace.LoadLocalPackagesAsync(build, report).ConfigureAwait(false);
+            await workspace.LoadModulesAsync(build, report).ConfigureAwait(false);
             await workspace.LoadNamedPackagesAsync(build, labels, here).ConfigureAwait(false);
             return (workspace, select(workspace), []);
         }
@@ -508,21 +503,20 @@ internal sealed class Workspace
         using var registries = Portal.Registries.For(main.Root, Path.Combine(main.Root, PortalDependencies.VendorDirectory), Network.IsForbidden);
         var document = await workspace.LockedOrResolvedAsync(tazelVersion, registries, System.Threading.CancellationToken.None)
             .ConfigureAwait(false);
-        var pending = workspace.PortalOf(document).ToDictionary(module => module.Repository, StringComparer.Ordinal);
-
-        async Task NeedAsync(string? repository)
+        var modules = workspace.PortalOf(document);
+        foreach (var module in modules)
         {
-            if (repository is not null && pending.Remove(repository, out var module))
+            workspace._notLoaded[module.Repository] = async () =>
             {
                 report($"fetching {module.Key} {module.Version}");
                 var loaded = await workspace.FetchPortalModuleAsync(module, registries, tazelVersion).ConfigureAwait(false);
                 await workspace.LoadPackagesAsync(loaded, build, report).ConfigureAwait(false);
-            }
+            };
         }
 
-        // A module whose build setting is read is needed, whatever the targets are.
-        workspace._leftOut = (pending.ContainsKey, NeedAsync);
-        await workspace.LoadLocalPackagesAsync(build, report).ConfigureAwait(false);
+        Task NeedAsync(string? repository) => repository is null ? Task.CompletedTask : workspace.BringInAsync(repository);
+
+        await workspace.LoadModulesAsync(build, report).ConfigureAwait(false);
 
         // The repositories the command line and the registered toolchains name come first, so their patterns select.
         foreach (var text in labels.Concat(main.Globals.toolchains?.Labels ?? []))
@@ -534,25 +528,55 @@ internal sealed class Workspace
         var selected = select(workspace);
         await workspace.WalkAsync(selected, NeedAsync, () => workspace.LoadNamedPackagesAsync(build, labels, here)).ConfigureAwait(false);
         workspace.YankedModules.AddRange(registries.Yanked);
-        return (workspace, selected, pending.Values.OrderBy(module => module.Key, StringComparer.Ordinal).ToList());
+        return (workspace, selected, modules.Where(module => workspace._notLoaded.ContainsKey(module.Repository))
+            .OrderBy(module => module.Key, StringComparer.Ordinal).ToList());
     }
 
-    // As a build does: the dependencies before the main module, which may read their build settings.
-    private async Task LoadLocalPackagesAsync(BuildContext build, Action<string> report)
+    // The other modules whose BUILD.csx files have not run yet, and what runs them: tazel fetch may leave some out.
+    private readonly Dictionary<string, Func<Task>> _notLoaded = new(StringComparer.Ordinal);
+
+    // Those whose files have all run. One that is neither here nor there is running.
+    private readonly HashSet<string> _loaded = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Loads the packages of the modules in <see cref="External"/> and then those of the main module, which may name them
+    /// and read their build settings. A module whose setting one of them reads is loaded before its turn.
+    /// </summary>
+    private async Task LoadModulesAsync(BuildContext build, Action<string> report)
     {
-        foreach (var module in External.Values.ToList())
+        foreach (var (repository, module) in External)
         {
-            await LoadPackagesAsync(module, build, report).ConfigureAwait(false);
+            _notLoaded[repository] = () => LoadPackagesAsync(module, build, report);
+        }
+
+        foreach (var repository in External.Keys.ToList())
+        {
+            await BringInAsync(repository).ConfigureAwait(false);
         }
 
         await LoadPackagesAsync(Main, build, report).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// The modules that <c>tazel fetch</c> has left out so far, and how one of them is fetched and loaded; null when every
-    /// module is loaded before those that name it.
-    /// </summary>
-    private (Func<string, bool> Has, Func<string, Task> BringInAsync)? _leftOut;
+    private async Task BringInAsync(string repository)
+    {
+        if (_notLoaded.Remove(repository, out var load))
+        {
+            await load().ConfigureAwait(false);
+            _loaded.Add(repository);
+        }
+    }
+
+    // Loads what declares a setting of another module: the module, and the package if a .tazelignore leaves it out.
+    private async Task BringInAsync(string repository, string path, BuildContext build)
+    {
+        await BringInAsync(repository).ConfigureAwait(false);
+        var id = new PackageId(repository, path);
+        if (_loaded.Contains(repository) && !Packages.Contains(id) && ModuleFiles.PackageAt(External[repository].Root, path) is { } package)
+        {
+            IgnoredPackages.Add(id);
+            await LoadPackageListAsync(External[repository], [package], build).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>
     /// Walks from <paramref name="selected"/> through what each target depends on, calling <paramref name="need"/>
@@ -782,21 +806,15 @@ internal sealed class Workspace
             {
                 if (result.Waits is { } setting)
                 {
-                    if (LeftOutModuleOf(setting) is { } other)
+                    var (repository, path) = BuildSettingsRegistry.PackageOf(setting);
+                    if (repository is not null && repository != module.Repository)
                     {
                         again.Add(result.Package.Path);
-                        await _leftOut!.Value.BringInAsync(other).ConfigureAwait(false);
+                        await BringInAsync(repository, path, build).ConfigureAwait(false);
                         continue;
                     }
 
-                    if (PackageOf(setting, module) is null)
-                    {
-                        // Its module was brought in for another file of this round.
-                        again.Add(result.Package.Path);
-                        continue;
-                    }
-
-                    waiting[result.Package.Path] = (result.Scope.File, setting, PackageOf(setting, module)!);
+                    waiting[result.Package.Path] = (result.Scope.File, setting, path);
                     continue;
                 }
 
@@ -841,15 +859,20 @@ internal sealed class Workspace
         return $"build settings wait for each other: {string.Join(", ", circle)}; declare them in a package that reads none of the others";
     }
 
-    /// <summary>The module that <c>tazel fetch</c> has left out and that would declare <paramref name="setting"/>; null for any other.</summary>
-    private string? LeftOutModuleOf(string setting) =>
-        BuildSettingsRegistry.PackageOf(setting).Repository is { } repository && _leftOut?.Has(repository) == true ? repository : null;
-
-    /// <summary>The path of the package of <paramref name="module"/> that would declare <paramref name="setting"/>; null for another module's.</summary>
-    private static string? PackageOf(string setting, LoadedModule module)
+    /// <summary>Whether <paramref name="setting"/>, which a file of <paramref name="from"/> read, may still be declared by a package that has not run.</summary>
+    private bool MayCome(string setting, PackageId from)
     {
-        var (repository, package) = BuildSettingsRegistry.PackageOf(setting);
-        return repository == module.Repository ? package : null;
+        var (repository, path) = BuildSettingsRegistry.PackageOf(setting);
+        var id = new PackageId(repository, path);
+        if (repository is not null && _notLoaded.ContainsKey(repository))
+        {
+            return true;
+        }
+
+        var root = repository == from.Repository
+            ? repository is null ? Main.Root : External[repository].Root
+            : repository is not null && _loaded.Contains(repository) ? External[repository].Root : null;
+        return root is not null && id != from && !Packages.Contains(id) && ModuleFiles.PackageAt(root, path) is not null;
     }
 
     private static string SettingsCacheKey(BuildSettingsRegistry registry) =>
@@ -906,9 +929,7 @@ internal sealed class Workspace
         return new BuildFileRun(package, scope, settings, OldNames.In(code), WaitsFor());
 
         // Also when the file caught the error and went on without the setting: it would declare something else with it.
-        string? WaitsFor() => settings.Missing.FirstOrDefault(setting => LeftOutModuleOf(setting) is not null ||
-            (PackageOf(setting, module) is { } other && other != package.Path &&
-                !Packages.Contains(new PackageId(module.Repository, other)) && ModuleFiles.PackageAt(module.Root, other) is not null));
+        string? WaitsFor() => settings.Missing.FirstOrDefault(setting => MayCome(setting, new PackageId(module.Repository, package.Path)));
     }
 
     private void AddPackage(LoadedModule module, (string Path, string File) package, DeclarationScope scope, bool oldNames)

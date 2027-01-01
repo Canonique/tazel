@@ -6,8 +6,9 @@
 
 ## Unreleased
 
-- `tazel fetch` with targets reads build settings of dependencies, as a build does. A module of a registry whose setting is read is
-  fetched for that.
+- **A `BUILD.csx` reads build settings of every module it may name, whichever loads first.** It failed when a dependency read a setting
+  of its own dependency, and `tazel fetch` with targets failed for a setting of any dependency. A module of a registry whose setting is
+  read is fetched for that.
 - **A `BUILD.csx` reads build settings of other packages whichever file runs first.** It failed with `E0500` when the other package had
   not run yet, which changed from run to run. Packages that read settings of each other are an error that names both.
 - **`PublicKey` and `DecryptionKey` of a remote cache take several keys**, so a key can be replaced without losing what the last one

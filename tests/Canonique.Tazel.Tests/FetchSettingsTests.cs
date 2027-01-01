@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Canonique.Tazel.Archive;
 using Xunit;
@@ -33,17 +34,37 @@ public sealed class FetchSettingsTests : IDisposable
         return output;
     }
 
-    [Fact]
-    public async Task ASettingOfALocalModuleIsRead()
+    // Packs the module in the directory `name` into deps/ of `user`, which depends on it.
+    private void Depend(string user, string name)
     {
-        _module.Write("dep/MODULE.csx", TemporaryModule.ModuleFile).Write("dep/BUILD.csx", Using + "Setting.Bool(\"x\", true);\n");
-        var archive = Path.Combine(_module.Root, "app", "deps", "dep.tazel.tar.xz");
+        var archive = Path.Combine(_module.Root, user, "deps", name + ".tazel.tar.xz");
         Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
-        ModuleArchive.Write(Path.Combine(_module.Root, "dep"), "com.example.dep-0.1.0", archive, ["MODULE.csx", "BUILD.csx"]);
-        _module.Write("app/MODULE.csx", TemporaryModule.ModuleFile +
-                $"\ndependencies = Dependencies.Define(LocalModule.From(new() {{ Name = \"dep\", Include = \"deps/dep.tazel.tar.xz\", Sha256 = \"{Packaging.Sha256Sums.Sha256(archive)}\" }}));")
-            .Write("app/BUILD.csx", Using + "if (Build.Get<bool>(\"@dep//:x\")) { CC.StaticLibrary(\"on\", new()); }\n");
-        Assert.Contains("for 1 target", await FetchAsync(0, "//:on"), StringComparison.Ordinal);
+        var root = Path.Combine(_module.Root, name);
+        ModuleArchive.Write(root, $"com.example.{name}-0.1.0", archive,
+            [.. Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(root, file).Replace('\\', '/'))]);
+        _module.Write(user + "/MODULE.csx", TemporaryModule.ModuleFile +
+            $"\ndependencies = Dependencies.Define(LocalModule.From(new() {{ Name = \"{name}\", Include = \"deps/{name}.tazel.tar.xz\", Sha256 = \"{Packaging.Sha256Sums.Sha256(archive)}\" }}));");
+    }
+
+    [Fact]
+    public async Task SettingsOfLocalModulesAreReadInABuildToo()
+    {
+        // low comes after mid, whose file reads a setting of it; and a package of it is left out of //....
+        _module.Write("low/MODULE.csx", TemporaryModule.ModuleFile).Write("low/.tazelignore", "extra\n")
+            .Write("low/BUILD.csx", Using + "Setting.Int(\"x\", 2);\n")
+            .Write("low/extra/BUILD.csx", Using + "Setting.Int(\"y\", 40);\n")
+            .Write("mid/BUILD.csx", Using + "Setting.Int(\"x\", Build.Get<int>(\"@low//:x\") + Build.Get<int>(\"@low//extra:y\"));\n");
+        Depend("mid", "low");
+        Depend("app", "mid");
+        _module.Write("app/BUILD.csx", Using + "CC.StaticLibrary($\"app_{Build.Get<int>(\"@mid//:x\")}\", new());\n");
+
+        var (status, output) = await _module.TazelAsync("app", "query", "//...");
+        Assert.True(status == 0, output);
+        Assert.Contains("//:app_42", output, StringComparison.Ordinal);
+        Assert.Contains("for 1 target", await FetchAsync(0, "//:app_42"), StringComparison.Ordinal);
+
+        _module.Write("app/BUILD.csx", Using + "_ = Build.Get<int>(\"@low//none:x\");\n");
+        Assert.Contains("'@low//none:x' (@low//none:x) is not a declared build setting", await FetchAsync(1, "//..."), StringComparison.Ordinal);
     }
 
     [Fact]
