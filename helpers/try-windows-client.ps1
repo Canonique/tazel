@@ -20,30 +20,30 @@ using Canonique.Tazel.Dsl.Build.Prelude;
 CC.StaticLibrary("hello", new() { Sources = ["hello.c"] });
 '@
 
-function Assert-Equal($expected, $actual, $what) {
-    if ("$expected" -ne "$actual") { throw "${what}: expected '$expected', got '$actual'" }
+function Assert-Equal($Expected, $Actual, $What) {
+    if ("$Expected" -ne "$Actual") { throw "${What}: expected '$Expected', got '$Actual'" }
 }
 
-function Measure-Median($program) {
-    $times = foreach ($run in 1..15) { (Measure-Command { & $program query //... | Out-Null }).TotalMilliseconds }
+function Measure-Median($Program) {
+    $times = foreach ($run in 1..15) { (Measure-Command { & $Program query //... | Out-Null }).TotalMilliseconds }
     [math]::Round(($times | Sort-Object)[7], 1)
 }
 
 Push-Location $module
 try {
     & $client version
-    Assert-Equal 0 $LASTEXITCODE 'the status of version'
+    Assert-Equal -Expected 0 -Actual $LASTEXITCODE -What 'the status of version'
     & $client query //... 2>&1 | Out-Host
     $status = & $client dotnet daemon start
     "daemon: $status"
-    Assert-Equal '//:hello' (& $client query //...) 'the output of query'
+    Assert-Equal -Expected '//:hello' -Actual (& $client query //...) -What 'the output of query'
     & $client query '--no-such-option' //... 2>&1 | Out-Null
-    Assert-Equal 2 $LASTEXITCODE 'the status of a wrong option'
+    Assert-Equal -Expected 2 -Actual $LASTEXITCODE -What 'the status of a wrong option'
     & $client query //none:none 2>&1 | Out-Null
-    Assert-Equal 1 $LASTEXITCODE 'the status of a target that is not there'
+    Assert-Equal -Expected 1 -Actual $LASTEXITCODE -What 'the status of a target that is not there'
 
-    $own = Measure-Median $client
-    $dotnet = Measure-Median $net
+    $own = Measure-Median -Program $client
+    $dotnet = Measure-Median -Program $net
     "query //... in the daemon, median of 15: client in C $own ms, .NET client $dotnet ms"
     if ($own -ge $dotnet) { throw 'the client in C is not faster: does it reach the daemon?' }
 }

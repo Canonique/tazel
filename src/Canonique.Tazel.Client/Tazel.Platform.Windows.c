@@ -140,6 +140,34 @@ WatchOutput(LPVOID aIn_pNothing)
 }
 
 /**
+ * @brief Ends this process soon.
+ *
+ * @param[in] aIn_pNothing Not used.
+ * @return Nothing: it ends with the process.
+ */
+static DWORD WINAPI
+EndSoon(LPVOID aIn_pNothing)
+{
+        (void) aIn_pNothing;
+        Sleep(TAZEL_WINDOWS_WATCH_STEP);
+        ExitProcess(TAZEL_PLATFORM_CANCELLED);
+}
+
+/**
+ * @brief Runs a function in a thread of its own.
+ *
+ * @param[in] aIn_pFunction The function.
+ */
+static void
+RunBeside(LPTHREAD_START_ROUTINE aIn_pFunction)
+{
+        HANDLE thread = CreateThread(NULL, 0U, aIn_pFunction, NULL, 0U, NULL);
+
+        if(thread != NULL)
+                (void) CloseHandle(thread);
+}
+
+/**
  * @brief Asks the daemon to cancel the command, and ends this process at the third interrupt.
  *
  * The daemon may hang, and then nothing would answer. It is left alone: it may work for others.
@@ -159,17 +187,14 @@ HandleInterrupt(DWORD aEvent)
         LONG count = InterlockedIncrement(&gsInterrupts);
 
         if(count == 1)
-        {
-                HANDLE watch = CreateThread(NULL, 0U, WatchOutput, NULL, 0U, NULL);
-
-                if(watch != NULL)
-                        (void) CloseHandle(watch);
-        }
+                RunBeside(WatchOutput);
 
         if(count >= TAZEL_WINDOWS_INTERRUPTS)
         {
                 DWORD written = 0U;
 
+                /* Whoever reads it may have stopped too, and then the write below does not return. */
+                RunBeside(EndSoon);
                 (void) WriteFile(GetStdHandle(STD_ERROR_HANDLE),
                                  sStopped,
                                  (DWORD) (sizeof(sStopped) - 1U),
@@ -668,7 +693,6 @@ Tazel_Platform_RunTazel(const char* aIn_pDirectory, char** aIn_ppWords)
 
         const char* const parts[] = { aIn_pDirectory, "\\tazel-net.exe", NULL };
 
-        /* The command line is passed on as it came. */
         (void) aIn_ppWords;
         start.cb = (DWORD) sizeof(start);
 
@@ -678,13 +702,24 @@ Tazel_Platform_RunTazel(const char* aIn_pDirectory, char** aIn_ppWords)
                 return (1);
         }
 
+        /* The command line is passed on as it came. CreateProcessW may write into it. */
+        const wchar_t* pGiven = GetCommandLineW();
+
+        size_t   size  = (wcslen(pGiven) + 1U) * sizeof(*pGiven);
+        wchar_t* pLine = malloc(size);
+
+        if(pLine == NULL)
+                return (1);
+
+        memcpy(pLine, pGiven, size);
+
         HANDLE job = MakeJob();
 
         /* Before it starts: from then on Ctrl+C is for it, and this process waits for its end. */
         (void) SetConsoleCtrlHandler(IgnoreInterrupt, TRUE);
 
         if(!CreateProcessW(sProgram,
-                           GetCommandLineW(),
+                           pLine,
                            NULL,
                            NULL,
                            TRUE,

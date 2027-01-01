@@ -97,7 +97,8 @@ jobs:
           RID: ${{ inputs.rid }}
         run: |
           ./helpers/publish-windows.ps1 -Rid $env:RID -Output "artifacts/$env:TAG-$env:RID"
-          7z a -tzip "artifacts/$env:TAG-$env:RID.zip" "./artifacts/$env:TAG-$env:RID" | Out-Null
+          Set-Location artifacts
+          7z a -tzip "$env:TAG-$env:RID.zip" "$env:TAG-$env:RID" | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
