@@ -1,4 +1,4 @@
-<!-- translation-of: project-files.md sha256:648c00a7184c8d10b9603b7b780696485983569ad07f645287823b872c833e83 -->
+<!-- translation-of: project-files.md sha256:2f8bbcb47f2dc5ec735277d88fa8b872366fbc2f8fd2dfec89ea84488b49b915 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -57,8 +57,12 @@ toolchains = Toolchains.Define("//toolchains:clang");
   ([Empaquetage](packaging_fr-FR.md)) : des identifiants de la liste sans égard à la casse, joints par `AND` et `OR`, une
   exception après `WITH`, des parenthèses autour d'un groupe et `+` pour une version ou une version ultérieure, par exemple
   `MIT OR Apache-2.0` ou `GPL-2.0-or-later WITH Classpath-exception-2.0`. Une licence à vous est `LicenseRef-<name>`. Un
-  identifiant mal écrit est refusé avec les plus proches de la liste, un identifiant obsolète avec ce qui le remplace (`GPL-2.0`
-  devient `GPL-2.0-only` ou `GPL-2.0-or-later`), comme `error[E0509]`.
+  identifiant obsolète est refusé avec ce qui le remplace (`GPL-2.0` devient `GPL-2.0-only` ou `GPL-2.0-or-later`), comme
+  `error[E0509]`. Une licence qui n'est pas dans la liste peut aussi être nommée ; `tazel push` dit alors quels identifiants de la
+  liste sont proches, et demande `LicenseFile`.
+- `LicenseFile` est le fichier de la licence dans le module, pour une licence qui n'est pas dans la liste. `Homepage` et
+  `GitRepository` sont des adresses `https`. Ce qu'il faut à un module pour être publié est dans
+  [Publier un module](commands_fr-FR.md#publier-un-module) ; rien de cela n'est nécessaire pour le construire.
 - La `Version` d'une dépendance (`Module.From`) est une version ou un intervalle NuGet, lu comme NuGet le lit : `1.2.0` veut dire
   1.2.0 ou plus, `[1.2.0]` exactement 1.2.0, `[1.2.0, 2.0.0)` un intervalle, `1.*` les versions 1.x et `1.2.*` les 1.2.x. Le
   solveur Z3 choisit, parmi les versions que toutes les demandes permettent, la plus haute de chaque module dans l'ordre

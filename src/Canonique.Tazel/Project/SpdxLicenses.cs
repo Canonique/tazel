@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Linq;
 using Canonique.Tazel.Packaging.Spdx;
 
 namespace Canonique.Tazel.Project;
@@ -38,10 +39,10 @@ internal static class SpdxLicenses
 
     /// <summary>
     /// Checks a license expression: its form (<c>AND</c>, <c>OR</c>, <c>WITH</c>, parentheses, <c>+</c>), that every
-    /// license and exception is on the list and that none is deprecated.
+    /// license and exception is on the list, unless <paramref name="allowUnlisted"/>, and that none is deprecated.
     /// </summary>
     /// <exception cref="LicenseException">The expression cannot stand; the message says why and what to write.</exception>
-    public static void Check(string expression, string shown)
+    public static void Check(string expression, string shown, bool allowUnlisted = false)
     {
         ArgumentNullException.ThrowIfNull(expression);
         if (string.IsNullOrWhiteSpace(expression))
@@ -57,11 +58,15 @@ internal static class SpdxLicenses
         }
 
         var list = SpdxLicenseList.Current;
-        foreach (var problem in list.Check(parsed))
+        foreach (var problem in list.Check(parsed).Where(problem => !allowUnlisted || problem.Kind is not (SpdxProblemKind.UnknownLicense or SpdxProblemKind.UnknownException)))
         {
             throw new LicenseException($"{shown}: {Describe(problem, list.Version)}");
         }
     }
+
+    /// <summary>Whether <paramref name="expression"/> is made of licenses and exceptions of the list alone.</summary>
+    public static bool IsListed(string expression) =>
+        SpdxExpressionParser.TryParse(expression, out var parsed, out _) && SpdxLicenseList.Current.Check(parsed).Count == 0;
 
     private static string Describe(SpdxProblem problem, string version)
     {

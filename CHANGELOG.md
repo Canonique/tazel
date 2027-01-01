@@ -6,6 +6,12 @@
 
 ## Unreleased
 
+- **`tazel push` puts a module into a registry that is a directory.** It checks what `MODULE.csx` says, the lockfile and that
+  every file is committed, builds and tests the unpacked archive in release, and writes the archive, a CycloneDX SBOM and the
+  manifest. `--dry-run`, `--noverify` and `--allow-dirty` are its options.
+- `Module.Define` takes `LicenseFile`, `Homepage` and `GitRepository`. A `License` that is not on the SPDX License List no longer
+  stops a module from loading; `tazel push` warns when there is no `LicenseFile`.
+- `tazel package` refuses compiled files, and files that Git has in no commit: `--allow-dirty` was taken and did nothing.
 - **Registry authentication (`tazel login --registry` / `tazel logout --registry`) and priority-based default registry.**
   - Tokens are stored in the OS keyring (Linux libsecret / `secret-tool`, macOS Keychain `Security.framework`, Windows Credential Manager) keyed by registry name and canonical mirror set so address changes never reuse old tokens.
   - `TAZEL_REGISTRY_<NAME>_TOKEN` always takes precedence over the keyring; headless environments without a keyring refuse to write plaintext files and name the environment variable instead; directory registries report that no token is needed; credential keys in `tazel_registries.txt` are rejected.

@@ -26,8 +26,17 @@ public sealed class ModuleDefinition
     /// <summary>Who wrote it.</summary>
     public IReadOnlyList<string> Authors { get; init; } = [];
 
-    /// <summary>The SPDX expression of its license.</summary>
+    /// <summary>The SPDX expression of its license (recommended for SPDX License List licenses).</summary>
     public string? License { get; init; }
+
+    /// <summary>Relative path to the license file inside the module archive (recommended for non-SPDX licenses).</summary>
+    public string? LicenseFile { get; init; }
+
+    /// <summary>Optional HTTPS homepage URL of the module.</summary>
+    public string? Homepage { get; init; }
+
+    /// <summary>Optional HTTPS Git repository URL of the module (without embedded credentials).</summary>
+    public string? GitRepository { get; init; }
 
     /// <summary>Its README; default: README.md.</summary>
     public string Readme { get; init; } = "README.md";

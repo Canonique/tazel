@@ -24,7 +24,7 @@ internal static class CommandLine
 {
     /// <summary>The commands, as <c>tazel help</c> lists them.</summary>
     public static IReadOnlyList<string> Commands { get; } =
-        ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "mod", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "custom", "exec",
+        ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "mod", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "push", "custom", "exec",
             "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "settings", "options", "custom-cmds", "envs", "tool", "ignore", "registries", "toolchain", "ferme", "plugin", "login", "logout", "doc", "machine-readable"];
 
     private static readonly string[] Building = ["build", "run", "test", "coverage", "dist", "cquery", "aquery", "ide"];
@@ -54,10 +54,10 @@ internal static class CommandLine
         new("check-reproducible", OptionKind.Flag, null, "dist"),
         new("sign", OptionKind.Value, null, "dist"),
         new("remote", OptionKind.Flag, null, "cache"),
-        new("dry-run", OptionKind.Flag, null, "clean", "trash"),
+        new("dry-run", OptionKind.Flag, null, "clean", "trash", "push"),
         new("allow-programs", OptionKind.Flag, null, "plugin"),
         new("api", OptionKind.Value, null, "login", "logout", "plugin"),
-        new("registry", OptionKind.Value, null, "login", "logout"),
+        new("registry", OptionKind.Value, null, "login", "logout", "push"),
         new("reason", OptionKind.Value, null, "plugin"),
         new("manifest", OptionKind.Value, null, "plugin"),
         new("sbom", OptionKind.Value, null, "plugin"),
@@ -70,7 +70,8 @@ internal static class CommandLine
         new("scopes", OptionKind.Value, null, "ferme"),
         new("force", OptionKind.Flag, null, "new", "init"),
         new("list", OptionKind.Flag, null, "package"),
-        new("allow-dirty", OptionKind.Flag, null, "package"),
+        new("allow-dirty", OptionKind.Flag, null, "package", "push"),
+        new("noverify", OptionKind.Flag, null, "push"),
         new("verbose", OptionKind.Flag, null, "version"),
         new("message-format", OptionKind.Value, ["rich-stdio", "script-friendly-stdio", "jsonl", "xml"]),
         new("message-language", OptionKind.Value, ["auto", "en-us", "fr-fr", "pt-br", "de-de", "ko-kr", "zu-za", "en-au", "ru-ru"]),

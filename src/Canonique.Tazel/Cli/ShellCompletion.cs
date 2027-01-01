@@ -118,6 +118,7 @@ internal static class ShellCompletion
         ("trace", "Print the last build's critical path and export its timeline"),
         ("dist", "Build reproducible release archives and SBOMs"),
         ("package", "Create a module archive"),
+        ("push", "Put the module into a registry"),
         ("custom", "Run a custom command from tazel_custom.txt"),
         ("exec", "Run a command through the platform shell"),
         ("cache", "Manage remote cache keys and validate or repair caches"),

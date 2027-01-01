@@ -259,11 +259,28 @@ internal static class Help
               --sign=<key-file>             Sign each archive with a Tazel signing key (.sig)
             """),
         ["package"] = new("tazel package: writes the archive of the module.", """
-            tazel package
+            tazel package [--list] [--allow-dirty] [--output-dir <dir>]
 
             Writes .tazel/package/$group.$module-$version.tazel.tar.xz and its .sha256sums. The archive is the same
             bytes for the same files: sorted, owned by no one, dated at the epoch. Files starting with a dot, the
-            directories of other modules and what ModuleArchive's Exclude names are left out.
+            directories of other modules and what ModuleArchive's Exclude names are left out. A file that Git has in no
+            commit is an error unless --allow-dirty is given, and so is a compiled one: an archive holds sources.
+            """),
+        ["push"] = new("tazel push: puts the module into a registry.", """
+            tazel push [--registry <name>] [--allow-dirty] [--noverify] [--dry-run]
+
+            Puts the module into a registry that is a directory. Without --registry it is the one whose Groups have the
+            group of the module, else the one with the highest Priority. A version that is there already never changes.
+
+            Before anything is written it checks, in this order:
+              1. what MODULE.csx says: Push = true, Description, Authors, License or LicenseFile, Readme, no LocalModule
+              2. that LOCK.sqlite3 is there and fits MODULE.csx
+              3. that every file of the archive is in a commit, in a Git repository
+              4. that the archive builds and its tests pass in release, unpacked into an empty directory
+
+            --allow-dirty   push files that are in no commit; the SBOM then names no revision
+            --noverify      leave out step 4, for a CI that has just done it
+            --dry-run       do everything but write into the registry
             """),
         ["custom"] = new("tazel custom <name> [arguments]: runs a command of tazel_custom.txt.", """
             tazel custom <name> [arguments]
