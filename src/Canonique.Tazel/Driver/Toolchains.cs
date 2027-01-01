@@ -45,8 +45,11 @@ internal static class Host
             : [""];
         return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .SelectMany(directory => extensions.Prepend("").Select(extension => Path.Combine(directory, name + extension)))
-            .FirstOrDefault(candidate => File.Exists(candidate) && (IsWindows || IsExecutable(candidate)));
+            .FirstOrDefault(candidate => IsProgram(candidate));
     }
+
+    /// <summary>Whether <paramref name="file"/> is there and may be started.</summary>
+    internal static bool IsProgram(string file) => File.Exists(file) && (IsWindows || IsExecutable(file));
 
     private static bool IsExecutable(string file) =>
         !OperatingSystem.IsWindows() && (File.GetUnixFileMode(file) & UnixFileMode.UserExecute) != UnixFileMode.None;

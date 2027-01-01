@@ -99,28 +99,29 @@ internal static class Tools
         // Without the version at the end of a name such as g++-15.
         var name = Path.GetFileName(compiler).TrimEnd("0123456789.".ToCharArray()).TrimEnd('-');
         var platform = name[..(name.LastIndexOf('-') + 1)];
-        // Directories given with -B come first.
-        return DirectoriesOf(command).SelectMany(directory => names.Select(linker => Path.Combine(action.Full(directory), linker)))
-            .FirstOrDefault(File.Exists)
+        // What -B gives comes first.
+        // A place that is no directory is how the path begins, as in -B/opt/bin/x-.
+        return PlacesOf(command).Select(action.Full).SelectMany(place => names.Select(linker => Directory.Exists(place) ? Path.Combine(place, linker) : place + linker))
+            .FirstOrDefault(Host.IsProgram)
             ?? names.Select(linker => platform + linker).Concat(names).Select(which).FirstOrDefault(found => found is not null);
     }
 
-    // Written as -Bdirectory or as -B directory, in the order they are searched.
-    private static IEnumerable<string> DirectoriesOf(IReadOnlyList<string> command)
+    // What -B gives, written as -Bplace or as -B place, in the order it is searched.
+    private static IEnumerable<string> PlacesOf(IReadOnlyList<string> command)
     {
-        for (var at = 0; at < command.Count; at++)
+        var next = false;
+        foreach (var part in command)
         {
-            if (command[at] == "-B")
+            if (next)
             {
-                if (++at < command.Count)
-                {
-                    yield return command[at];
-                }
+                yield return part;
             }
-            else if (command[at].StartsWith("-B", StringComparison.Ordinal))
+            else if (part.Length > 2 && part.StartsWith("-B", StringComparison.Ordinal))
             {
-                yield return command[at][2..];
+                yield return part[2..];
             }
+
+            next = !next && part == "-B";
         }
     }
 

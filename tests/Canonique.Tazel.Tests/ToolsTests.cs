@@ -127,6 +127,15 @@ public sealed class ToolsTests : IDisposable
         // From where the compiler runs, and the first directory that has one.
         Assert.Equal(Path.Combine(other, "ld"), LinkerOf(cross, "-Bnowhere", "-B", Path.GetRelativePath("/", other)));
         Assert.Equal(crossLinker, LinkerOf(cross, "-Bstatic"));
+        Assert.Equal(crossLinker, LinkerOf(cross, "-B"));
+        // How its path begins, when that is no directory.
+        File.Copy(linker, Path.Combine(other, "x-ld"));
+        Assert.Equal(Path.Combine(other, "x-ld"), LinkerOf(cross, "-B" + Path.Combine(other, "x-")));
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(Path.Combine(other, "ld"), UnixFileMode.UserRead);
+            Assert.Equal(crossLinker, LinkerOf(cross, "-B" + other));
+        }
     }
 
     [Fact]
