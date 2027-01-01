@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.tazel.net/registry-index.json",
+  "$comment": "SPDX-License-Identifier: 0BSD",
   "title": "Index of a package in a Tazel registry",
   "description": "The index.json of a module or plugin, at <registry>/<group>/<name>/index.json: the versions there are.",
   "type": "object",
