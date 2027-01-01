@@ -1,4 +1,4 @@
-<!-- translation-of: remote-cache.md sha256:b515caaf054460cb606c5ef5d75df3135dd3463c6ae0d5cf6ce95d29fd1964aa -->
+<!-- translation-of: remote-cache.md sha256:1b362f5634a159efbe46119f606ccdb7a0b41e031f3c7639d1820526ff11ae53 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -64,7 +64,8 @@ Remote = Remote.From("rediss://cache.example.com:6380", new() {
 ## Ce qui est partagé
 
 La clé d'une action est le SHA-256 de ce qui décide de ses sorties sur n'importe quelle machine : la plateforme où Tazel
-s'exécute, la ligne de commande, l'empreinte du programme lancé, son environnement sans `HOME`, `TMPDIR`, `TMP` ni `TEMP`, et
+s'exécute, la ligne de commande, la version des programmes qui les font (compilateur, archiveur et éditeur de liens, par leur
+fichier et `--version`), son environnement sans `HOME`, `TMPDIR`, `TMP` ni `TEMP`, et
 le chemin et l'empreinte de chaque entrée déclarée. Le répertoire où se trouve le module n'en fait pas partie : les commandes
 de Tazel nomment les fichiers par rapport au module, et deux copies de travail partagent donc leurs résultats.
 

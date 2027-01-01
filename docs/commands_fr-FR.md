@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:8d6947df925fda8f3d3e1aa06fabf74124dab95375aab8618f0696fb37360f20 -->
+<!-- translation-of: commands.md sha256:e5b8c37d416cf38d1e595c24c69d5a4f8ca7c07284103b697e3b0ff8941f17d2 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -273,6 +273,12 @@ répertoire temporaire, `HOME`, les variables des SDK de macOS et de Windows, et
 `.tazel/state.sqlite3` ; elle n'est relancée que si le contenu de sa ligne de commande, de son environnement, d'une entrée ou d'une
 sortie a changé. Les en-têtes qu'une compilation a lus viennent de son fichier de dépendances.
 
+Les programmes comptent aussi : le compilateur, l'archiveur, et l'éditeur de liens qu'un compilateur lance. Une autre version sous
+le même chemin, telle qu'un gestionnaire de paquets l'installe, fait compiler et lier de nouveau. Un programme se distingue d'une
+autre version de lui-même par son fichier et par ce qu'il répond à `--version` ; la même version installée de nouveau ne change donc
+rien. Un programme qui charge une autre construction d'une bibliothèque sous la même version n'est pas remarqué ; `tazel clean` aide
+alors.
+
 Les sorties vont dans `.tazel/out/<platform>-<mode>/<fingerprint>/`. L'empreinte est formée de 16 chiffres hexadécimaux du SHA-256 de
 ce qui, sur la ligne de commande, change les sorties : la plateforme, le mode, la couverture, les fonctionnalités activées et
 désactivées, et les listes d'options (`--compiler-options` et les autres). `--jobs`, `--keep-going`, `--recompile` et `--nocache` ne la
@@ -293,7 +299,7 @@ d'une autre que par l'édition de liens ou l'archive qui le déclare.
 
 Entre les commandes, Tazel garde les actions du module sous forme d'un graphe Cadre Celeste dans `.tazel/graph/graph.sqlite3`. Une
 action y dépend de sa ligne de commande, de son répertoire et de son environnement, des actions qu'elle lit, et de chaque fichier
-qu'elle a lu (ses entrées et les en-têtes que nomme son fichier de dépendances) ou écrit. Un fichier est vérifié par sa marque, et lu
+qu'elle a lu (ses entrées et les en-têtes que nomme son fichier de dépendances) ou écrit, ainsi que des programmes qui ont fait ses sorties. Un fichier est vérifié par sa marque, et lu
 seulement quand la marque a bougé : la taille et la date de modification partout et, sous Linux et Windows, aussi la date de changement
 et l'identité (périphérique et inode, volume et index du fichier), si bien que `cp -p`, `touch -r` ou un fichier remplacé par un autre
 sont remarqués aussi. Un fichier modifié dans les deux secondes précédant sa vérification est lu la fois suivante, quoi que dise sa
