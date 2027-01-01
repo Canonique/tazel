@@ -63,7 +63,8 @@ internal static class IniParser
             var number = index + 1;
             var line = rawLines[index];
             var start = FirstNonWhitespace(line);
-            if (start == line.Length || line[start] == '#')
+            // A ';' begins a comment only as the first character of a line; elsewhere it belongs to the value.
+            if (start == line.Length || line[start] is '#' or ';')
             {
                 continue;
             }
@@ -204,7 +205,7 @@ internal static class IniParser
 
         foreach (var ch in key)
         {
-            if (char.IsControl(ch) || char.IsWhiteSpace(ch) || ch is '[' or ']' or '=' or '#')
+            if (char.IsControl(ch) || char.IsWhiteSpace(ch) || ch is '[' or ']' or '=' or '#' or ';')
             {
                 throw new IniException(
                     fileName,
@@ -212,7 +213,7 @@ internal static class IniParser
                     column,
                     key.Length,
                     $"invalid key '{key}'",
-                    "keys cannot contain whitespace, control characters, [, ], =, or #");
+                    "keys cannot contain whitespace, control characters, [, ], =, #, or ;");
             }
         }
     }

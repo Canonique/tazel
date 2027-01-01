@@ -92,7 +92,7 @@ internal static partial class DaemonStart
             Note(told, "");
             var end = config.IdleMinutes > 0 ? $"ends after {config.IdleMinutes} idle minutes" : "goes on until it is ended";
             say($"a daemon now runs in the background, makes the next commands faster and {end}; " +
-                "'tazel options update start-daemon false --user --create' keeps it from starting");
+                "'tazel settings edit Daemon --properties=AutoStart=False --user' keeps it from starting");
         }
 
         return true;

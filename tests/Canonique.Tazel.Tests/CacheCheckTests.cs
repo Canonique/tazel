@@ -61,7 +61,7 @@ public sealed class CacheCheckTests
     [Fact]
     public void TheCommandLineTakesValidateAndRepairWithRemote()
     {
-        Assert.Equal(new CacheCheckCommand(new OutputOptions(Output.When.Auto, Output.When.Auto, false, Output.MessageFormat.RichStdio), false, true),
+        Assert.Equal(new CacheCheckCommand(new OutputOptions(null, null, false, Output.MessageFormat.RichStdio), false, true),
             CommandLine.Parse(["cache", "validate", "--remote"]) with { DotnetSettings = [] });
         Assert.True(Assert.IsType<CacheCheckCommand>(CommandLine.Parse(["cache", "repair"])).Repair);
         Assert.Throws<CommandLineException>(() => CommandLine.Parse(["cache", "keygen", "--remote"]));

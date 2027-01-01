@@ -69,6 +69,7 @@ internal static class CommandMakers
             ? new MigrateCommand(output)
             : throw new CommandLineException("tazel limited-time takes one word, C#: tazel limited-time C#"),
         ["dotnet"] = MakeDaemon,
+        ["settings"] = MakeSettings,
         ["options"] = MakeOptions,
         ["tool"] = MakeTool,
         ["ignore"] = MakeIgnore,
@@ -143,15 +144,20 @@ internal static class CommandMakers
 
     private static readonly string[] FermeActions = ["serve", "worker", "token create", "token list", "token revoke"];
 
-    private static FermeCommand MakeFerme(ScannedCommand scanned, OutputOptions output)
+    private static Command MakeFerme(ScannedCommand scanned, OutputOptions output)
     {
+        if (scanned.Positional is ["settings", ..])
+        {
+            return MakeFermeSettings(scanned, output);
+        }
+
         var named = scanned.Positional is ["token", "create" or "revoke", _];
         var written = string.Join(' ', named ? scanned.Positional.Take(2) : scanned.Positional);
         if (!FermeActions.Contains(written, StringComparer.Ordinal))
         {
-            var near = written.Length > 0 ? Suggestions.Nearest(written, FermeActions) : null;
+            var near = written.Length > 0 ? Suggestions.Nearest(written, [.. FermeActions, "settings"]) : null;
             throw new CommandLineException(
-                $"tazel ferme takes serve, worker, token create <name>, token list, token revoke <name>{(near is null ? "" : $"; did you mean {near}?")}");
+                $"tazel ferme takes serve, worker, token create <name>, token list, token revoke <name>, or settings validate|what-is|get|edit|delete{(near is null ? "" : $"; did you mean {near}?")}");
         }
 
         if (written.StartsWith("token ", StringComparison.Ordinal) && !named && written != "token list")
@@ -179,7 +185,42 @@ internal static class CommandMakers
             settings["name"] = scanned.Positional[2];
         }
 
-        return new FermeCommand(output, written.Replace(' ', '-'), scanned.Last("options-file"), settings);
+        return new FermeCommand(output, written.Replace(' ', '-'), settings);
+    }
+
+    private static FermeSettingsCommand MakeFermeSettings(ScannedCommand scanned, OutputOptions output)
+    {
+        var rest = scanned.Positional.Skip(1).ToList();
+        var properties = scanned.All("properties").ToList();
+
+        foreach (var opt in FermeOptionsFile.Server.Names.Union(FermeOptionsFile.Worker.Names, StringComparer.Ordinal).Append("scopes").Append("options-file"))
+        {
+            if (opt != "properties" && scanned.Has(opt))
+            {
+                throw new CommandLineException($"--{opt} is not an option of tazel ferme settings");
+            }
+        }
+
+        if (properties.Count > 0 && rest is not ["edit", ..])
+        {
+            throw new CommandLineException("--properties is an option of tazel ferme settings edit");
+        }
+
+        return rest switch
+        {
+            ["validate"] => new FermeSettingsCommand(output, "validate", null, []),
+            ["validate", var file] => new FermeSettingsCommand(output, "validate", file, []),
+            ["what-is", var target] => new FermeSettingsCommand(output, "what-is", target, []),
+            ["get"] => new FermeSettingsCommand(output, "get", null, []),
+            ["get", var target] => new FermeSettingsCommand(output, "get", target, []),
+            ["edit", var section] when properties.Count > 0 => new FermeSettingsCommand(output, "edit", section, properties),
+            ["edit", _] => throw new CommandLineException("tazel ferme settings edit requires --properties=Key=Value,..."),
+            ["delete", var target] => new FermeSettingsCommand(output, "delete", target, []),
+            _ => throw new CommandLineException(
+                "tazel ferme settings takes validate [<file>], what-is <section|key>, get [<section|key>], edit <section> --properties=..., or delete <section|key>" +
+                (rest.Count > 0 && Suggestions.Nearest(rest[0], ["validate", "what-is", "get", "edit", "delete"]) is { } near
+                    ? $"; did you mean {near}?" : "")),
+        };
     }
 
     private static TrashCommand MakeTrash(ScannedCommand scanned, OutputOptions output)
@@ -588,6 +629,39 @@ internal static class CommandMakers
             0 => null,
             1 => given[0].Item2,
             _ => throw new CommandLineException($"--{given[0].Item1} and --{given[1].Item1} name two layers; give one"),
+        };
+    }
+
+    private static Command MakeSettings(ScannedCommand scanned, OutputOptions output)
+    {
+        var positional = scanned.Positional;
+        var scope = Scope(scanned);
+        var properties = scanned.All("properties").ToList();
+        if (properties.Count > 0 && positional is not ["edit", ..])
+        {
+            throw new CommandLineException("--properties is an option of tazel settings edit");
+        }
+
+        return positional switch
+        {
+            ["validate"] => new SettingsCommand(output, "validate", null, [], scope),
+            ["validate", var file] when scope is null => new SettingsCommand(output, "validate", file, [], null),
+            ["validate", _] => throw new CommandLineException("tazel settings validate takes either a file path or a layer flag (--user/--project/--local), not both"),
+            ["what-is", var target] when scope is null => new SettingsCommand(output, "what-is", target, [], null),
+            ["what-is", _] => throw new CommandLineException("tazel settings what-is reads no file, so it takes no layer"),
+            ["get"] => new SettingsCommand(output, "get", null, [], scope),
+            ["get", var target] => new SettingsCommand(output, "get", target, [], scope),
+            ["edit", var section] when properties.Count > 0 => scope == Dsl.Configuration.LayerKind.Local
+                ? throw new CommandLineException("tazel settings edit writes ./tazel_settings.txt without a flag; --local is for reading")
+                : new SettingsCommand(output, "edit", section, properties, scope),
+            ["edit", _] => throw new CommandLineException("tazel settings edit requires --properties=Key=Value,..."),
+            ["delete", var target] => scope == Dsl.Configuration.LayerKind.Local
+                ? throw new CommandLineException("tazel settings delete writes ./tazel_settings.txt without a flag; --local is for reading")
+                : new SettingsCommand(output, "delete", target, [], scope),
+            _ => throw new CommandLineException(
+                "tazel settings takes validate [<file>], what-is <section|key>, get [<section|key>], edit <section> --properties=..., or delete <section|key>" +
+                (positional.Count > 0 && Suggestions.Nearest(positional[0], ["validate", "what-is", "get", "edit", "delete"]) is { } near
+                    ? $"; did you mean {near}?" : "")),
         };
     }
 

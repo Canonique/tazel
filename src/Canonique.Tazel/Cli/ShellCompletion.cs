@@ -128,6 +128,7 @@ internal static class ShellCompletion
         ("shell-completion", "Print a shell completion script"),
         ("dotnet", "Inspect .NET runtime settings and terms"),
         ("limited-time", "Temporary migration helper"),
+        ("settings", "Inspect, validate, or edit tazel_settings.txt"),
         ("options", "Inspect or update tazel_options.txt"),
         ("custom-cmds", "Validate tazel_custom.txt"),
         ("envs", "Validate tazel_envs.txt"),
@@ -351,6 +352,10 @@ internal static class ShellCompletion
                             words="$words start restart terminate kill"
                         fi
                         ;;
+                    settings)
+                        words="$words --user --project --local --properties"
+                        if [[ -z "$subcmd" ]]; then words="$words validate what-is get edit delete"; fi
+                        ;;
                     options)
                         words="$words --user --project --local --create"
                         if [[ -z "$subcmd" ]]; then words="$words validate get what-is update"; fi
@@ -370,7 +375,7 @@ internal static class ShellCompletion
                         if [[ -z "$subcmd" ]]; then words="$words list which doctor fetch"; elif [[ "$subcmd" == "which" ]]; then words="$words --platform --mode"; fi
                         ;;
                     ferme)
-                        words="$words --directory --options-file"
+                        words="$words --directory"
                         if [[ -z "$subcmd" ]]; then words="$words serve worker token"; elif [[ "$subcmd" == "serve" ]]; then words="$words --listen --certificate --certificate-key --anonymous --instance --max-size --max-blob-size --execution"; elif [[ "$subcmd" == "worker" ]]; then words="$words --server --token-file --instance --name --slots --microvm-memory --microvm-cpus --properties --max-size --min-free"; else words="$words create list revoke --scopes"; fi
                         ;;
                     plugin)
@@ -483,6 +488,9 @@ internal static class ShellCompletion
         sb.AppendLine("                dotnet)");
         sb.AppendLine("                    _arguments $global_opts '1:action:(get what-is daemon)' '2:subaction:(start restart terminate kill)'");
         sb.AppendLine("                    ;;");
+        sb.AppendLine("                settings)");
+        sb.AppendLine("                    _arguments $global_opts '1:action:(validate what-is get edit delete)' '--user' '--project' '--local' '--properties[Properties to edit]:properties:'");
+        sb.AppendLine("                    ;;");
         sb.AppendLine("                options)");
         sb.AppendLine("                    _arguments $global_opts '1:action:(validate get what-is update)' '--user' '--project' '--local' '--create'");
         sb.AppendLine("                    ;;");
@@ -502,7 +510,7 @@ internal static class ShellCompletion
         sb.AppendLine("                    _arguments $global_opts '1:action:(trust untrust trusted push yank unyank)' '--allow-programs[Let its steps run programs]' '2:archive:_files'");
         sb.AppendLine("                    ;;");
         sb.AppendLine("                ferme)");
-        sb.AppendLine("                    _arguments $global_opts '1:action:(serve worker token)' '2:token action:(create list revoke)' '3:name:' '--listen[Address to listen at]:address:' '--certificate[Certificate, PEM]:file:_files' '--certificate-key[Its key, PEM]:file:_files' '--directory[Directory of the store]:directory:_directories' '--anonymous[Scopes without a token]:scopes:(none cache-read cache-read,cache-write)' '--instance[Instance name]:name:' '--max-size[Size of the store]:size:' '--max-blob-size[Largest file]:size:' '--execution[Have actions run]:execution:(true false)' '--server[Address of the Ferme]:address:' '--token-file[File with the token]:file:_files' '--name[Name of the worker]:name:' '--slots[Actions at once]:count:' '--microvm-memory[MiB of an action]:MiB:' '--microvm-cpus[Processors of an action]:count:' '--properties[What the worker offers besides]:name=value:' '--min-free[Space left on the disk]:size:' '--scopes[Scopes of the token]:scopes:(cache-read cache-write cache-read,cache-write execute worker)' '--options-file[Settings file]:file:_files'");
+        sb.AppendLine("                    _arguments $global_opts '1:action:(serve worker token)' '2:token action:(create list revoke)' '3:name:' '--listen[Address to listen at]:address:' '--certificate[Certificate, PEM]:file:_files' '--certificate-key[Its key, PEM]:file:_files' '--directory[Directory of the store]:directory:_directories' '--anonymous[Scopes without a token]:scopes:(none cache-read cache-read,cache-write)' '--instance[Instance name]:name:' '--max-size[Size of the store]:size:' '--max-blob-size[Largest file]:size:' '--execution[Have actions run]:execution:(true false)' '--server[Address of the Ferme]:address:' '--token-file[File with the token]:file:_files' '--name[Name of the worker]:name:' '--slots[Actions at once]:count:' '--microvm-memory[MiB of an action]:MiB:' '--microvm-cpus[Processors of an action]:count:' '--properties[What the worker offers besides]:name=value:' '--min-free[Space left on the disk]:size:' '--scopes[Scopes of the token]:scopes:(cache-read cache-write cache-read,cache-write execute worker)'");
         sb.AppendLine("                    ;;");
         sb.AppendLine("                toolchain)");
         sb.AppendLine("                    _arguments $global_opts '1:action:(list which doctor fetch)' '--platform[Target platform]:platform:' '--mode[Build mode]:mode:(debug release)'");

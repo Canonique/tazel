@@ -66,11 +66,12 @@
     <TazelClientHost>$(TazelClientHost)-$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</TazelClientHost>
     <TazelClientCompiler Condition="'$(TazelClientCompiler)' == '' and '$(RuntimeIdentifier)' == '$(TazelClientHost)'">cc</TazelClientCompiler>
     <TazelClientSources>../Canonique.Tazel.Client/Tazel.Client.c ../Canonique.Tazel.Client/Tazel.Sha256.c</TazelClientSources>
+    <TazelClientWarnings>-Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wdouble-promotion -Wformat=2 -Wformat-security -Wformat-nonliteral -Wstrict-prototypes -Wold-style-definition -Wmissing-prototypes -Wmissing-declarations -Wredundant-decls -Wnested-externs -Wcast-qual -Wcast-align -Wwrite-strings -Wpointer-arith -Wundef -Wbad-function-cast -Wstrict-overflow=5 -Wswitch-default -Wswitch-enum -Wunreachable-code -Wnull-dereference -Wvla -Wfloat-equal -Wfloat-conversion -Winit-self -Wmissing-include-dirs -Warray-bounds -Wimplicit-fallthrough -Wuninitialized -Wdate-time -Wdisabled-optimization -Wpacked -Wunused -Wunused-macros -Wcast-function-type -Wdeprecated-declarations -Wenum-conversion -Wint-conversion -Wincompatible-pointer-types -Wimplicit-function-declaration -Wimplicit-int -Woverlength-strings -Wpointer-sign -Wunused-const-variable</TazelClientWarnings>
   </PropertyGroup>
   <Target Name="PublishClient" AfterTargets="Publish" Condition="'$(TazelClient)' == 'true'">
-    <Error Condition="'$(TazelClientCompiler)' == ''" Text="The client of Tazel needs a C compiler for $(RuntimeIdentifier), such as -p:TazelClientCompiler=&quot;zig cc -target aarch64-linux-musl -static&quot;; -p:TazelClient=false publishes without the client." />
+    <Error Condition="'$(TazelClientCompiler)' == ''" Text="The client of Tazel needs a C compiler for $(RuntimeIdentifier), such as -p:TazelClientCompiler=&quot;clang --target=aarch64-linux-musl -fuse-ld=lld -static&quot;; -p:TazelClient=false publishes without the client." />
     <Move SourceFiles="$(PublishDir)tazel" DestinationFiles="$(PublishDir)tazel-net" />
-    <Exec Command="$(TazelClientCompiler) -std=c11 -pedantic-errors -O2 -o &quot;$(PublishDir)tazel&quot; $(TazelClientSources)" />
+    <Exec Command="$(TazelClientCompiler) -std=c11 -pedantic-errors $(TazelClientWarnings) -O2 -o &quot;$(PublishDir)tazel&quot; $(TazelClientSources)" />
   </Target>
   <ItemGroup>
     <InternalsVisibleTo Include="Canonique.Tazel.Tests" />

@@ -97,6 +97,9 @@ public sealed record TazelOptions
     /// Read only from the user's own <c>tazel_options.txt</c>.
     /// </summary>
     public bool StartDaemon { get; init; } = true;
+
+    /// <summary><c>[Customize]</c> of <c>tazel_settings.txt</c>: how Tazel prints when the command line does not say.</summary>
+    internal Settings.CustomizeSettings Customize { get; init; } = new();
 }
 
 /// <summary>The options that hold in a directory, with the layer each came from and the layers read.</summary>
@@ -367,8 +370,83 @@ public static class TazelOptionsFile
             origins["sandboxing-with-microvm"] = sandbox;
         }
 
-        return new LayeredOptions(merged with { DotnetSettings = settings, LocalResources = resources }, sandbox?.File, origins, layers);
+        var result = new LayeredOptions(merged with { DotnetSettings = settings, LocalResources = resources }, sandbox?.File, origins, layers);
+        return OverlaySettings(directory, result);
     }
+
+    private static LayeredOptions OverlaySettings(string directory, LayeredOptions legacy)
+    {
+        Settings.LayeredSettings ini;
+        try
+        {
+            ini = Settings.TazelSettingsFile.Layered(directory);
+        }
+        catch (Settings.TazelSettingsException error)
+        {
+            throw new TazelOptionsException(error.Message, error);
+        }
+
+        if (ini.Layers.Count == 0)
+        {
+            return legacy;
+        }
+
+        var s = ini.Settings;
+        var merged = legacy.Options with { Customize = s.Customize };
+        var origins = new Dictionary<string, Configuration.Layer>(legacy.Origins, StringComparer.Ordinal);
+        foreach (var (setting, option, copy) in Overlaid)
+        {
+            if (ini.Origins.TryGetValue(setting, out var layer) && !Outranks(legacy.Origins, option, layer))
+            {
+                merged = copy(merged, s);
+                origins[option] = layer;
+            }
+        }
+
+        // Whoever asks for the sandbox gets it, whatever the other files say.
+        var sandboxFile = legacy.SandboxFile;
+        if (s.SandboxEnabled)
+        {
+            merged = merged with { SandboxingWithMicroVM = true };
+            sandboxFile ??= ini.SandboxFile;
+            origins["sandboxing-with-microvm"] = ini.Origins["Sandbox.Enabled"];
+        }
+
+        // On a name given twice the last wins.
+        var resources = s.LocalResources.ToLookup(
+            one => Outranks(legacy.Origins, "local-resources", ini.Origins[$"Compilation.LocalResources.{one.Key}"]), one => one.Value);
+        return new LayeredOptions(
+            merged with
+            {
+                DotnetSettings = [.. merged.DotnetSettings, .. s.DotnetSettings.Values],
+                LocalResources = [.. resources[true], .. merged.LocalResources, .. resources[false]],
+            },
+            sandboxFile,
+            origins,
+            [.. legacy.Layers.Concat(ini.Layers).OrderBy(layer => layer.Kind).ThenBy(layer => layer.Depth)]);
+    }
+
+    // The settings of tazel_settings.txt, the options of tazel_options.txt they replace, and how to take one over.
+    private static readonly (string Setting, string Option, Func<TazelOptions, Settings.TazelSettings, TazelOptions> Copy)[] Overlaid =
+    [
+        ("Sandbox.Network", "microvm-network", (o, s) => o with { MicroVMNetwork = s.SandboxNetwork }),
+        ("Compilation.Platform", "platform", (o, s) => o with { Platform = s.Platform }),
+        ("Compilation.SourceDigests", "source-digests", (o, s) => o with { SourceDigests = s.SourceDigests }),
+        ("Compilation.WorkingSet", "working-set", (o, s) => o with { WorkingSet = s.WorkingSet }),
+        ("Compilation.WorkingSetStrict", "working-set-strict", (o, s) => o with { WorkingSetStrict = s.WorkingSetStrict }),
+        ("Customize.MessageLanguage", "message-language", (o, s) => o with { MessageLanguage = s.Customize.MessageLanguage }),
+        ("Trash.MaxAge", "trash-max-age", (o, s) => o with { TrashMaxAgeDays = s.TrashMaxAgeDays }),
+        ("Trash.MaxSize", "trash-max-size", (o, s) => o with
+        {
+            TrashMaxSizeMiB = (int)Math.Clamp((s.TrashMaxSizeBytes + (1L << 20) - 1) >> 20, 0, MaxTrashSizeMiB),
+        }),
+        ("Daemon.AutoStart", "start-daemon", (o, s) => o with { StartDaemon = s.Daemon.AutoStart }),
+    ];
+
+    // Whether the file that decided an option is of a higher layer: a project's old file still wins over the user's new one.
+    // In one place the new file wins.
+    private static bool Outranks(IReadOnlyDictionary<string, Configuration.Layer> origins, string option, Configuration.Layer other) =>
+        origins.TryGetValue(option, out var layer) && layer.Outranks(other);
 
     private static string ReadText(string file)
     {

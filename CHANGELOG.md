@@ -10,13 +10,28 @@
   - Tokens are stored in the OS keyring (Linux libsecret / `secret-tool`, macOS Keychain `Security.framework`, Windows Credential Manager) keyed by registry name and canonical mirror set so address changes never reuse old tokens.
   - `TAZEL_REGISTRY_<NAME>_TOKEN` always takes precedence over the keyring; headless environments without a keyring refuse to write plaintext files and name the environment variable instead; directory registries report that no token is needed; credential keys in `tazel_registries.txt` are rejected.
   - Default `--registry` selects the enabled registry with the highest `Priority > 0` (never `Priority=0` or `Enabled=False`), and `Groups` ownership takes priority for group-targeted operations.
+- **`tazel_settings.txt`, `ferme_settings.txt`, `tazel settings`, and `tazel ferme settings`.**
+  - Introduces INI-based `tazel_settings.txt` replacing `tazel_options.txt` and `tazel_envs.txt`, with `[Sandbox]`, `[Compilation]`, `[Compilation.LocalResources]`, `[Customize]`, and user-only `[DotNET]`, `[Daemon]`, `[Trash]`, and `[SetShellOutputs*]` sections plus `[SetEnvironment]` (Tazel script values for `GetEnvironment.From(...)`, not OS/shell environment variables).
+  - Pre-reads `[DotNET]` from `$TAZEL_HOME/User/tazel_settings.txt` in the native C11 client (`Tazel.Client.c`) before CLR startup so `GCHeapHardLimit` and GC/ThreadPool limits apply cleanly.
+  - Introduces unified `ferme_settings.txt` (`[Ferme]`, `[Ferme.TLS]`, `[Ferme.Anonymous]`, `[Ferme.Storage]`, `[Worker]`, `[Worker.MicroVM]`, `[Worker.Storage]`, `[Worker.Properties]`) with repeated `Listen=` and combined serve+internal-worker mode, which stops and says why when its worker cannot run.
+  - Adds `tazel settings` and `tazel ferme settings` `validate|what-is|get|edit|delete` commands (keeping legacy `tazel options`/`tazel envs` readable until 1.0.0).
+  - No other file takes the place of either. `tazel ferme --options-file` does nothing but warn, and is removed in 1.0.0.
+  - `;` begins a comment at the start of a line, and after a value belongs to it; `#` begins one after a value too.
+  - `[Customize]` says how Tazel prints when the command line does not: `Color`, `Progress` and `Quiet` as the options of those names,
+    and `Verbose` as that of `tazel version`.
+  - An old file and a new one count in one order: a project's `tazel_options.txt` or `tazel_envs.txt`
+    wins over the user's `tazel_settings.txt`.
+  - A size without a suffix is in bytes, as `TAZEL_DAEMON_MAX_HEAP` was. `trash-max-size` was in MiB: `10240` becomes `MaxSize=10240M`,
+    and less than `1M` is refused.
+- **The daemon answers its own user only.** It refuses a command from a process of another user, and its directory is open to its
+  user only, on Windows too.
 - **`tazel mod`, `tazel plugin`, and simplified `.tazelignore` / `tazel ignore`.**
   - `tazel modules` is renamed to `tazel mod` and `tazel plugins` is renamed to `tazel plugin`; the old names keep working with a deprecation warning until Tazel 1.0.0.
   - `.tazelignore` drops `include:`, `import:`, and `pragma:` directives (and `$TAZEL_HOME/Include/Ignore/`), failing with a clear diagnostic when present; gitignore rules plus `regex:` and `!regex:` stay.
   - `tazel ignore` verbs are aligned to `validate [<file>]`, `why <path>`, `new --from=<path>`, `add <pattern>`, and `delete <pattern>` (`create-from` and `del` warn until Tazel 1.0.0).
 - **Unified registry protocol (`Canonique.Tazel.Portal.RegistryProtocol`).** Replaces the separate `ModulesProtocol` and
   `PluginsProtocol` NuGet packages with a single contract targeting `https://registry.tazel.net` and
-  `https://schemas.canonique.co/...`. Every `index.json` and `manifest.json` now carries `"kind": "module" | "plugin"`,
+  the schemas `https://schemas.tazel.net/registry-index.json` and `registry-manifest.json`, which `schemas/` holds. Every `index.json` and `manifest.json` now carries `"kind": "module" | "plugin"`,
   manifests support both `license` and `licenseFile` under the SPDX recommendation policy, and HTTP redirects are disabled
   on registry clients so bearer tokens are never forwarded across origins.
 - **`tazel_registries.txt` now uses `Canonique.Tazel.INI`, `portal-registry`, `Mirror`/`MirrorList`, `Doc`, case-sensitive `True`/`False`, and `tazel registries`.**

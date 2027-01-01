@@ -20,10 +20,10 @@ internal sealed record ModuleInfo(string Group, string Name, NuGetVersion Versio
 
 /// <summary>A module whose MODULE.csx ran: the main one, or a dependency by the name its labels use.</summary>
 internal sealed class LoadedModule(
-    string root, string? repository, ModuleGlobals globals, ModuleInfo info, Dsl.Envs.ModuleEnvironment? environment)
+    string root, string? repository, ModuleGlobals globals, ModuleInfo info, Dsl.Environment.IEnvironmentValues? environment)
 {
-    /// <summary>The values of its <c>tazel_envs.txt</c>, or null when it has none.</summary>
-    public Dsl.Envs.ModuleEnvironment? Environment { get; } = environment;
+    /// <summary>The values of its <c>tazel_settings.txt</c> (<c>[SetEnvironment]</c>) or <c>tazel_envs.txt</c>, or null when it has none.</summary>
+    public Dsl.Environment.IEnvironmentValues? Environment { get; } = environment;
 
     public string Root { get; } = root;
 
@@ -312,18 +312,52 @@ internal sealed class Workspace
         };
     }
 
-    /// <summary>The values of the module's tazel_envs.txt, or null when it has none.</summary>
-    private static Dsl.Envs.ModuleEnvironment? EnvironmentOf(string root, string? repository, Platform? target)
+    /// <summary>The values of the module's <c>tazel_settings.txt</c> (<c>[SetEnvironment]</c>) and/or <c>tazel_envs.txt</c>, or null when it has neither.</summary>
+    private static Dsl.Environment.IEnvironmentValues? EnvironmentOf(string root, string? repository, Platform? target)
     {
-        var shown = repository is null ? Dsl.Envs.TazelEnvsFile.FileName : $"@{repository}//{Dsl.Envs.TazelEnvsFile.FileName}";
+        var inherit = repository is null;
+        Dsl.Settings.SettingsEnvironment? settingsEnv;
         try
         {
-            return Dsl.Envs.ModuleEnvironment.Load(root, shown, target, inherit: repository is null);
+            settingsEnv = Dsl.Settings.SettingsEnvironment.Load(root, inherit);
+        }
+        catch (Dsl.Settings.TazelSettingsException error)
+        {
+            throw new ProjectException(error.Message, error);
+        }
+
+        var shown = repository is null ? Dsl.Envs.TazelEnvsFile.FileName : $"@{repository}//{Dsl.Envs.TazelEnvsFile.FileName}";
+        Dsl.Envs.ModuleEnvironment? legacyEnv;
+        try
+        {
+            legacyEnv = Dsl.Envs.ModuleEnvironment.Load(root, shown, target, inherit);
         }
         catch (Dsl.Custom.CustomCommandsException error)
         {
             throw new ProjectException(error.Message, error);
         }
+
+        return (settingsEnv, legacyEnv) switch
+        {
+            (not null, null) => settingsEnv,
+            (null, not null) => legacyEnv,
+            (not null, not null) => new LayeredEnvironmentValues(settingsEnv, legacyEnv),
+            _ => null,
+        };
+    }
+
+    // The values of tazel_settings.txt and of tazel_envs.txt together. The file of the higher layer wins, so a project's old
+    // file wins over the user's new one; in one directory the new file wins.
+    internal sealed class LayeredEnvironmentValues(
+        Dsl.Settings.SettingsEnvironment settings,
+        Dsl.Envs.ModuleEnvironment old) : Dsl.Environment.IEnvironmentValues
+    {
+        public Dsl.Settings.SettingsEnvironment Settings => settings;
+
+        public string? Get(string name) =>
+            old.LayerOf(name) is { } layer && settings.LayerOf(name) is { } other && layer.Outranks(other)
+                ? old.Get(name)
+                : settings.Get(name) ?? old.Get(name);
     }
 
     /// <summary>The version of a module, once its name, group, version and Tazel compatibility are checked.</summary>

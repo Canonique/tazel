@@ -1,4 +1,4 @@
-<!-- translation-of: ferme.md sha256:5442c214f7f255034418be2b96786584bc3f333691b6fe3948dc7222f679f317 -->
+<!-- translation-of: ferme.md sha256:9ca96890c82f6a357e9ac8983f1202fe162ac868e70c2076a3d807b9519361d4 -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
 
@@ -31,8 +31,36 @@ ASP.NET Core 10 ; le reste de Tazel n'en a pas besoin. Il s'arrête avec Ctrl+C,
 
 ## Réglages
 
-Les réglages se trouvent dans `$TAZEL_HOME/User/ferme_options.txt`, ou dans le fichier que nomme `--options-file`. Le fichier
-s'écrit comme `tazel_options.txt`, et chaque réglage est aussi une option de la ligne de commande, qui l'emporte :
+Les réglages unifiés se trouvent dans `$TAZEL_HOME/User/ferme_settings.txt` (syntaxe INI, remplaçant les anciens `ferme_options.txt` et `ferme_worker_options.txt`). Aucun autre fichier ne le remplace : un second Ferme sur une machine a son propre `TAZEL_HOME`. Ils se gèrent avec `tazel ferme settings validate|what-is|get|edit|delete` :
+
+```ini
+[Ferme]
+Listen=grpcs://0.0.0.0:8980
+Instance=team-a
+Execution=True
+
+[Ferme.TLS]
+Certificate=ferme.pem
+CertificateKey=ferme.key
+
+[Ferme.Anonymous]
+CacheRead=True
+CacheWrite=False
+
+[Ferme.Storage]
+Directory=/srv/ferme
+MaxSize=200G
+
+[Worker]
+# Omit Ferme and TokenFile when combined with [Ferme] to start an internal worker automatically.
+Slots=Auto
+
+[Worker.MicroVM]
+Memory=2048M
+CPUs=1
+```
+
+Les anciens fichiers `ferme_options.txt` et `ferme_worker_options.txt` restent lisibles jusqu'à Tazel 1.0.0. Chaque réglage est aussi une option de la ligne de commande, qui l'emporte :
 
 ```text
 # The Ferme de Compilation of this machine.
@@ -67,7 +95,7 @@ anonymous: cache-read;
   l'[exécution](#workers). Un jeton qui n'a que `cache-write` peut stocker et demander ce qui manque, mais ne lit aucun fichier
   ni aucun résultat. `tazel ferme token create <name>` en affiche un nouveau ; la Ferme n'en garde que le SHA-256.
   `tazel ferme token list` montre les noms, les portées et les dates, et `tazel ferme token revoke <name>` en révoque un
-  aussitôt, pendant que le serveur tourne. Ces commandes prennent `--directory` et `--options-file`, comme `serve`.
+  aussitôt, pendant que le serveur tourne. Ces commandes prennent `--directory`, comme `serve`.
 - **`grpcs://`** est du TLS. Utilisez-le partout où d'autres partagent le réseau.
 - **`grpc+unix://`** est un socket que seul votre propre utilisateur peut ouvrir.
 - **`grpc://`** n'a pas de TLS ; les clients n'y envoient donc pas de jeton, et `anonymous` doit dire ce que chacun sur ce

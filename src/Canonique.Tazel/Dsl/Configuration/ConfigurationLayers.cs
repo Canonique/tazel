@@ -37,6 +37,12 @@ public sealed record Layer(LayerKind Kind, string File)
         LayerKind.Project => "this machine's for the project",
         _ => "the current directory's",
     };
+
+    // Of the directories above, the nearer one is higher, and its path the longer one.
+    internal int Depth => Kind == LayerKind.Parent ? Path.GetDirectoryName(File)?.Length ?? 0 : 0;
+
+    // Whether this layer is higher than another; two files of one directory are of the same layer.
+    internal bool Outranks(Layer other) => (Kind, Depth).CompareTo((other.Kind, other.Depth)) > 0;
 }
 
 /// <summary>
