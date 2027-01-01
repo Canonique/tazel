@@ -12,6 +12,7 @@ using Canonique.Tazel.Dsl.Build.Prelude;
 using Canonique.Tazel.Dsl.Common;
 using Canonique.Tazel.Dsl.Registries;
 using Canonique.Tazel.Dsl.Settings;
+using Canonique.Tazel.Label;
 using Canonique.Tazel.Lock;
 
 namespace Canonique.Tazel.Project;
@@ -117,19 +118,21 @@ internal sealed partial class AffectedTargets
         }
 
         // A toolchain, a platform or a build setting can be read from everywhere.
-        foreach (var label in _workspace.Toolchains.Keys.Concat(_workspace.Definitions.Keys).DistinctBy(label => label.Package))
+        var packages = _workspace.Toolchains.Keys.Concat(_workspace.Definitions.Keys).Select(label => label.Package)
+            .Concat(_workspace.SettingsRegistry.Declared.Keys.Select(BuildSettingsRegistry.PackageOf).Select(of => new PackageId(of.Repository, of.Package)));
+        foreach (var package in packages.Distinct())
         {
-            var root = label.Package.Repository is { } repository ? _workspace.External.GetValueOrDefault(repository)?.Root : _workspace.Main.Root;
+            var root = package.Repository is { } repository ? _workspace.External.GetValueOrDefault(repository)?.Root : _workspace.Main.Root;
             if (root is null)
             {
                 continue;
             }
 
-            var directory = Path.GetFullPath(Path.Combine(root, label.Package.Path));
+            var directory = Path.GetFullPath(Path.Combine(root, package.Path));
             var file = Path.Combine(directory, ModuleFiles.BuildFile);
             if ((_changes.Changed.Contains(file) ? file : NamedIn(file, directory) ?? NamedIn(file, root)) is { } path)
             {
-                return $"{FileSets.ToRoot(path, _changes.Top)} changed, and {label.Package} has what other packages read";
+                return $"{FileSets.ToRoot(path, _changes.Top)} changed, and {package} has what other packages read";
             }
         }
 

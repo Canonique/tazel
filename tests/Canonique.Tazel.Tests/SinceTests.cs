@@ -26,7 +26,7 @@ public sealed class SinceTests : IDisposable
         _module.Write("README.md", "A module. Its header is core.h.");
         _module.Write("core/BUILD.csx", """
             using Canonique.Tazel.Dsl.Build.Prelude;
-            CC.StaticLibrary("core", new() { Sources = ["core.c"], Headers = ["core.h"] });
+            CC.StaticLibrary("core", new() { Sources = ["core.c"], Headers = ["core.h"], Visibility = Visibility.Public });
             CC.StaticLibrary("extra", new() { Sources = ["extra.c"], CompilerOptions = ["-include", "../config/forced.h"] });
             """);
         _module.Write("core/core.c", "#include \"core.h\"\n");
@@ -43,7 +43,7 @@ public sealed class SinceTests : IDisposable
         _module.Write("app/sub/part.c", "int part;\n");
         _module.Write("lone/BUILD.csx", """
             using Canonique.Tazel.Dsl.Build.Prelude;
-            CC.StaticLibrary("lone", new() { Sources = ["lone.c"], IncludeDirectories = ["../include"] });
+            CC.StaticLibrary("lone", new() { Sources = ["lone.c"], CompilerOptions = ["-Iinclude"] });
             """);
         // Nobody lists the headers: a build finds them by compiling.
         _module.Write("lone/lone.c", "#  include /* here */ \"hidden.h\"\n");
@@ -150,6 +150,15 @@ public sealed class SinceTests : IDisposable
         Assert.Equal(0, status);
         Assert.Contains("config/BUILD.csx changed", output, StringComparison.Ordinal);
         Assert.Contains("so all 4 targets count as affected", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EveryPlatformIsAskedByItself()
+    {
+        _module.Write("core/extra.c", "int other;\n");
+        var (status, output) = await _module.TazelAsync(_module.Root, "build", "//core:core", "--platform=linux-amd64,linux-aarch64", "--since=main");
+        Assert.True(status == 0, output);
+        Assert.Equal(2, output.Split("0 of 1 targets can be affected").Length - 1);
     }
 
     [Fact]
