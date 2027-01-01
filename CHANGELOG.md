@@ -7,6 +7,8 @@
 ## Unreleased
 
 - The linker of a directory given as `-B directory`, or as one that is not absolute, is the one that links again when it changed.
+- **A `BUILD.csx` reads build settings of other packages whichever file runs first.** It failed with `E0500` when the other package had
+  not run yet, which changed from run to run. Packages that read settings of each other are an error that names both.
 - **`PublicKey` and `DecryptionKey` of a remote cache take several keys**, so a key can be replaced without losing what the last one
   signed or sealed. One key is written as before. A sealed result names the pair it is for, and those of an older Tazel are not taken.
 - A client that leaves before the daemon takes its connection no longer ends the daemon, and neither does a wait that Windows gives up.
