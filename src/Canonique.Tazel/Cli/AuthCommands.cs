@@ -18,10 +18,8 @@ namespace Canonique.Tazel.Cli;
 /// by registry name and canonical mirror set) and Tazel Portal Personal Access Tokens (<c>--api</c>).
 /// Reads tokens from a masked Spectre.Console prompt (<c>*</c> per character) or piped stdin, never CLI arguments.
 /// </summary>
-internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = null, string? workingDirectory = null)
+internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = null, string workingDirectory = ".")
 {
-    private string ActiveDirectory => workingDirectory ?? Directory.GetCurrentDirectory();
-
     /// <summary>Runs <c>tazel login</c>.</summary>
     public int Login(LoginCommand command)
     {
@@ -34,7 +32,7 @@ internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = n
         RegistryEntry entry;
         try
         {
-            entry = TazelRegistriesFile.Load(ActiveDirectory).ResolveTarget(command.RegistryName);
+            entry = TazelRegistriesFile.Load(workingDirectory).ResolveTarget(command.RegistryName);
         }
         catch (ProjectException error)
         {
@@ -48,7 +46,7 @@ internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = n
             return 0;
         }
 
-        var token = ReadRegistryToken(entry.Name);
+        var token = ReadToken($"Token for registry '{Markup.Escape(entry.Name)}':", _ => ValidationResult.Success());
         if (string.IsNullOrWhiteSpace(token))
         {
             reporter.Error(ErrorCodes.CommandLine, "no token provided on standard input");
@@ -94,7 +92,7 @@ internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = n
         RegistryEntry entry;
         try
         {
-            entry = TazelRegistriesFile.Load(ActiveDirectory).ResolveTarget(command.RegistryName);
+            entry = TazelRegistriesFile.Load(workingDirectory).ResolveTarget(command.RegistryName);
         }
         catch (ProjectException error)
         {
@@ -139,7 +137,7 @@ internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = n
 
     private int LoginPortalApi(Uri api)
     {
-        var token = ReadPortalToken();
+        var token = ReadToken("Personal Access Token:", CheckPortalToken);
         if (token is null)
         {
             reporter.Error(ErrorCodes.CommandLine, "no token provided on standard input");
@@ -174,43 +172,16 @@ internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = n
         return 0;
     }
 
-    private string? ReadPortalToken()
+    // From standard input when it is redirected, else asked for without showing it.
+    private string? ReadToken(string question, Func<string, ValidationResult> check)
     {
-        if (pipedInput is not null)
-        {
-            return pipedInput.ReadLine()?.Trim();
-        }
-
-        if (Console.IsInputRedirected)
-        {
-            return Console.In.ReadLine()?.Trim();
-        }
-
-        var prompt = new TextPrompt<string>("Personal Access Token:")
-            .Secret('*')
-            .Validate(value => PortalToken.TryValidate(value, out var reason)
-                ? ValidationResult.Success()
-                : ValidationResult.Error($"[red]Invalid Tazel PAT:[/] {Markup.Escape(reason)}"));
-        return AnsiConsole.Prompt(prompt).Trim();
+        var piped = pipedInput ?? (Console.IsInputRedirected ? Console.In : null);
+        return piped is not null
+            ? piped.ReadLine()?.Trim()
+            : AnsiConsole.Prompt(new TextPrompt<string>(question).Secret('*').Validate(check)).Trim();
     }
 
-    private string? ReadRegistryToken(string registryName)
-    {
-        if (pipedInput is not null)
-        {
-            return pipedInput.ReadLine()?.Trim();
-        }
-
-        if (Console.IsInputRedirected)
-        {
-            return Console.In.ReadLine()?.Trim();
-        }
-
-        var prompt = new TextPrompt<string>($"Token for registry '{Markup.Escape(registryName)}':")
-            .Secret('*')
-            .Validate(value => !string.IsNullOrWhiteSpace(value)
-                ? ValidationResult.Success()
-                : ValidationResult.Error("[red]Token cannot be empty.[/]"));
-        return AnsiConsole.Prompt(prompt).Trim();
-    }
+    private static ValidationResult CheckPortalToken(string token) => PortalToken.TryValidate(token, out var reason)
+        ? ValidationResult.Success()
+        : ValidationResult.Error($"[red]Invalid Tazel PAT:[/] {Markup.Escape(reason)}");
 }

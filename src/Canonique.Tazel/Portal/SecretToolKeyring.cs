@@ -80,7 +80,8 @@ internal sealed class SecretToolKeyring(string program, TimeSpan patience) : IRe
         Process process;
         try
         {
-            process = Process.Start(start) ?? throw new KeyringUnavailableException("secret-tool did not start");
+            // Null only for a document that a program already running opens.
+            process = Process.Start(start)!;
         }
         catch (System.ComponentModel.Win32Exception error)
         {

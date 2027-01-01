@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -172,6 +173,9 @@ public sealed class RegistryLoginTests : IDisposable
             Enabled=False
             """, Path.Combine(_root, TazelRegistriesFile.FileName)));
         Assert.Null(noDefault.DefaultByPriority());
+        Assert.Contains("; configured registries are only-named", Assert.Throws<ProjectException>(() => noDefault.ResolveTarget("x")).Message, StringComparison.Ordinal);
+        var allOff = new ResolvedRegistries(null, [.. noDefault.Entries.Select(entry => entry with { Enabled = false })]);
+        Assert.Equal("unknown registry 'x'", Assert.Throws<ProjectException>(() => allOff.ResolveTarget("x")).Message);
         Assert.Contains("no default registry", Assert.Throws<ProjectException>(() => noDefault.ResolveTarget(null)).Message, StringComparison.Ordinal);
 
         // Disabled group owner never falls through to another registry.
@@ -218,8 +222,11 @@ public sealed class RegistryLoginTests : IDisposable
         var entryV1 = TazelRegistriesFile.Load(moduleDir).FindByName("ours")!;
         Assert.Equal("secret_tok_123456", RegistryCredentials.ResolveToken(entryV1, Cancel).Token);
 
-        // Environment variable wins over keyring when both are set.
+        // Environment variable wins over keyring when both are set, and signing in says so.
         envToken = "ci_env_token_999";
+        using var sameInput = new StringReader("secret_tok_123456");
+        Assert.Equal(0, new AuthCommands(reporter, sameInput, moduleDir).Login(new LoginCommand(PlainOutput, null)));
+        Assert.Contains("TAZEL_REGISTRY_OURS_TOKEN is set and takes precedence", sw.ToString(), StringComparison.Ordinal);
         Assert.Equal("ci_env_token_999", RegistryCredentials.ResolveToken(entryV1, Cancel).Token);
         envToken = null;
 
@@ -247,6 +254,9 @@ public sealed class RegistryLoginTests : IDisposable
         var (emptyRep, _) = CreateReporter();
         using var emptyInput = new StringReader("   \n");
         Assert.Equal(2, new AuthCommands(emptyRep, emptyInput, moduleDir).Login(new LoginCommand(PlainOutput, null, "ours")));
+
+        using var noInput = new StringReader("");
+        Assert.Equal(2, new AuthCommands(emptyRep, noInput, moduleDir).Login(new LoginCommand(PlainOutput, null, "ours")));
 
         // Logout removes the keyring entry; second logout says not signed in.
         var (outRep, outSw) = CreateReporter();
@@ -335,6 +345,23 @@ public sealed class RegistryLoginTests : IDisposable
             mirrors.CopyAsync("com.example/json/a", Path.Combine(_root, "a"), 1, Cancel));
         Assert.Contains("the keyring is locked", copying.Message, StringComparison.Ordinal);
         Assert.Equal(0, next);
+    }
+
+    // No letter or digit of ASCII is in the name, so there is no name for its variable.
+    [Fact]
+    public async Task ARegistryWithoutAVariableIsSignedInToWithTheKeyringAlone()
+    {
+        var entry = TazelRegistriesFile.Parse("[公司]\nMirror=https://ours.example.test\nPriority=80\n", "tazel_registries.txt")[0];
+        Assert.Null(entry.TokenEnvironmentVariable);
+        Assert.Null(RegistryCredentials.FromEnvironment(entry));
+        Assert.Contains("pass credentials through an environment variable", RegistryCredentials.BuildUnavailableMessage(entry, "none"), StringComparison.Ordinal);
+        var error = Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse("[公司]\nToken=x\n", "tazel_registries.txt"));
+        Assert.Contains("TAZEL_REGISTRY_<NAME>_TOKEN", error.Diagnostic!.Help!, StringComparison.Ordinal);
+
+        using var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var files = new HttpRegistryFiles(entry.Name, entry.Address, handler, _ => (null, "it broke"));
+        var refused = await Assert.ThrowsAsync<ProjectException>(() => files.ReadAsync("a/b/index.json", null, Cancel));
+        Assert.Contains("set the variable of its token", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
