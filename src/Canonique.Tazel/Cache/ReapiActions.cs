@@ -44,8 +44,8 @@ internal sealed record ReapiAction(
 /// (sorted by name), and the outputs with the depfile (sorted), relative to the directory the action runs in, which is
 /// the input root. The input root is the Merkle tree of the declared inputs. The <c>Action</c> holds both digests and the
 /// platform: <c>OSFamily</c> and <c>ISA</c> of the execution platform, and for a program named by an absolute path, a
-/// tool of this host, <c>tazel-host-tool</c> with its SHA-256, so its result is bound to that program as the key of the
-/// HTTP cache is. Every message is written canonically, so the same action gives the same digest on any machine.
+/// tool of this host, <c>tazel-host-tool</c> with what tells its version, and that of the linker it starts, from others
+/// (<see cref="Tools"/>), so its result is bound to them as the key of the HTTP cache is. Every message is written canonically, so the same action gives the same digest on any machine.
 /// </para>
 /// <para>
 /// An action to be run remotely is built from its <see cref="RemoteForm"/>: its command then names the files of a
@@ -122,14 +122,18 @@ internal static partial class ReapiActions
 
         properties["ISA"] = IsaOf(platform.Cpu);
         properties["OSFamily"] = OSFamilyOf(platform.GetOS());
-        if (Path.IsPathFullyQualified(arguments[0]))
+        // In the form of a remote run the programs are inputs, unless it still names one of this host.
+        if (form is null || Path.IsPathFullyQualified(arguments[0]))
         {
-            if (digests.Of(arguments[0]) is not { } tool)
+            if (digests.ToolsOf(action) is not { } tools)
             {
                 return null;
             }
 
-            properties[HostToolProperty] = tool;
+            if (tools.Length > 0)
+            {
+                properties[HostToolProperty] = tools;
+            }
         }
 
         var platformMessage = new Re.Platform();

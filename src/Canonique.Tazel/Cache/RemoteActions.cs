@@ -90,7 +90,7 @@ internal sealed class RemoteActions(
             return ReapiActions.Build(action, digests, Host.Platform)?.ActionDigest;
         }
 
-        var text = new StringBuilder("tazel action 1\n")
+        var text = new StringBuilder("tazel action 2\n")
             .Append(RuntimeInformation.OSDescription.Split(' ')[0]).Append('-').Append(RuntimeInformation.OSArchitecture)
             .Append('\n');
         foreach (var part in action.Command)
@@ -98,8 +98,12 @@ internal sealed class RemoteActions(
             text.Append(part).Append('\0');
         }
 
-        text.Append('\u0001').Append(Path.IsPathFullyQualified(action.Command[0]) ? digests.Of(action.Command[0]) : "")
-            .Append('\u0001');
+        if (digests.ToolsOf(action) is not { } tools)
+        {
+            return null;
+        }
+
+        text.Append('\u0001').Append(tools).Append('\u0001');
         foreach (var (name, value) in action.Environment.Where(entry => !ReapiActions.UserDirectories.Contains(entry.Key))
                      .OrderBy(entry => entry.Key, StringComparer.Ordinal))
         {

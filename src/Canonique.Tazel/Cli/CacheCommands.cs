@@ -171,12 +171,8 @@ internal sealed class CacheChecks(string root)
     private static RecordState Classify(ActionRecord record, out string? reason)
     {
         reason = null;
-        var files = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var file in record.Files)
-        {
-            files[file.Path] = file.Digest;
-        }
-
+        var digests = new Digests();
+        var files = record.ByPath();
         var output = record.Output;
         if (!files.TryGetValue(output, out var recorded))
         {
@@ -184,7 +180,7 @@ internal sealed class CacheChecks(string root)
             return RecordState.Broken;
         }
 
-        var changed = files.Where(entry => DigestOf(entry.Key) != entry.Value).Select(entry => entry.Key).ToList();
+        var changed = files.Values.Where(file => digests.NowOf(file) != file.Digest).Select(file => file.Path).ToList();
         if (changed.Count == 0)
         {
             return RecordState.Valid;
@@ -192,25 +188,13 @@ internal sealed class CacheChecks(string root)
 
         if (changed is [var only] && only == output)
         {
-            reason = DigestOf(output) is null
+            reason = digests.Of(output) is null
                 ? $"{output} is gone while its inputs are as recorded"
-                : $"{output} changed while its inputs are as recorded (it was {recorded[..12]}…)";
+                : $"{output} changed while its inputs are as recorded (it was {recorded.Digest[..12]}…)";
             return RecordState.Broken;
         }
 
         return RecordState.Stale;
-    }
-
-    private static string? DigestOf(string file)
-    {
-        try
-        {
-            return File.Exists(file) ? Digests.Sha256(File.ReadAllBytes(file)) : null;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 
     private static bool IsDigest(string text) => text.Length == 64 && text.All(char.IsAsciiHexDigitLower);
