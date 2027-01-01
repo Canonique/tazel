@@ -3,13 +3,15 @@
 
 /*
  * What differs between the systems. Each has a file of its own: Tazel.Platform.Posix.c for Linux
- * and macOS. All text is UTF-8.
+ * and macOS, and Tazel.Platform.Windows.c. That file also has the function that the system starts,
+ * which calls Tazel_Client_Run. All text is UTF-8.
  */
 
 #pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 
 #include "Tazel.Text.h"
@@ -17,16 +19,28 @@
 /* The room for a path, with the NUL at its end. */
 #define TAZEL_PLATFORM_PATH 4096U
 
-/* The variable with the home directory of the user. */
-#define TAZEL_PLATFORM_HOME "HOME"
+/* The variable with the home directory of the user, and what stands between two directories. */
+#ifdef _WIN32
+#    define TAZEL_PLATFORM_HOME      "USERPROFILE"
+#    define TAZEL_PLATFORM_SEPARATOR "\\"
+#else
+#    define TAZEL_PLATFORM_HOME      "HOME"
+#    define TAZEL_PLATFORM_SEPARATOR "/"
+#endif
 
 /* The exit status of a command that the user stopped. */
 #define TAZEL_PLATFORM_CANCELLED 130
 
-/* A connection to the daemon. */
+/* A connection to the daemon: a socket of the system. */
+#ifdef _WIN32
+typedef uintptr_t Tazel_Platform_tConnection;
+
+#    define TAZEL_PLATFORM_NO_CONNECTION UINTPTR_MAX
+#else
 typedef int Tazel_Platform_tConnection;
 
-#define TAZEL_PLATFORM_NO_CONNECTION (-1)
+#    define TAZEL_PLATFORM_NO_CONNECTION (-1)
+#endif
 
 /* Standard output as the command of the daemon sees it. */
 typedef struct Tazel_Platform_Terminal
@@ -47,11 +61,12 @@ typedef struct Tazel_Platform_FileState
 /**
  * @brief Finds the absolute path of this program, with no symbolic link in it.
  *
- * @param[out] aOut_pPath The path, in a buffer of @c TAZEL_PLATFORM_PATH bytes.
+ * @param[out] aOut_pPath      The path, in a buffer of @c TAZEL_PLATFORM_PATH bytes.
+ * @param[out] aOut_pDirectory Its directory, in a buffer of the same size.
  * @return false when the system does not tell.
  */
 bool
-Tazel_Platform_FindProgram(char* aOut_pPath);
+Tazel_Platform_FindProgram(char* aOut_pPath, char* aOut_pDirectory);
 
 /**
  * @brief Finds the working directory.

@@ -92,7 +92,7 @@ public sealed class NativeClient : IDisposable
             args.AddRange(GccExtraWarnings);
         }
 
-        args.AddRange(["-O2", "-o", outputPath, .. Directory.EnumerateFiles(sources, "*.c").Order(StringComparer.Ordinal)]);
+        args.AddRange(["-O2", "-o", outputPath, .. Directory.EnumerateFiles(sources, "*.c").Where(file => !file.EndsWith(".Windows.c", StringComparison.Ordinal)).Order(StringComparer.Ordinal)]);
         using var compiler = Process.Start(new ProcessStartInfo(compilerPath, args)
         { RedirectStandardError = true, UseShellExecute = false })!;
         var said = compiler.StandardError.ReadToEnd();

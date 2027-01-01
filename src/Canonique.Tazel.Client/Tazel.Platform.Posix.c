@@ -32,6 +32,7 @@
 #    include <mach-o/dyld.h>
 #endif
 
+#include "Tazel.Client.h"
 #include "Tazel.Platform.h"
 
 #define TAZEL_POSIX_BLOCKED_LIMIT 3000
@@ -101,16 +102,22 @@ HandleInterrupt(int aSignal)
 }
 
 bool
-Tazel_Platform_FindProgram(char* aOut_pPath)
+Tazel_Platform_FindProgram(char* aOut_pPath, char* aOut_pDirectory)
 {
 #ifdef __APPLE__
         char     path[ PATH_MAX ];
         uint32_t size = sizeof(path);
 
-        return (_NSGetExecutablePath(path, &size) == 0 && realpath(path, aOut_pPath) != NULL);
+        if(_NSGetExecutablePath(path, &size) != 0 || realpath(path, aOut_pPath) == NULL)
+                return (false);
 #else
-        return (realpath("/proc/self/exe", aOut_pPath) != NULL);
+        if(realpath("/proc/self/exe", aOut_pPath) == NULL)
+                return (false);
 #endif
+
+        (void) memcpy(aOut_pDirectory, aOut_pPath, strlen(aOut_pPath) + 1U);
+        *strrchr(aOut_pDirectory, '/') = '\x00';
+        return (true);
 }
 
 bool
@@ -409,4 +416,17 @@ Tazel_Platform_RunTazel(const char* aIn_pDirectory, char** aIn_ppWords)
         (void) execv(self, aIn_ppWords);
         (void) fprintf(stderr, "tazel: cannot start %s: %s\n", self, strerror(errno));
         return (1);
+}
+
+/**
+ * @brief Runs Tazel.
+ *
+ * @param[in] aCount      The number of words.
+ * @param[in] aIn_ppWords The words, the program's name first.
+ * @return The exit status of the command.
+ */
+int
+main(int aCount, char** aIn_ppWords)
+{
+        return (aCount < 1 ? 1 : Tazel_Client_Run(aIn_ppWords));
 }

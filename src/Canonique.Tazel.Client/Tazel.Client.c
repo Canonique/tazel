@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT */
 
 /*
- * The program that a user starts as `tazel` on Linux and macOS. It hands a command to the daemon
+ * The program that a user starts as `tazel`. It hands a command to the daemon
  * that runs already, and passes on what comes back. Everything else, and whatever the daemon does
  * not take, is for Tazel itself: the .NET program `tazel-net` in the same directory, which then
  * takes the place of this process. The other side is in src/Canonique.Tazel/Daemon:
@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "Tazel.Client.h"
 #include "Tazel.Platform.h"
 #include "Tazel.Settings.h"
 #include "Tazel.Sha256.h"
@@ -142,7 +143,7 @@ FindSocket(const char* aIn_pProgram, const char* aIn_pDaemonDirectory, char* aOu
         if(pBase == NULL)
         {
                 pBase = Tazel_Platform_FindVariable("TAZEL_HOME");
-                pRest = "/Daemon";
+                pRest = TAZEL_PLATFORM_SEPARATOR "Daemon";
         }
 
         if(pBase == NULL && Tazel_Platform_FindDaemonDirectory(own))
@@ -163,7 +164,7 @@ FindSocket(const char* aIn_pProgram, const char* aIn_pDaemonDirectory, char* aOu
                 name[ 2U * index + 1U ] = sDigits[ digest[ index ] & 0x0FU ];
         }
 
-        const char* const parts[] = { pBase, pRest, "/", name, ".sock", NULL };
+        const char* const parts[] = { pBase, pRest, TAZEL_PLATFORM_SEPARATOR, name, ".sock", NULL };
 
         return (Tazel_Text_Join(aOut_pPath, TAZEL_PLATFORM_PATH, parts));
 }
@@ -220,7 +221,7 @@ FindBuild(const char* aIn_pDirectory, char* aOut_pBuild, size_t aSize)
 
         char path[ TAZEL_PLATFORM_PATH ];
 
-        const char* const parts[] = { aIn_pDirectory, "/tazel.dll", NULL };
+        const char* const parts[] = { aIn_pDirectory, TAZEL_PLATFORM_SEPARATOR "tazel.dll", NULL };
 
         if(!Tazel_Text_Join(path, sizeof(path), parts) || !Tazel_Platform_FindState(path, &state))
                 return (false);
@@ -410,15 +411,8 @@ TryDaemon(const char*  aIn_pProgram,
         return (wasRun);
 }
 
-/**
- * @brief Runs Tazel.
- *
- * @param[in] aCount      The number of words.
- * @param[in] aIn_ppWords The words, the program's name first.
- * @return The exit status of the command.
- */
 int
-main(int aCount, char** aIn_ppWords)
+Tazel_Client_Run(char** aIn_ppWords)
 {
         char program[ TAZEL_PLATFORM_PATH ];
         char directory[ TAZEL_PLATFORM_PATH ];
@@ -426,14 +420,11 @@ main(int aCount, char** aIn_ppWords)
 
         int status = 1;
 
-        if(aCount < 1 || !Tazel_Platform_FindProgram(program))
+        if(!Tazel_Platform_FindProgram(program, directory))
         {
                 (void) fputs("tazel: cannot find its own directory\n", stderr);
                 return (1);
         }
-
-        (void) memcpy(directory, program, sizeof(directory));
-        *strrchr(directory, '/') = '\x00';
 
         Tazel_Settings_Read(aIn_ppWords + 1, daemonDirectory);
 
