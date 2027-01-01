@@ -14,7 +14,7 @@ namespace Canonique.Tazel.Portal;
 internal interface IRegistryKeyring
 {
     /// <summary>Reads a stored token for <paramref name="cacheKey"/>, or null when not present.</summary>
-    string? Read(string cacheKey);
+    string? Read(string cacheKey, CancellationToken cancel = default);
 
     /// <summary>Stores <paramref name="token"/> under <paramref name="cacheKey"/>.</summary>
     void Write(string cacheKey, string registryName, string token);
@@ -39,6 +39,9 @@ internal sealed class KeyringUnavailableException : Exception
     public KeyringUnavailableException()
     {
     }
+
+    /// <summary>Whether this session has no keyring at all, so that no token can be in one. Else it is there and did not answer.</summary>
+    public bool NoneHere { get; init; }
 }
 
 /// <summary>
@@ -70,30 +73,36 @@ internal static class RegistryCredentials
 
     /// <summary>
     /// Resolves the bearer token for <paramref name="entry"/>: environment variable first, then system keyring.
-    /// Returns <see langword="null"/> when neither is set or when the keyring is unavailable during read.
+    /// The token is <see langword="null"/> when neither has one. When the keyring did not answer, the problem says why:
+    /// there may be a token then, so a registry that says "not found" has not said that a module is absent.
     /// </summary>
-    public static string? ResolveToken(RegistryEntry entry)
+    public static (string? Token, string? Problem) ResolveToken(RegistryEntry entry, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        if (entry.TokenEnvironmentVariable is { } variable)
+        if (FromEnvironment(entry) is { } given)
         {
-            var envValue = ReadEnv(variable);
-            if (!string.IsNullOrWhiteSpace(envValue))
-            {
-                return envValue.Trim();
-            }
+            return (given, null);
         }
 
         try
         {
-            var stored = ActiveKeyring.Read(entry.CacheKey);
-            return string.IsNullOrWhiteSpace(stored) ? null : stored.Trim();
+            var stored = ActiveKeyring.Read(entry.CacheKey, cancel);
+            return (string.IsNullOrWhiteSpace(stored) ? null : stored.Trim(), null);
         }
-        catch (KeyringUnavailableException)
+        catch (KeyringUnavailableException error)
         {
-            // Headless CI builds with public registries or env-var tokens must not fail when no keyring exists.
-            return null;
+            // CI has no keyring and mostly public registries, which need no token.
+            return (null, error.NoneHere ? null : error.Message);
         }
+    }
+
+    /// <summary>The token that the environment variable of <paramref name="entry"/> gives, or null.</summary>
+    public static string? FromEnvironment(RegistryEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return entry.TokenEnvironmentVariable is { } variable && ReadEnv(variable) is { } value && !string.IsNullOrWhiteSpace(value)
+            ? value.Trim()
+            : null;
     }
 
     /// <summary>
@@ -175,7 +184,7 @@ internal sealed partial class OsRegistryKeyring : IRegistryKeyring
     private const string MacSecurityLibrary = "/System/Library/Frameworks/Security.framework/Security";
     private const string MacCoreFoundationLibrary = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
 
-    public string? Read(string cacheKey)
+    public string? Read(string cacheKey, CancellationToken cancel = default)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -189,10 +198,10 @@ internal sealed partial class OsRegistryKeyring : IRegistryKeyring
 
         if (OperatingSystem.IsLinux())
         {
-            return SecretTool.Read(cacheKey);
+            return SecretTool.Read(cacheKey, cancel);
         }
 
-        throw new KeyringUnavailableException("no system keyring integration is available on this operating system");
+        throw new KeyringUnavailableException("no system keyring integration is available on this operating system") { NoneHere = true };
     }
 
     public void Write(string cacheKey, string registryName, string token)
@@ -215,7 +224,7 @@ internal sealed partial class OsRegistryKeyring : IRegistryKeyring
             return;
         }
 
-        throw new KeyringUnavailableException("no system keyring integration is available on this operating system");
+        throw new KeyringUnavailableException("no system keyring integration is available on this operating system") { NoneHere = true };
     }
 
     public bool Delete(string cacheKey)
@@ -235,7 +244,7 @@ internal sealed partial class OsRegistryKeyring : IRegistryKeyring
             return SecretTool.Delete(cacheKey);
         }
 
-        throw new KeyringUnavailableException("no system keyring integration is available on this operating system");
+        throw new KeyringUnavailableException("no system keyring integration is available on this operating system") { NoneHere = true };
     }
 
     // ------------------------------------------------------------------

@@ -23,6 +23,8 @@ public sealed class RegistryLoginTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("tazel-reglogin-").FullName;
 
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
     public void Dispose()
     {
         if (Directory.Exists(_root))
@@ -36,7 +38,7 @@ public sealed class RegistryLoginTests : IDisposable
         public Dictionary<string, string> Store { get; } = new(StringComparer.Ordinal);
         public bool Unavailable { get; set; }
 
-        public string? Read(string cacheKey)
+        public string? Read(string cacheKey, CancellationToken cancel = default)
         {
             if (Unavailable)
             {
@@ -147,6 +149,12 @@ public sealed class RegistryLoginTests : IDisposable
         // Unclaimed group falls back to highest Priority.
         Assert.Equal("corp", resolved.ResolveTarget(null, "org.other").Name);
 
+        // A registry that is really called "portal" comes before the old name of the Portal's.
+        var named = new ResolvedRegistries(null, TazelRegistriesFile.Parse(
+            "[portal]\nMirror=https://portal.example.test\nPriority=70\n", Path.Combine(_root, TazelRegistriesFile.FileName)));
+        Assert.Equal("portal", named.ResolveTarget("Portal").Name);
+        Assert.Equal("portal-registry", named.ResolveTarget("tazel-portal").Name);
+
         // Explicit name lookup normalizes legacy Portal aliases and rejects unknown/disabled registries.
         Assert.Equal("portal-registry", resolved.ResolveTarget("portal").Name);
         Assert.Equal("portal-registry", resolved.ResolveTarget("tazel-portal").Name);
@@ -208,23 +216,32 @@ public sealed class RegistryLoginTests : IDisposable
         Assert.DoesNotContain("secr", sw.ToString(), StringComparison.Ordinal);
 
         var entryV1 = TazelRegistriesFile.Load(moduleDir).FindByName("ours")!;
-        Assert.Equal("secret_tok_123456", RegistryCredentials.ResolveToken(entryV1));
+        Assert.Equal("secret_tok_123456", RegistryCredentials.ResolveToken(entryV1, Cancel).Token);
 
         // Environment variable wins over keyring when both are set.
         envToken = "ci_env_token_999";
-        Assert.Equal("ci_env_token_999", RegistryCredentials.ResolveToken(entryV1));
+        Assert.Equal("ci_env_token_999", RegistryCredentials.ResolveToken(entryV1, Cancel).Token);
         envToken = null;
 
         // Changing the registry address invalidates the old keyring binding so the old token is never sent to the new address.
         var entryV2 = entryV1 with { Mirrors = [new Uri("https://ours-v2.example.test")] };
         Assert.NotEqual(entryV1.CacheKey, entryV2.CacheKey);
-        Assert.Null(RegistryCredentials.ResolveToken(entryV2));
+        Assert.Null(RegistryCredentials.ResolveToken(entryV2, Cancel).Token);
 
         // Directory registry needs no token on login/logout.
         var (dirRep, dirOut) = CreateReporter();
         Assert.Equal(0, new AuthCommands(dirRep, workingDirectory: moduleDir).Login(new LoginCommand(PlainOutput, null, "localdir")));
         Assert.Contains("needs no token", dirOut.ToString(), StringComparison.Ordinal);
         Assert.Equal(0, new AuthCommands(dirRep, workingDirectory: moduleDir).Logout(new LogoutCommand(PlainOutput, null, "localdir")));
+
+        // The token of Tazel Portal is not kept for another registry, unless that one is named.
+        var (patRep, patOut) = CreateReporter();
+        var pat = PortalToken.Create(new byte[32]);
+        using var patInput = new StringReader(pat + "\n" + pat + "\n");
+        Assert.Equal(2, new AuthCommands(patRep, patInput, moduleDir).Login(new LoginCommand(PlainOutput, null)));
+        Assert.Contains("tazel login --api https://tazel.canoniqueapis.com", patOut.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(pat, patOut.ToString(), StringComparison.Ordinal);
+        Assert.Equal("secret_tok_123456", RegistryCredentials.ResolveToken(entryV1, Cancel).Token);
 
         // Empty token on stdin returns exit 2.
         var (emptyRep, _) = CreateReporter();
@@ -234,14 +251,19 @@ public sealed class RegistryLoginTests : IDisposable
         // Logout removes the keyring entry; second logout says not signed in.
         var (outRep, outSw) = CreateReporter();
         Assert.Equal(0, new AuthCommands(outRep, workingDirectory: moduleDir).Logout(new LogoutCommand(PlainOutput, null, "ours")));
-        Assert.Null(RegistryCredentials.ResolveToken(entryV1));
+        Assert.Null(RegistryCredentials.ResolveToken(entryV1, Cancel).Token);
         Assert.Contains("signed out", outSw.ToString(), StringComparison.Ordinal);
         Assert.Equal(0, new AuthCommands(outRep, workingDirectory: moduleDir).Logout(new LogoutCommand(PlainOutput, null, "ours")));
         Assert.Contains("not signed in", outSw.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("TAZEL_REGISTRY_OURS_TOKEN", outSw.ToString(), StringComparison.Ordinal);
+        envToken = "ci_env_token_999";
+        Assert.Equal(0, new AuthCommands(outRep, workingDirectory: moduleDir).Logout(new LogoutCommand(PlainOutput, null, "ours")));
+        Assert.Contains("TAZEL_REGISTRY_OURS_TOKEN is still set", outSw.ToString(), StringComparison.Ordinal);
+        envToken = null;
 
         // Headless (unavailable keyring): login refuses to write a plaintext file and names TAZEL_REGISTRY_OURS_TOKEN.
         keyring.Unavailable = true;
-        Assert.Null(RegistryCredentials.ResolveToken(entryV1));
+        Assert.Null(RegistryCredentials.ResolveToken(entryV1, Cancel).Token);
         var (headRep, headSw) = CreateReporter();
         using var headInput = new StringReader("secret_tok_headless\n");
         Assert.Equal(1, new AuthCommands(headRep, headInput, moduleDir).Login(new LoginCommand(PlainOutput, null, "ours")));
@@ -269,13 +291,61 @@ public sealed class RegistryLoginTests : IDisposable
             return response;
         });
 
-        using var files = new HttpRegistryFiles("ours", new Uri("https://ours.example.test"), handler, token: () => "top-secret-token");
+        using var files = new HttpRegistryFiles("ours", new Uri("https://ours.example.test"), handler, token: _ => ("top-secret-token", null));
         var error = await Assert.ThrowsAsync<ProjectException>(() =>
-            files.ReadAsync("com.example/mod/index.json", etag: null, TestContext.Current.CancellationToken));
+            files.ReadAsync("com.example/mod/index.json", etag: null, Cancel));
         Assert.Contains("302", error.Message, StringComparison.Ordinal);
         // Never followed the redirect to evil.example.test!
         Assert.Single(seenHosts);
         Assert.Equal("ours.example.test:top-secret-token", seenHosts[0]);
+    }
+
+    // A registry may say "not found" to those who are not signed in, and the next one have a module of that name from
+    // somebody else. Without any keyring there is no token to miss.
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "the keyring is locked", true)]
+    [InlineData(HttpStatusCode.Unauthorized, "the keyring is locked", true)]
+    [InlineData(HttpStatusCode.OK, "the keyring is locked", false)]
+    [InlineData(HttpStatusCode.NotFound, null, false)]
+    public async Task ARegistryIsNotTakenAtItsWordWhenTheKeyringDoesNotAnswer(HttpStatusCode code, string? problem, bool stops)
+    {
+        var next = 0;
+        using var first = new StubHandler(_ => new HttpResponseMessage(code) { Content = new StringContent("{}") });
+        using var second = new StubHandler(_ =>
+        {
+            next++;
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var mirrors = new MirrorListRegistryFiles([
+            new HttpRegistryFiles("ours", new Uri("https://m1.example.test"), first, _ => (null, problem)),
+            new HttpRegistryFiles("ours", new Uri("https://m2.example.test"), second, _ => (null, problem))]);
+
+        var reading = mirrors.ReadAsync("com.example/json/index.json", null, Cancel);
+        if (!stops)
+        {
+            Assert.Equal(code == HttpStatusCode.OK, (await reading).Bytes is not null);
+            return;
+        }
+
+        var error = await Assert.ThrowsAsync<ProjectException>(() => reading);
+        Assert.Contains("the keyring is locked", error.Message, StringComparison.Ordinal);
+        Assert.Contains("TAZEL_REGISTRY_OURS_TOKEN", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, next);
+        var copying = await Assert.ThrowsAsync<ProjectException>(() =>
+            mirrors.CopyAsync("com.example/json/a", Path.Combine(_root, "a"), 1, Cancel));
+        Assert.Contains("the keyring is locked", copying.Message, StringComparison.Ordinal);
+        Assert.Equal(0, next);
+    }
+
+    [Fact]
+    public void OnlyAKeyringThatIsThereCanHaveAProblem()
+    {
+        var entry = TazelRegistriesFile.Parse("[ours]\nMirror=https://ours.example.test\nPriority=80\n", "tazel_registries.txt")[0];
+        foreach (var none in new[] { true, false })
+        {
+            using var scope = RegistryCredentials.OverrideForTests(new BrokenKeyring(none), _ => null);
+            Assert.Equal((null, none ? null : "it broke"), RegistryCredentials.ResolveToken(entry, Cancel));
+        }
     }
 
     [Fact]
@@ -306,12 +376,12 @@ public sealed class RegistryLoginTests : IDisposable
             esac
             """), TimeSpan.FromSeconds(30));
 
-        Assert.Null(keyring.Read("k"));
+        Assert.Null(keyring.Read("k", Cancel));
         Assert.False(keyring.Delete("k"));
         keyring.Write("k", "ours", "top-secret");
-        Assert.Equal("top-secret", keyring.Read("k"));
+        Assert.Equal("top-secret", keyring.Read("k", Cancel));
         Assert.True(keyring.Delete("k"));
-        Assert.Null(keyring.Read("k"));
+        Assert.Null(keyring.Read("k", Cancel));
         Assert.DoesNotContain("top-secret", File.ReadAllText(Path.Combine(_root, "arguments")), StringComparison.Ordinal);
     }
 
@@ -322,17 +392,27 @@ public sealed class RegistryLoginTests : IDisposable
         string Said(SecretToolKeyring keyring, Action<SecretToolKeyring> act) => Assert.Throws<KeyringUnavailableException>(() => act(keyring)).Message;
         using (new EnvironmentVariable("DBUS_SESSION_BUS_ADDRESS", " "))
         {
-            Assert.Contains("no D-Bus session bus", Said(new("secret-tool", TimeSpan.FromSeconds(30)), one => one.Read("k")), StringComparison.Ordinal);
+            Assert.Contains("no D-Bus session bus", Said(new("secret-tool", TimeSpan.FromSeconds(30)), one => one.Read("k", Cancel)), StringComparison.Ordinal);
         }
 
         using var bus = new EnvironmentVariable("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
-        Assert.Contains("not installed", Said(new(Path.Combine(_root, "none"), TimeSpan.FromSeconds(30)), one => one.Read("k")), StringComparison.Ordinal);
+        Assert.Contains("not installed", Said(new(Path.Combine(_root, "none"), TimeSpan.FromSeconds(30)), one => one.Read("k", Cancel)), StringComparison.Ordinal);
         var locked = new SecretToolKeyring(Script("echo 'the keyring is locked' >&2; exit 1"), TimeSpan.FromSeconds(30));
-        Assert.Equal("the keyring is locked", Said(locked, one => one.Read("k")));
+        Assert.Equal("the keyring is locked", Said(locked, one => one.Read("k", Cancel)));
         Assert.Equal("the keyring is locked", Said(locked, one => one.Write("k", "ours", "t")));
         Assert.Equal("secret-tool store exited with code 3", Said(new(Script("exit 3"), TimeSpan.FromSeconds(30)), one => one.Write("k", "ours", "t")));
         Assert.Equal("secret-tool clear exited with code 4", Said(new(Script("[ $1 = lookup ] || exit 4"), TimeSpan.FromSeconds(30)), one => one.Delete("k")));
-        Assert.Equal("the keyring did not answer within 1 s", Said(new(Script("exec sleep 60"), TimeSpan.FromSeconds(1)), one => one.Read("k")));
+        var absent = Script("echo 'The name org.freedesktop.secrets was not provided by any .service files' >&2; exit 1");
+        Assert.True(Assert.Throws<KeyringUnavailableException>(() => new SecretToolKeyring(absent, TimeSpan.FromSeconds(30)).Read("k", Cancel)).NoneHere);
+        Assert.False(Assert.Throws<KeyringUnavailableException>(() => locked.Read("k", Cancel)).NoneHere);
+        using (var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(300)))
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            Assert.ThrowsAny<OperationCanceledException>(() => new SecretToolKeyring(Script("exec sleep 60"), TimeSpan.FromSeconds(50)).Read("k", stop.Token));
+            Assert.InRange(clock.Elapsed.TotalSeconds, 0, 30);
+        }
+
+        Assert.Equal("the keyring did not answer within 1 s", Said(new(Script("exec sleep 60"), TimeSpan.FromSeconds(1)), one => one.Read("k", Cancel)));
     }
 
     private string Script(string text)
@@ -347,9 +427,18 @@ public sealed class RegistryLoginTests : IDisposable
         return file;
     }
 
+    private sealed class BrokenKeyring(bool noneHere) : IRegistryKeyring
+    {
+        public string? Read(string cacheKey, CancellationToken cancel = default) => throw new KeyringUnavailableException("it broke") { NoneHere = noneHere };
+
+        public void Write(string cacheKey, string registryName, string token) => throw new NotSupportedException();
+
+        public bool Delete(string cacheKey) => throw new NotSupportedException();
+    }
+
     private sealed class CountingKeyring(Action asked) : IRegistryKeyring
     {
-        public string? Read(string cacheKey)
+        public string? Read(string cacheKey, CancellationToken cancel = default)
         {
             asked();
             return null;

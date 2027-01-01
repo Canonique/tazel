@@ -55,6 +55,15 @@ internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = n
             return 2;
         }
 
+        // Before registries had tokens, "tazel login" kept the one of Tazel Portal. It must not go to another registry.
+        if (command.RegistryName is null && token.StartsWith(PortalToken.Prefix, StringComparison.Ordinal))
+        {
+            reporter.Error(ErrorCodes.CommandLine,
+                $"this is an access token of Tazel Portal, and '{entry.Name}' is a module registry; " +
+                $"run `tazel login --api {RegistryProtocolConstants.DefaultApiAddress.ToString().TrimEnd('/')}`, or name the registry with --registry");
+            return 2;
+        }
+
         try
         {
             RegistryCredentials.SaveToken(entry, token);
@@ -65,8 +74,8 @@ internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = n
             return 1;
         }
 
-        var envNote = entry.TokenEnvironmentVariable is { } variable && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(variable))
-            ? $" (note: {variable} is set and takes precedence while defined)"
+        var envNote = RegistryCredentials.FromEnvironment(entry) is not null
+            ? $" (note: {entry.TokenEnvironmentVariable} is set and takes precedence while defined)"
             : "";
         reporter.Success(
             $"signed in to registry '{entry.Name}' ({entry.Address.ToString().TrimEnd('/')}){envNote}");
@@ -118,6 +127,11 @@ internal sealed class AuthCommands(Reporter reporter, TextReader? pipedInput = n
         else
         {
             reporter.Status($"not signed in to registry {display}");
+        }
+
+        if (RegistryCredentials.FromEnvironment(entry) is not null)
+        {
+            reporter.Warning($"{entry.TokenEnvironmentVariable} is still set, and Tazel goes on sending the token it has");
         }
 
         return 0;

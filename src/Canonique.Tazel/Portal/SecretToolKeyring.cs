@@ -4,6 +4,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Canonique.Tazel.Portal;
@@ -18,9 +19,9 @@ internal sealed class SecretToolKeyring(string program, TimeSpan patience) : IRe
 {
     private const string ServiceName = OsRegistryKeyring.ServiceName;
 
-    public string? Read(string cacheKey)
+    public string? Read(string cacheKey, CancellationToken cancel = default)
     {
-        var (code, output, errors) = Run(null, "lookup", "service", ServiceName, "key", cacheKey);
+        var (code, output, errors) = Run(null, ["lookup", "service", ServiceName, "key", cacheKey], cancel);
         return code switch
         {
             0 => output.Trim(),
@@ -32,7 +33,7 @@ internal sealed class SecretToolKeyring(string program, TimeSpan patience) : IRe
 
     public void Write(string cacheKey, string registryName, string token)
     {
-        var (code, _, errors) = Run(token, "store", $"--label=Tazel registry {registryName}", "service", ServiceName, "key", cacheKey);
+        var (code, _, errors) = Run(token, ["store", $"--label=Tazel registry {registryName}", "service", ServiceName, "key", cacheKey]);
         if (code != 0)
         {
             throw Failed("store", code, errors);
@@ -46,18 +47,22 @@ internal sealed class SecretToolKeyring(string program, TimeSpan patience) : IRe
             return false;
         }
 
-        var (code, _, errors) = Run(null, "clear", "service", ServiceName, "key", cacheKey);
+        var (code, _, errors) = Run(null, ["clear", "service", ServiceName, "key", cacheKey]);
         return code == 0 ? true : throw Failed("clear", code, errors);
     }
 
     private static KeyringUnavailableException Failed(string action, int code, string errors) =>
-        new(errors.Length > 0 ? errors : $"secret-tool {action} exited with code {code}");
+        new(errors.Length > 0 ? errors : $"secret-tool {action} exited with code {code}")
+        {
+            // D-Bus names the service when nothing on this system offers it, as on a server.
+            NoneHere = errors.Contains("org.freedesktop.secrets", StringComparison.Ordinal),
+        };
 
-    private (int Code, string Output, string Errors) Run(string? input, params string[] arguments)
+    private (int Code, string Output, string Errors) Run(string? input, string[] arguments, CancellationToken cancel = default)
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS")))
         {
-            throw new KeyringUnavailableException("no D-Bus session bus (DBUS_SESSION_BUS_ADDRESS is not set)");
+            throw new KeyringUnavailableException("no D-Bus session bus (DBUS_SESSION_BUS_ADDRESS is not set)") { NoneHere = true };
         }
 
         var start = new ProcessStartInfo(program)
@@ -79,14 +84,15 @@ internal sealed class SecretToolKeyring(string program, TimeSpan patience) : IRe
         }
         catch (System.ComponentModel.Win32Exception error)
         {
-            throw new KeyringUnavailableException("secret-tool (libsecret) is not installed", error);
+            throw new KeyringUnavailableException("secret-tool (libsecret) is not installed", error) { NoneHere = true };
         }
 
         using (process)
         {
             // Read beside the wait: reading to the end first would wait for as long as the program runs.
-            var output = process.StandardOutput.ReadToEndAsync();
-            var errors = process.StandardError.ReadToEndAsync();
+            // Both end when the program is stopped below, so the wait alone listens to the caller.
+            var output = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+            var errors = process.StandardError.ReadToEndAsync(CancellationToken.None);
             try
             {
                 process.StandardInput.Write(input);
@@ -97,9 +103,21 @@ internal sealed class SecretToolKeyring(string program, TimeSpan patience) : IRe
                 // It ended without reading; its exit code tells why.
             }
 
-            if (!process.WaitForExit(patience) || !Task.WaitAll([output, errors], patience))
+            var ended = false;
+            try
             {
-                process.Kill(entireProcessTree: true);
+                ended = Task.WaitAll([process.WaitForExitAsync(CancellationToken.None), output, errors], (int)patience.TotalMilliseconds, cancel);
+            }
+            finally
+            {
+                if (!ended)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+
+            if (!ended)
+            {
                 throw new KeyringUnavailableException($"the keyring did not answer within {patience.TotalSeconds:0} s");
             }
 

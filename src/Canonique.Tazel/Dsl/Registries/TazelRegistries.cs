@@ -71,8 +71,15 @@ public sealed record ResolvedRegistries(string? Source, IReadOnlyList<RegistryEn
     public RegistryEntry? FindByName(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        var normalized = NormalizeName(name);
-        return Entries.FirstOrDefault(entry => string.Equals(entry.Name, normalized, StringComparison.OrdinalIgnoreCase));
+        var normalized = name.Normalize(NormalizationForm.FormC);
+        // A registry of that very name comes before the old names of the Portal's.
+        return Named(normalized) ??
+            (normalized.Equals("tazel-portal", StringComparison.OrdinalIgnoreCase) || normalized.Equals("portal", StringComparison.OrdinalIgnoreCase)
+                ? Named(TazelRegistriesFile.PortalRegistryKeyword)
+                : null);
+
+        RegistryEntry? Named(string wanted) =>
+            Entries.FirstOrDefault(entry => string.Equals(entry.Name, wanted, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -144,15 +151,6 @@ public sealed record ResolvedRegistries(string? Source, IReadOnlyList<RegistryEn
         return DefaultByPriority()
             ?? throw new ProjectException(
                 $"no default registry: every registry in {TazelRegistriesFile.FileName} has Priority=0 or Enabled=False; pass --registry <name>");
-    }
-
-    private static string NormalizeName(string name)
-    {
-        var nfc = name.Normalize(NormalizationForm.FormC);
-        return nfc.Equals("tazel-portal", StringComparison.OrdinalIgnoreCase) ||
-               nfc.Equals("portal", StringComparison.OrdinalIgnoreCase)
-            ? TazelRegistriesFile.PortalRegistryKeyword
-            : nfc;
     }
 
     private static bool GroupPatternMatches(string pattern, string group) =>
