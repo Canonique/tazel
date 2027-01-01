@@ -470,10 +470,11 @@ public sealed class PluginHostUnitTests
         Assert.Equal(pluginhost::Canonique.Tazel.PluginHost.PluginHostProtocol.Layout(), layout);
     }
 
-    // The last three bytes mark whether the setting has allowed values, a minimum and a maximum.
+    // Three bytes mark whether the setting has allowed values, a minimum and a maximum; the number of settings that were
+    // missing, four bytes, follows them.
     [Theory]
-    [InlineData(3, "a message marks an optional list with 2")]
-    [InlineData(2, "a message marks an optional number with 2")]
+    [InlineData(7, "a message marks an optional list with 2")]
+    [InlineData(6, "a message marks an optional number with 2")]
     public void ABuildSettingWithABrokenMarkIsAProtocolError(int fromEnd, string said)
     {
         var reply = PluginHostProtocol.Encode(new EvaluatedReply([], [], [],

@@ -373,6 +373,10 @@ if (Build.Get<bool>(":self"))
 }
 ```
 
+A `BUILD.csx` may read a setting of any package of its module, and the order in which the files run does not matter. One that reads
+a setting of a package that has not run yet runs again after it, so it should do nothing but declare. Packages that read
+settings of each other are an error.
+
 On the command line (accepted on `build`, `run`, `test`, `coverage`, `cquery`, `aquery`, `ide`, and `toolchain which`),
 pass `--//pkg:name=value`, `--//pkg:name:value`, bare `--//pkg:name` (`Bool` = true), `--no//pkg:name` (`Bool` = false),
 or `--@dep//pkg:name=value` (and `:value`, bare, `--no@dep//pkg:name`). Whitespace-separated `--//pkg:name value` is
