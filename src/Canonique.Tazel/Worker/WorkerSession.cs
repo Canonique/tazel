@@ -301,10 +301,11 @@ internal sealed class WorkerSession(GrpcChannel channel, WorkerOffer offer, DoAc
         {
             var finished = new Finished { Lease = lease.Id };
             RpcStatus status;
+            Digest? missing = null;
             try
             {
                 var outcome = await execute(Digest.From(lease.ActionDigest), lease.Timeout?.ToTimeSpan() ?? Timeout.InfiniteTimeSpan, cancel).ConfigureAwait(false);
-                (finished.Result, status) = (outcome.Result, outcome.Status);
+                (finished.Result, status, missing) = (outcome.Result, outcome.Status, outcome.Missing);
             }
             catch (OperationCanceledException)
             {
@@ -318,6 +319,11 @@ internal sealed class WorkerSession(GrpcChannel channel, WorkerOffer offer, DoAc
             }
 
             finished.Status = new Rpc.Status { Code = (int)status.Code, Message = status.Message };
+            if (missing is { } blob)
+            {
+                finished.Status.Details.Add(MissingBlobs.Name((blob.Hash, blob.Size)));
+            }
+
             return finished;
         }
     }

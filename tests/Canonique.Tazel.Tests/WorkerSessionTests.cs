@@ -259,6 +259,19 @@ public sealed class WorkerSessionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheFermeIsToldWhichBlobIsMissing()
+    {
+        var missing = Digest.Of("gone"u8);
+        _ = Start((_, _, _) => Task.FromResult(
+            new ActionOutcome(null, new RpcStatus(GrpcStatusCode.FailedPrecondition, "gone")) { Missing = missing }));
+        var call = await WelcomedAsync();
+        await call.SayAsync(LeaseOf("a"));
+        var status = (await FinishedAsync(call)).Status;
+        Assert.Equal((int)GrpcStatusCode.FailedPrecondition, status.Code);
+        Assert.Equal(MissingBlobs.Name((missing.Hash, missing.Size)), Assert.Single(status.Details));
+    }
+
+    [Fact]
     public async Task AnActionThatFailsInAWayNobodyThoughtOfDoesNotEndTheSession()
     {
         var timeouts = new ConcurrentQueue<TimeSpan>();
@@ -277,6 +290,7 @@ public sealed class WorkerSessionTests : IAsyncLifetime
         await call.SayAsync(LeaseOf("good", TimeSpan.FromSeconds(5)));
         var finished = await FinishedAsync(call);
         Assert.Equal(("good", (int)GrpcStatusCode.Ok, 7), (finished.Lease, finished.Status.Code, finished.Result.ExitCode));
+        Assert.Empty(finished.Status.Details);
         // A lease that says nothing about time has no limit.
         Assert.Equal([Timeout.InfiniteTimeSpan, TimeSpan.FromSeconds(5)], timeouts);
     }

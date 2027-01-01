@@ -58,6 +58,9 @@ public sealed class GrpcException(GrpcStatusCode code, string message, Exception
 {
     /// <summary>The status of the call.</summary>
     public GrpcStatusCode Code { get; } = code;
+
+    /// <summary>The blobs that the server names as missing, if it does: once they are uploaded, the same call can work.</summary>
+    internal IReadOnlyList<Digest>? Missing { get; init; }
 }
 
 /// <summary>
@@ -201,7 +204,10 @@ internal sealed class GrpcChannel : IDisposable
         var detail = error.Status.Detail;
         return code == GrpcStatusCode.DeadlineExceeded
             ? new GrpcException(code, $"{method}: no answer before the deadline", error)
-            : new GrpcException(code, $"{method}: {code}{(detail.Length > 0 ? $": {detail}" : "")}", error);
+            : new GrpcException(code, $"{method}: {code}{(detail.Length > 0 ? $": {detail}" : "")}", error)
+            {
+                Missing = Digest.ListOf(MissingBlobs.NamedIn(error.Trailers.GetValueBytes(MissingBlobs.Trailer))),
+            };
     }
 
     public void Dispose() => _channel.Dispose();

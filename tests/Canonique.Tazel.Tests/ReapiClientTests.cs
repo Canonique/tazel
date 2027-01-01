@@ -808,6 +808,35 @@ public sealed class ReapiClientTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnInputThatTheServerNamesAsMissingIsUploadedOnceMore()
+    {
+        using var workspace = new Workspace();
+        var source = Digest.Of(await System.IO.File.ReadAllBytesAsync(System.IO.Path.Combine(workspace.Root, "src/a.c"), Cancel));
+        var named = new Google.Rpc.Status { Code = (int)StatusCode.FailedPrecondition, Details = { MissingBlobs.Name((source.Hash, source.Size)) } };
+        var failure = new RpcException(new Status(StatusCode.FailedPrecondition, "an input is not here"),
+            new Metadata { { MissingBlobs.Trailer, named.ToByteArray() } });
+
+        // It goes between the question what is missing and the run.
+        var drops = 1;
+        _server.ExecuteResult = () =>
+        {
+            if (drops-- > 0)
+            {
+                Assert.True(_server.Blobs.Remove(source, out _));
+            }
+
+            return _server.Blobs.ContainsKey(source) ? ResultWith(Encoding.UTF8.GetBytes("ELF object")) : throw failure;
+        };
+        Assert.Equal(0, (await Executor([]).RunAsync(workspace.Action(), false, Cancel)).Result!.ExitCode);
+        Assert.Equal(2, _server.ExecuteCalls);
+
+        // A server that always loses it is asked twice and not for ever.
+        drops = int.MaxValue;
+        Assert.Contains("an input is not here", (await Executor([]).RunAsync(workspace.Action(), false, Cancel)).WhyLocal, StringComparison.Ordinal);
+        Assert.Equal(4, _server.ExecuteCalls);
+    }
+
+    [Fact]
     public async Task AServerWithoutAWorkerForItIsNotAskedForTheToolchainWithEveryAction()
     {
         using var workspace = new Workspace();
@@ -821,6 +850,25 @@ public sealed class ReapiClientTests : IAsyncLifetime
 
         Assert.Equal(2, _server.Asked.Count(program.Equals));
         Assert.Equal(4, _server.ExecuteCalls);
+    }
+
+    [Fact]
+    public async Task AFileOfAToolchainThatTheServerNamesIsStoredAtOnce()
+    {
+        using var workspace = new Workspace();
+        var (action, store, program) = WithToolchain(workspace);
+        _server.ExecuteResult = () => throw new RpcException(new Status(StatusCode.FailedPrecondition, "no worker"));
+        var executor = new RemoteExecution(Client(), new Digests(), _ => { }, false, Platform.LinuxAmd64, toolchainStore: store) { AskAgainAfter = TimeSpan.FromHours(1) };
+        Assert.Contains("no worker", (await executor.RunAsync(action, false, Cancel)).WhyLocal, StringComparison.Ordinal);
+
+        // It was asked for again just now and was there, so without the name nobody would ask for an hour.
+        Assert.True(_server.Blobs.Remove(program, out _));
+        var named = new Google.Rpc.Status { Code = (int)StatusCode.FailedPrecondition, Details = { MissingBlobs.Name((program.Hash, program.Size)) } };
+        _server.ExecuteResult = () => _server.Blobs.ContainsKey(program)
+            ? ResultWith(Encoding.UTF8.GetBytes("ELF object"))
+            : throw new RpcException(new Status(StatusCode.FailedPrecondition, "an input is not here"), new Metadata { { MissingBlobs.Trailer, named.ToByteArray() } });
+        Assert.Equal(0, (await executor.RunAsync(action, false, Cancel)).Result!.ExitCode);
+        Assert.Equal(3, _server.Asked.Count(program.Equals));
     }
 
     [Fact]

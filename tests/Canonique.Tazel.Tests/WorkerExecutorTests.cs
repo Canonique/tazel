@@ -44,7 +44,8 @@ public sealed class WorkerExecutorTests : IDisposable
             return digest;
         }
 
-        public Task<byte[]> ReadAsync(Digest digest, CancellationToken cancel) => Task.FromResult(_blobs[digest]);
+        public Task<byte[]> ReadAsync(Digest digest, CancellationToken cancel) =>
+            _blobs.TryGetValue(digest, out var bytes) ? Task.FromResult(bytes) : throw new MissingInputException(digest);
 
         public Task CopyToAsync(Digest digest, string path, CancellationToken cancel) => File.WriteAllBytesAsync(path, _blobs[digest], cancel);
     }
@@ -145,6 +146,16 @@ public sealed class WorkerExecutorTests : IDisposable
         var outcome = await ExecuteAsync(Action(output: new string('a', 300) + below));
         Assert.Null(outcome.Result);
         Assert.Equal(GrpcStatusCode.InvalidArgument, outcome.Status.Code);
+    }
+
+    [Fact]
+    public async Task ABlobThatTheFermeLacksIsNamed()
+    {
+        var gone = Digest.Of("gone"u8);
+        var outcome = await ExecuteAsync(gone);
+        Failed(outcome, GrpcStatusCode.FailedPrecondition, $"the Ferme does not have {gone}, which the action needs");
+        Assert.Equal(gone, outcome.Missing);
+        Assert.Null((await ExecuteAsync(Action(command: false))).Missing);
     }
 
     [Fact]

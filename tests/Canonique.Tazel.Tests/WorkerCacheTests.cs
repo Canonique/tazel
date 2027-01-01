@@ -334,12 +334,12 @@ public sealed class WorkerCacheTests : IDisposable
     {
         var digest = Digest.Of([1, 2, 3]);
         using var cache = Open();
-        var error = await Assert.ThrowsAsync<ActionException>(() => cache.ReadAsync(digest, Cancel));
-        Assert.Equal(GrpcStatusCode.FailedPrecondition, error.Code);
+        var missing = await Assert.ThrowsAsync<MissingInputException>(() => cache.ReadAsync(digest, Cancel));
+        Assert.Equal((GrpcStatusCode.FailedPrecondition, digest), (missing.Code, missing.Digest));
         foreach (var wrong in new byte[][] { [1, 2, 4], [1, 2, 3, 4], [] })
         {
             _ferme[digest] = wrong;
-            error = await Assert.ThrowsAsync<ActionException>(() => cache.ReadAsync(digest, Cancel));
+            var error = await Assert.ThrowsAsync<ActionException>(() => cache.ReadAsync(digest, Cancel));
             Assert.Equal(GrpcStatusCode.Unavailable, error.Code);
         }
 

@@ -363,6 +363,78 @@ public sealed class FermeExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ABlobThatIsMissingIsNamed()
+    {
+        await StartAsync();
+        using var client = ClientOf(Client);
+        var worker = await WorkerAsync("one", 1);
+
+        // Before the action is queued, in the trailer of the call.
+        var nowhere = Digest.Of("nowhere"u8);
+        using var call = ExecutionOf().Execute(new Re.ExecuteRequest { ActionDigest = nowhere.ToMessage() }, cancellationToken: Cancel);
+        var refused = await Assert.ThrowsAsync<RpcException>(() => call.ResponseStream.MoveNext(Cancel));
+        var details = Google.Rpc.Status.Parser.ParseFrom(refused.Trailers.GetValueBytes("grpc-status-details-bin"));
+        Assert.Equal(((int)StatusCode.FailedPrecondition, refused.Status.Detail), (details.Code, details.Message));
+        var violation = Assert.Single(Assert.Single(details.Details).Unpack<Google.Rpc.PreconditionFailure>().Violations);
+        Assert.Equal(("MISSING", $"blobs/{nowhere.Hash}/{nowhere.Size}"), (violation.Type, violation.Subject));
+        Assert.Equal([nowhere], (await Assert.ThrowsAsync<GrpcException>(() => client.ExecuteAsync(nowhere, skipCacheLookup: false, Cancel))).Missing);
+
+        // And when a worker finds out, in the response.
+        async Task<RpcStatus> FailAsync(string argument, params Google.Protobuf.WellKnownTypes.Any[] said)
+        {
+            var asked = client.ExecuteAsync(await UploadAsync(client, argument), skipCacheLookup: false, Cancel);
+            await worker.SendAsync(new WorkerMessage
+            {
+                Finished = new Finished
+                {
+                    Lease = (await worker.LeaseAsync()).Id,
+                    Status = new Google.Rpc.Status { Code = (int)StatusCode.FailedPrecondition, Message = "why", Details = { said } },
+                },
+            });
+            return (await asked).Status!.Value;
+        }
+
+        var name = MissingBlobs.Name((nowhere.Hash, nowhere.Size));
+        Assert.Equal([nowhere], (await FailAsync("a", name)).Missing);
+        Assert.Null((await FailAsync("b")).Missing);
+        Assert.Null((await FailAsync("c", Google.Protobuf.WellKnownTypes.Any.Pack(new Re.Action()))).Missing);
+        Assert.Equal(MissingBlobs.Most, (await FailAsync("d", MissingBlobs.Name(Enumerable.Repeat((nowhere.Hash, nowhere.Size), 1000)))).Missing!.Count);
+    }
+
+    [Theory]
+    [InlineData("TOS", "blobs/{0}/1")] // Uploading would not help against the other reason.
+    [InlineData("MISSING", "blobs/{0}/")]
+    [InlineData("MISSING", "blobs/{0}/-1")]
+    [InlineData("MISSING", "blobs/{0}/99999999999999999999")]
+    [InlineData("MISSING", "blobs/{0}x1")]
+    [InlineData("MISSING", "blobz/{0}/1")]
+    [InlineData("MISSING", "blobs/blake3/{0}/1")]
+    [InlineData("MISSING", "")]
+    public void WhatIsNotOnlyMissingBlobsNamesNothing(string type, string subject)
+    {
+        var hash = new string('a', 64);
+        var violation = new Google.Rpc.PreconditionFailure.Types.Violation
+        {
+            Type = type, Subject = string.Format(System.Globalization.CultureInfo.InvariantCulture, subject, hash),
+        };
+        var failure = Google.Protobuf.WellKnownTypes.Any.Pack(new Google.Rpc.PreconditionFailure { Violations = { violation } });
+        Assert.Empty(MissingBlobs.NamedIn(new Google.Rpc.Status { Code = 9, Details = { MissingBlobs.Name((hash, 1)), failure } }));
+    }
+
+    [Fact]
+    public void AStatusThatCannotBeReadOrHasAnotherCodeNamesNothing()
+    {
+        var name = MissingBlobs.Name((new string('a', 64), 1));
+        Assert.Single(MissingBlobs.NamedIn(new Google.Rpc.Status { Code = 9, Details = { name } }));
+        Assert.Empty(MissingBlobs.NamedIn(new Google.Rpc.Status { Code = 4, Details = { name } }));
+        Assert.Empty(MissingBlobs.NamedIn((Google.Rpc.Status?)null));
+        Assert.Empty(MissingBlobs.NamedIn((byte[]?)null));
+        Assert.Empty(MissingBlobs.NamedIn([0xff, 0xff]));
+        name.Value = Google.Protobuf.ByteString.CopyFrom(0xff, 0xff);
+        Assert.Empty(MissingBlobs.NamedIn(new Google.Rpc.Status { Code = 9, Details = { name } }));
+    }
+
+    [Fact]
     public async Task WhatCannotRunIsRefusedAtOnce()
     {
         await StartAsync(settings => settings with { Execution = settings.Execution! with { MaxQueued = 1 } });

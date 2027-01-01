@@ -35,7 +35,11 @@ internal interface IActionRunner
 }
 
 /// <summary>What became of an action: its result, or why there is none.</summary>
-internal sealed record ActionOutcome(Re.ActionResult? Result, RpcStatus Status);
+internal sealed record ActionOutcome(Re.ActionResult? Result, RpcStatus Status)
+{
+    /// <summary>The blob that the Ferme lacks, when that is why there is no result.</summary>
+    public Digest? Missing { get; init; }
+}
 
 /// <summary>Stores blobs in the Ferme.</summary>
 internal delegate Task StoreBlobs(IReadOnlyList<Blob> blobs, CancellationToken cancel);
@@ -68,7 +72,7 @@ internal sealed class ActionExecutor(
         }
         catch (ActionException error)
         {
-            return Failed(error.Code, error.Message);
+            return Failed(error.Code, error.Message) with { Missing = (error as MissingInputException)?.Digest };
         }
         catch (GrpcException error)
         {

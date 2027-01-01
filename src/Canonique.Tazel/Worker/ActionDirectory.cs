@@ -24,6 +24,14 @@ internal class ActionException(GrpcStatusCode code, string message, Exception? i
     public GrpcStatusCode Code { get; } = code;
 }
 
+/// <summary>The Ferme does not have a blob that the action needs.</summary>
+internal sealed class MissingInputException(Digest digest)
+    : ActionException(GrpcStatusCode.FailedPrecondition, $"the Ferme does not have {digest}, which the action needs")
+{
+    /// <summary>The blob.</summary>
+    public Digest Digest { get; } = digest;
+}
+
 /// <summary>The inputs have more bytes than they may.</summary>
 internal sealed class InputsTooLargeException(long limit)
     : ActionException(GrpcStatusCode.InvalidArgument, $"the inputs are more than {limit} bytes");
