@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using Canonique.Tazel.Cache;
 using Canonique.Tazel.Driver;
 using Xunit;
 
@@ -157,6 +158,45 @@ public sealed class ToolsTests : IDisposable
         Assert.NotEqual(one, KeyOf());
         Assert.Null(new Digests().ToolsOf(Action(ActionKind.Compile, "/no/such/compiler", "-c", "/in/a.c")));
         Assert.Equal("", new Digests().ToolsOf(Action(ActionKind.Compile, "no-such-compiler-anywhere")));
+    }
+
+    [Fact]
+    public void WithoutItsProgramAnActionHasNoKeyInASharedCache()
+    {
+        using var server = new FakeRemoteCache();
+        using var cache = new RemoteCache(new Uri(server.Address), token: null);
+        string? KeyOf(string compiler) => new RemoteActions(cache, read: true, write: false, new Digests(), _ => { }).KeyOf(new BuildAction
+        {
+            Kind = ActionKind.Compile, Description = "x", Command = [compiler, "-c", "a.c"], Directory = _module.Root, Inputs = [], Outputs = ["a.o"],
+        });
+        Assert.NotNull(KeyOf(Program("cxx", "1")));
+        Assert.Null(KeyOf("/no/such/compiler"));
+    }
+
+    [Fact]
+    public void AProgramThatCannotBeReadIsNotKnown()
+    {
+        var file = Program("hidden", "1");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(file, UnixFileMode.UserExecute);
+        }
+
+        Assert.SkipWhen(CanRead(file), "this user reads everything");
+        Assert.Null(Tools.IdentityOf(file));
+    }
+
+    private static bool CanRead(string file)
+    {
+        try
+        {
+            File.OpenRead(file).Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     [Fact]
