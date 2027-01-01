@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -523,17 +524,31 @@ public sealed class DaemonRunTests : IAsyncLifetime
         Assert.Equal(passedOver, DaemonServer.IsOfOneClient(error));
 
     [Fact]
-    public async Task ClientsThatLeaveAtOnceDoNotEndTheDaemon()
+    public async Task AnErrorOfOneConnectionDoesNotEndTheDaemon()
     {
-        await StartAsync((_, _, _, _, _) => Task.FromResult(0));
-        // Fewer than may wait for the daemon to take them.
-        for (var client = 0; client < 10; client++)
+        var failures = new Queue<SocketError>([SocketError.OperationAborted, SocketError.ConnectionAborted]);
+        await StartAsync((_, _, _, _, _) => Task.FromResult(0), server => server.Accept = async (listener, cancel) =>
         {
-            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-            await socket.ConnectAsync(new UnixDomainSocketEndPoint(Config.SocketPath), Cancel);
-        }
+            if (failures.TryDequeue(out var error))
+            {
+                throw new SocketException((int)error);
+            }
 
+            return await listener.AcceptAsync(cancel);
+        });
+        Assert.Empty(failures);
         Assert.Equal(0, await RunAsync());
+    }
+
+    [Fact]
+    public async Task AnyOtherErrorEndsTheDaemon()
+    {
+        using var server = new DaemonServer(Config, new Version(1, 2, 3), (_, _, _, _, _) => Task.FromResult(0))
+        {
+            Accept = (_, _) => throw new SocketException((int)SocketError.TooManyOpenSockets),
+        };
+        Assert.Equal(SocketError.TooManyOpenSockets, (await Assert.ThrowsAsync<SocketException>(() => server.RunAsync(Cancel))).SocketErrorCode);
+        Assert.False(File.Exists(Config.SocketPath));
     }
 
     [Fact]
@@ -728,9 +743,10 @@ public sealed class DaemonRunTests : IAsyncLifetime
         }
     }
 
-    private async Task StartAsync(DaemonCommandRunner command)
+    private async Task StartAsync(DaemonCommandRunner command, Action<DaemonServer>? change = null)
     {
         _server = new DaemonServer(Config, new Version(1, 2, 3), command);
+        change?.Invoke(_server);
         _running = _server.RunAsync(_stop.Token);
         var waited = System.Diagnostics.Stopwatch.StartNew();
         while (await DaemonClient.TryStatusAsync(Config, Cancel) is null)

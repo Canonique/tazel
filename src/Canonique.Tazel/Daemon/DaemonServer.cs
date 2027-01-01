@@ -23,6 +23,9 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
 
     internal Func<Socket, bool> PeerCheck { get; set; } = DaemonPeerCredentials.IsSameUser;
 
+    /// <summary>Waits for the next client; tests put errors of the system in its place.</summary>
+    internal Func<Socket, CancellationToken, ValueTask<Socket>> Accept { get; set; } = (listener, cancel) => listener.AcceptAsync(cancel);
+
     /// <inheritdoc/>
     public void Dispose() => _turn.Dispose();
 
@@ -54,7 +57,7 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
                 Socket client;
                 try
                 {
-                    client = await listener.AcceptAsync(stop.Token).ConfigureAwait(false);
+                    client = await Accept(listener, stop.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
