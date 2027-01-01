@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -478,6 +479,44 @@ public sealed class DaemonRunTests : IAsyncLifetime
         Assert.Equal(0, _output.Length + _errors.Length);
     }
 
+    [Theory]
+    [InlineData(SocketError.ConnectionAborted, true)]
+    [InlineData(SocketError.ConnectionReset, true)]
+    [InlineData(SocketError.OperationAborted, true)]
+    [InlineData(SocketError.Interrupted, true)]
+    [InlineData(SocketError.TooManyOpenSockets, false)]
+    [InlineData(SocketError.NotSocket, false)]
+    public void OnlyAnErrorOfOneClientIsPassedOver(SocketError error, bool passedOver) =>
+        Assert.Equal(passedOver, DaemonServer.IsOfOneClient(error));
+
+    [Fact]
+    public async Task AnErrorOfOneConnectionDoesNotEndTheDaemon()
+    {
+        var failures = new Queue<SocketError>([SocketError.OperationAborted, SocketError.ConnectionAborted]);
+        await StartAsync((_, _, _, _, _) => Task.FromResult(0), server => server.Accept = async (listener, cancel) =>
+        {
+            if (failures.TryDequeue(out var error))
+            {
+                throw new SocketException((int)error);
+            }
+
+            return await listener.AcceptAsync(cancel);
+        });
+        Assert.Empty(failures);
+        Assert.Equal(0, await RunAsync());
+    }
+
+    [Fact]
+    public async Task AnyOtherErrorEndsTheDaemon()
+    {
+        using var server = new DaemonServer(Config, new Version(1, 2, 3), (_, _, _, _, _) => Task.FromResult(0))
+        {
+            Accept = (_, _) => throw new SocketException((int)SocketError.TooManyOpenSockets),
+        };
+        Assert.Equal(SocketError.TooManyOpenSockets, (await Assert.ThrowsAsync<SocketException>(() => server.RunAsync(Cancel))).SocketErrorCode);
+        Assert.False(File.Exists(Config.SocketPath));
+    }
+
     [Fact]
     public async Task AFaultEndsTheCommandAndNotTheDaemon()
     {
@@ -593,9 +632,10 @@ public sealed class DaemonRunTests : IAsyncLifetime
         }
     }
 
-    private async Task StartAsync(DaemonCommandRunner command)
+    private async Task StartAsync(DaemonCommandRunner command, Action<DaemonServer>? change = null)
     {
         _server = new DaemonServer(Config, new Version(1, 2, 3), command);
+        change?.Invoke(_server);
         _running = _server.RunAsync(_stop.Token);
         while (await DaemonClient.TryStatusAsync(Config, Cancel) is null)
         {

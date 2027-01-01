@@ -20,6 +20,9 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
 
     internal string? ActiveCommand { get; set; }
 
+    /// <summary>Waits for the next client; tests put errors of the system in its place.</summary>
+    internal Func<Socket, CancellationToken, ValueTask<Socket>> Accept { get; set; } = (listener, cancel) => listener.AcceptAsync(cancel);
+
     /// <inheritdoc/>
     public void Dispose() => _turn.Dispose();
 
@@ -51,11 +54,15 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
                 Socket client;
                 try
                 {
-                    client = await listener.AcceptAsync(stop.Token).ConfigureAwait(false);
+                    client = await Accept(listener, stop.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
                     break;
+                }
+                catch (SocketException error) when (IsOfOneClient(error.SocketErrorCode))
+                {
+                    continue;
                 }
 
                 // Each client on its own: status and shutdown have to work while a command runs.
@@ -87,6 +94,13 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
 
         return 0;
     }
+
+    /// <summary>
+    /// Whether an error of waiting for a client says nothing about the next one: the client went away before it was taken, or
+    /// Windows gave up the wait because the thread that began it ended. Any other error ends the daemon.
+    /// </summary>
+    internal static bool IsOfOneClient(SocketError error) =>
+        error is SocketError.ConnectionAborted or SocketError.ConnectionReset or SocketError.OperationAborted or SocketError.Interrupted;
 
     internal static TimeSpan ClientTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
