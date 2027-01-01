@@ -382,7 +382,7 @@ internal sealed class ReapiClient : IDisposable
     {
         if (operation.Error is { } error)
         {
-            throw new GrpcException(error.Code, $"the execution failed: {error.Code}: {error.Message}") { LacksBlobs = error.LacksBlobs };
+            throw new GrpcException(error.Code, $"the execution failed: {error.Code}: {error.Message}") { Missing = error.Missing };
         }
 
         return operation.Response ?? throw new GrpcException(GrpcStatusCode.Internal, "the execution finished without a response");

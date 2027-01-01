@@ -268,7 +268,7 @@ public sealed class WorkerSessionTests : IAsyncLifetime
         await call.SayAsync(LeaseOf("a"));
         var status = (await FinishedAsync(call)).Status;
         Assert.Equal((int)GrpcStatusCode.FailedPrecondition, status.Code);
-        Assert.Equal(MissingBlobs.Name(missing.Hash, missing.Size), Assert.Single(status.Details));
+        Assert.Equal(MissingBlobs.Name((missing.Hash, missing.Size)), Assert.Single(status.Details));
     }
 
     [Fact]

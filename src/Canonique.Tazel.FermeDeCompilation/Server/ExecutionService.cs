@@ -140,7 +140,7 @@ internal sealed class ExecutionService(FermeSettings settings, FermeStore store,
     private static RpcException NotHere(string what, BlobDigest digest)
     {
         var status = new Status(StatusCode.FailedPrecondition, $"{what} {digest} is not here; it has to be uploaded first");
-        var details = new Google.Rpc.Status { Code = (int)status.StatusCode, Message = status.Detail, Details = { MissingBlobs.Name(digest.Hash, digest.Size) } };
+        var details = new Google.Rpc.Status { Code = (int)status.StatusCode, Message = status.Detail, Details = { MissingBlobs.Name((digest.Hash, digest.Size)) } };
         return new RpcException(status, new Metadata { { MissingBlobs.Trailer, details.ToByteArray() } });
     }
 
@@ -213,7 +213,12 @@ internal static class Operations
             {
                 Result = outcome.Result,
                 CachedResult = cached,
-                Status = new Google.Rpc.Status { Code = (int)outcome.Status.StatusCode, Message = outcome.Status.Detail, Details = { outcome.Details } },
+                Status = new Google.Rpc.Status
+                {
+                    Code = (int)outcome.Status.StatusCode,
+                    Message = outcome.Status.Detail,
+                    Details = { outcome.Missing.Count == 0 ? [] : [MissingBlobs.Name(outcome.Missing)] },
+                },
             });
         }
 

@@ -321,7 +321,7 @@ internal sealed class WorkerSession(GrpcChannel channel, WorkerOffer offer, DoAc
             finished.Status = new Rpc.Status { Code = (int)status.Code, Message = status.Message };
             if (missing is { } blob)
             {
-                finished.Status.Details.Add(MissingBlobs.Name(blob.Hash, blob.Size));
+                finished.Status.Details.Add(MissingBlobs.Name((blob.Hash, blob.Size)));
             }
 
             return finished;

@@ -27,6 +27,10 @@ internal readonly record struct Digest(string Hash, long Size)
     public static bool IsHash(string hash) =>
         hash.Length == 64 && hash.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
+    /// <summary>The digests of what <see cref="MissingBlobs"/> read; null when it is nothing.</summary>
+    public static IReadOnlyList<Digest>? ListOf(IReadOnlyList<(string Hash, long Size)> named) =>
+        named.Count == 0 ? null : [.. named.Select(blob => new Digest(blob.Hash, blob.Size))];
+
     /// <summary>The message of this digest.</summary>
     public Re.Digest ToMessage() => new() { Hash = Hash, SizeBytes = Size };
 
@@ -42,8 +46,8 @@ internal readonly record struct Digest(string Hash, long Size)
 /// <summary>A <c>google.rpc.Status</c>.</summary>
 internal readonly record struct RpcStatus(GrpcStatusCode Code, string Message)
 {
-    /// <summary>Whether the server names blobs that it lacks, so that the same call can work once they are uploaded.</summary>
-    public bool LacksBlobs { get; init; }
+    /// <summary>The blobs that the server names as missing, if it does: once they are uploaded, the same call can work.</summary>
+    public IReadOnlyList<Digest>? Missing { get; init; }
 
     public static RpcStatus From(Rpc.Status message)
     {
@@ -51,7 +55,7 @@ internal readonly record struct RpcStatus(GrpcStatusCode Code, string Message)
         return new RpcStatus(message.Code is >= 0 and <= 16 ? (GrpcStatusCode)message.Code : GrpcStatusCode.Unknown,
             message.Message)
         {
-            LacksBlobs = MissingBlobs.AreNamedIn(message.Details),
+            Missing = Digest.ListOf(MissingBlobs.NamedIn(message)),
         };
     }
 }

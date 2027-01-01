@@ -195,11 +195,12 @@ internal sealed class RemoteExecution(
     private async Task<ExecuteResponse> UploadAndExecuteAsync(ReapiAction remote, bool skipCacheLookup, CancellationToken cancel)
     {
         var rounds = new int[remote.Toolchains.Count];
+        IReadOnlyList<Digest> named = [];
         for (var again = false; ; again = true)
         {
             for (var i = 0; i < rounds.Length; i++)
             {
-                rounds[i] = await HoldAsync(remote.Toolchains[i], rounds[i], cancel).ConfigureAwait(false);
+                rounds[i] = await HoldAsync(remote.Toolchains[i], rounds[i], named, cancel).ConfigureAwait(false);
             }
 
             await StoreMissingAsync(remote.Blobs, cancel).ConfigureAwait(false);
@@ -207,12 +208,13 @@ internal sealed class RemoteExecution(
             {
                 var response = await client.ExecuteAsync(remote.ActionDigest, skipCacheLookup, cancel).ConfigureAwait(false);
                 return response.Status is { Code: not GrpcStatusCode.Ok } status
-                    ? throw new GrpcException(status.Code, $"the execution failed: {status.Code}: {status.Message}") { LacksBlobs = status.LacksBlobs }
+                    ? throw new GrpcException(status.Code, $"the execution failed: {status.Code}: {status.Message}") { Missing = status.Missing }
                     : response;
             }
-            catch (GrpcException error) when (!again && error.LacksBlobs)
+            catch (GrpcException error) when (!again && error.Missing is not null)
             {
                 // The server has dropped an input since it was asked for it; the next round uploads what it lacks.
+                named = error.Missing;
             }
             catch (GrpcException error) when (!again && error.Code is GrpcStatusCode.FailedPrecondition or GrpcStatusCode.NotFound &&
                 remote.Toolchains.Any(toolchain => _held[toolchain.Sha256].MayAskAgain(AskAgainAfter)))
@@ -224,16 +226,18 @@ internal sealed class RemoteExecution(
 
     /// <summary>
     /// Sees to it that the server has <paramref name="toolchain"/>, once for all actions of the command, and once more for
-    /// all that had it in the round <paramref name="after"/>; returns the round it was in.
+    /// all that had it in the round <paramref name="after"/>; returns the round it was in. Asking again waits for a while when
+    /// it was in vain before, unless the server has <paramref name="named"/> a file of it as missing.
     /// </summary>
-    private async Task<int> HoldAsync(ToolchainTree toolchain, int after, CancellationToken cancel)
+    private async Task<int> HoldAsync(ToolchainTree toolchain, int after, IReadOnlyList<Digest> named, CancellationToken cancel)
     {
+        var lacks = named.Count > 0 && toolchain.Blobs.Any(blob => named.Contains(blob.Digest));
         var held = _held.GetOrAdd(toolchain.Sha256, _ => new Held());
         int round;
         Task<int> work;
         lock (held)
         {
-            if (held.Work is null or { IsFaulted: true } or { IsCanceled: true } || (held.Round <= after && held.MayAskAgain(AskAgainAfter)))
+            if (held.Work is null or { IsFaulted: true } or { IsCanceled: true } || (held.Round <= after && (lacks || held.MayAskAgain(AskAgainAfter))))
             {
                 held.Round++;
                 held.Work = Task.Run(() => StoreMissingAsync(toolchain.Blobs, cancel), cancel);

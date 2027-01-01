@@ -377,7 +377,7 @@ public sealed class FermeExecutionTests : IAsyncDisposable
         Assert.Equal(((int)StatusCode.FailedPrecondition, refused.Status.Detail), (details.Code, details.Message));
         var violation = Assert.Single(Assert.Single(details.Details).Unpack<Google.Rpc.PreconditionFailure>().Violations);
         Assert.Equal(("MISSING", $"blobs/{nowhere.Hash}/{nowhere.Size}"), (violation.Type, violation.Subject));
-        Assert.True((await Assert.ThrowsAsync<GrpcException>(() => client.ExecuteAsync(nowhere, skipCacheLookup: false, Cancel))).LacksBlobs);
+        Assert.Equal([nowhere], (await Assert.ThrowsAsync<GrpcException>(() => client.ExecuteAsync(nowhere, skipCacheLookup: false, Cancel))).Missing);
 
         // And when a worker finds out, in the response.
         async Task<RpcStatus> FailAsync(string argument, params Google.Protobuf.WellKnownTypes.Any[] said)
@@ -394,19 +394,44 @@ public sealed class FermeExecutionTests : IAsyncDisposable
             return (await asked).Status!.Value;
         }
 
-        Assert.True((await FailAsync("a", MissingBlobs.Name(nowhere.Hash, nowhere.Size))).LacksBlobs);
-        Assert.False((await FailAsync("b")).LacksBlobs);
-        Assert.False((await FailAsync("c", Google.Protobuf.WellKnownTypes.Any.Pack(new Re.Action()))).LacksBlobs);
-        // Uploading would not help against the other reason.
-        Assert.False((await FailAsync("d", MissingBlobs.Name(nowhere.Hash, nowhere.Size), Google.Protobuf.WellKnownTypes.Any.Pack(
-            new Google.Rpc.PreconditionFailure { Violations = { new Google.Rpc.PreconditionFailure.Types.Violation { Type = "TOS" } } }))).LacksBlobs);
+        var name = MissingBlobs.Name((nowhere.Hash, nowhere.Size));
+        Assert.Equal([nowhere], (await FailAsync("a", name)).Missing);
+        Assert.Null((await FailAsync("b")).Missing);
+        Assert.Null((await FailAsync("c", Google.Protobuf.WellKnownTypes.Any.Pack(new Re.Action()))).Missing);
+        Assert.Equal(MissingBlobs.Most, (await FailAsync("d", MissingBlobs.Name(Enumerable.Repeat((nowhere.Hash, nowhere.Size), 1000)))).Missing!.Count);
+    }
+
+    [Theory]
+    [InlineData("TOS", "blobs/{0}/1")] // Uploading would not help against the other reason.
+    [InlineData("MISSING", "blobs/{0}/")]
+    [InlineData("MISSING", "blobs/{0}/-1")]
+    [InlineData("MISSING", "blobs/{0}/99999999999999999999")]
+    [InlineData("MISSING", "blobs/{0}x1")]
+    [InlineData("MISSING", "blobz/{0}/1")]
+    [InlineData("MISSING", "blobs/blake3/{0}/1")]
+    [InlineData("MISSING", "")]
+    public void WhatIsNotOnlyMissingBlobsNamesNothing(string type, string subject)
+    {
+        var hash = new string('a', 64);
+        var violation = new Google.Rpc.PreconditionFailure.Types.Violation
+        {
+            Type = type, Subject = string.Format(System.Globalization.CultureInfo.InvariantCulture, subject, hash),
+        };
+        var failure = Google.Protobuf.WellKnownTypes.Any.Pack(new Google.Rpc.PreconditionFailure { Violations = { violation } });
+        Assert.Empty(MissingBlobs.NamedIn(new Google.Rpc.Status { Code = 9, Details = { MissingBlobs.Name((hash, 1)), failure } }));
     }
 
     [Fact]
-    public void ATrailerThatIsNoStatusNamesNothing()
+    public void AStatusThatCannotBeReadOrHasAnotherCodeNamesNothing()
     {
-        Assert.False(MissingBlobs.AreNamedIn((byte[]?)null));
-        Assert.False(MissingBlobs.AreNamedIn([0xff, 0xff]));
+        var name = MissingBlobs.Name((new string('a', 64), 1));
+        Assert.Single(MissingBlobs.NamedIn(new Google.Rpc.Status { Code = 9, Details = { name } }));
+        Assert.Empty(MissingBlobs.NamedIn(new Google.Rpc.Status { Code = 4, Details = { name } }));
+        Assert.Empty(MissingBlobs.NamedIn((Google.Rpc.Status?)null));
+        Assert.Empty(MissingBlobs.NamedIn((byte[]?)null));
+        Assert.Empty(MissingBlobs.NamedIn([0xff, 0xff]));
+        name.Value = Google.Protobuf.ByteString.CopyFrom(0xff, 0xff);
+        Assert.Empty(MissingBlobs.NamedIn(new Google.Rpc.Status { Code = 9, Details = { name } }));
     }
 
     [Fact]

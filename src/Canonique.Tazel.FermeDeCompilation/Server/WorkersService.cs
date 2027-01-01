@@ -179,7 +179,7 @@ internal sealed class WorkersService(FermeStore store, Scheduler scheduler, IHos
                 ? new Status(StatusCode.Internal, $"the worker {worker.Name} finished without a result")
                 : status)
             {
-                Details = finished.Status is { } said && MissingBlobs.AreNamedIn(said.Details) ? [.. said.Details] : [],
+                Missing = MissingBlobs.NamedIn(finished.Status),
             });
             return;
         }
