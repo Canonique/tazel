@@ -315,6 +315,18 @@ public sealed class FermeExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task AWorkerWithNothingToDoIsLetGoWhenItsTokenIsRevoked()
+    {
+        await StartAsync();
+        var idle = await WorkerAsync(Open(Scopes.Worker, "old"), "idle", 1);
+        await idle.SendAsync(new WorkerMessage { Running = new Running() });
+        Assert.True(Tokens.Revoke("old"));
+        // What every worker says while it has nothing to do; one that says nothing is let go too.
+        await idle.SendAsync(new WorkerMessage { Running = new Running() });
+        Assert.Equal(StatusCode.Unauthenticated, await CodeAsync(idle.NextAsync()));
+    }
+
+    [Fact]
     public async Task AWorkerWhoseTokenIsRevokedBringsNoResultAnyMore()
     {
         await StartAsync();
