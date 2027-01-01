@@ -9,6 +9,7 @@ using System.Linq;
 using Canonique.Tazel.Dsl.Common;
 using Canonique.Tazel.Dsl.Options;
 using Canonique.Tazel.Output;
+using Canonique.Tazel.Portal.RegistryProtocol;
 using NuGet.Versioning;
 
 namespace Canonique.Tazel.Cli;
@@ -1325,6 +1326,17 @@ internal static class CommandMakers
         if (!NuGetVersion.TryParseStrict(version, out var parsed))
         {
             throw new CommandLineException($"'{version}' is no version such as 1.4.2");
+        }
+
+        try
+        {
+            // They become directories of the registry.
+            RegistryProtocolValidation.ValidateGroup(group);
+            RegistryProtocolValidation.ValidateName(name);
+        }
+        catch (RegistryProtocolException error)
+        {
+            throw new CommandLineException(error.Message, error);
         }
 
         return undo == string.IsNullOrWhiteSpace(reason)

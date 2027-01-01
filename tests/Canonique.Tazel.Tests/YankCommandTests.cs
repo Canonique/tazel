@@ -80,11 +80,41 @@ public sealed class YankCommandTests : IDisposable
         Assert.Equal("1.1.0", Locked);
     }
 
+    [Fact]
+    public async Task OnlyTheYankedVersionWithoutAnotherOneStays()
+    {
+        RegistryLayout.Push(_registry, "com.example", "text", "1.0.0", Library);
+        _module.Write("app/MODULE.csx", TemporaryModule.ModuleFile + "\ndependencies = Dependencies.Define(" +
+            string.Join(", ", new[] { "json", "text" }.Select(name => $$"""Module.From(new() { Group = "com.example", Name = "{{name}}", Version = "1.*" })""")) + ");\n");
+        await RunAsync(0, "mod", "resolve");
+        await RunAsync(0, "yank", "com.example:json@1.1.0", "--reason", "First");
+        await RunAsync(0, "yank", "com.example:text@1.0.0", "--reason", "Second");
+
+        var output = await RunAsync(0, "update");
+        Assert.Equal("1.0.0", Locked);
+        Assert.Contains("com.example:text 1.0.0 was yanked: Second", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("First", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData()]
+    [InlineData("//...")]
+    [InlineData("@json//...")]
+    public async Task FetchingAYankedVersionSaysSo(params string[] patterns)
+    {
+        await RunAsync(0, "mod", "resolve");
+        await RunAsync(0, "yank", "com.example:json@1.1.0", "--reason", "Crashes");
+        var output = await RunAsync(0, ["fetch", .. patterns]);
+        Assert.Equal(!patterns.Contains("//..."), output.Contains("com.example:json 1.1.0 was yanked: Crashes", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("takes one version of a module")]
     [InlineData("takes one version of a module", "json@1.0.0", "--reason", "x")]
     [InlineData("takes one version of a module", "com.example:json", "--reason", "x")]
     [InlineData("is no version", "com.example:json@1.x", "--reason", "x")]
+    [InlineData("is not a valid group", "../..:json@1.0.0", "--reason", "x")]
+    [InlineData("is not a valid package name", "com.example:..@1.0.0", "--reason", "x")]
     [InlineData("needs --reason", "com.example:json@1.0.0")]
     [InlineData("needs --reason", "com.example:json@1.0.0", "--reason", " ")]
     [InlineData("takes no --reason", "com.example:json@1.0.0", "--reason", "x", "--undo")]

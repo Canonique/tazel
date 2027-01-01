@@ -108,7 +108,21 @@ internal static class ModuleResolution
             }
             catch (ResolutionException) when (refresh && yanked.Count > 0)
             {
+                // One of them has to stay, and only those that have to.
                 document = Solve(lockedKeys);
+                var kept = lockedKeys.Where(yanked.ContainsKey).ToHashSet(StringComparer.Ordinal);
+                foreach (var key in kept.Order(StringComparer.Ordinal).ToList())
+                {
+                    kept.Remove(key);
+                    try
+                    {
+                        document = Solve(kept);
+                    }
+                    catch (ResolutionException)
+                    {
+                        kept.Add(key);
+                    }
+                }
             }
         }
         catch (ResolutionException error)
