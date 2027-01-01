@@ -13,6 +13,10 @@ A package's project file is `BUILD.csx`, looked up case-sensitively on every sys
 directory whose project file has an earlier name (`BUILD.tzl`, `BUILD.tazel`, `BUILD` or `Tazel.build`) stops the build
 with a message; `tazel limited-time C#` renames them, until Tazel 1.0.0 (below).
 
+A project file is compiled once and kept until its text changes. So it cannot bring in another file with `#load` or an assembly
+with `#r`, whose changes would go unseen: both are an error. Code for several project files goes into a plugin
+([Plugins](plugins.md)).
+
 ## MODULE.csx
 
 ```cs

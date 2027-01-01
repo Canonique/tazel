@@ -1,4 +1,4 @@
-<!-- translation-of: project-files.md sha256:276f487fb2159a85d55124c757a5961376a236e1c99dbccca26a728ad342d587 -->
+<!-- translation-of: project-files.md sha256:aa504b45637182a807d89ddedc3ddf8e724b6596857ac1eaf10854b547155064 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -15,6 +15,10 @@ voit `Canonique.Tazel.Dsl.Common` (plateformes, `Glob`, `Visibility`, `TestSize`
 Le fichier de projet d'un paquet est `BUILD.csx`, cherché en respectant la casse sur tous les systèmes ; aucun autre nom n'en est
 un. Un répertoire dont le fichier de projet porte un nom antérieur (`BUILD.tzl`, `BUILD.tazel`, `BUILD` ou `Tazel.build`) arrête
 le build avec un message ; `tazel limited-time C#` les renomme, jusqu'à Tazel 1.0.0 (voir plus bas).
+
+Un fichier de projet est compilé une fois et gardé tant que son texte ne change pas. Il ne peut donc pas charger un autre fichier
+avec `#load` ni un assembly avec `#r`, dont les changements passeraient inaperçus : les deux sont une erreur. Le code commun à
+plusieurs fichiers de projet va dans un plugin ([Plugins](plugins_fr-FR.md)).
 
 ## MODULE.csx
 

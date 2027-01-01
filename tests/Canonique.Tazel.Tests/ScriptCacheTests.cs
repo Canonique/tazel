@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2027 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Canonique.Tazel.Dsl.Build.Prelude;
 using Canonique.Tazel.Label;
 using Canonique.Tazel.Project;
 using Xunit;
@@ -51,6 +53,38 @@ public sealed class ScriptCacheTests
         var workspace = await module.LoadAsync();
         Assert.Equal(3, Kept(module).Length);
         Assert.Equal(new TargetLabel(PackageId.Root, "b"), Assert.Single(workspace.Targets.Keys));
+    }
+
+    [Fact]
+    public async Task AFileThatBringsInAnotherOneIsRefusedAtItsLine()
+    {
+        using var module = new TemporaryModule();
+        module.Write("names.csx", "string NameOf() => \"first\";\n").Write("MODULE.csx", TemporaryModule.ModuleFile)
+            .Write("lib/BUILD.csx", $"#load \"{Path.Combine(module.Root, "names.csx").Replace('\\', '/')}\"\n  #r \"some.dll\"\n" + Prelude +
+                "CC.StaticLibrary(NameOf(), new());");
+        var error = await Assert.ThrowsAsync<ProjectException>(() => module.LoadAsync());
+        var lines = error.Message.Split('\n');
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("lib/BUILD.csx:1:1: #load is not allowed", lines[0], StringComparison.Ordinal);
+        Assert.StartsWith("lib/BUILD.csx:2:3: #r is not allowed", lines[1], StringComparison.Ordinal);
+        // Only the MODULE.csx is kept: what is refused never ran.
+        Assert.Single(Kept(module));
+        Assert.Throws<ProjectException>(() => ScriptHost.CompileForWorker("#if NEVER\n#r \"some.dll\"\n#endif\n", "BUILD.csx", typeof(BuildGlobals), [], [], "", null));
+    }
+
+    [Fact]
+    public async Task OtherDirectivesAndTheSameWordsElsewhereAreTaken()
+    {
+        using var module = new TemporaryModule();
+        module.Write("MODULE.csx", TemporaryModule.ModuleFile).Write("BUILD.csx", """
+            #nullable enable
+            #region targets
+            // #load "names.csx"
+            #if NEVER
+            nothing of this is read
+            #endif
+            """ + "\n" + Prelude + "CC.StaticLibrary(\"a\", new() { PreprocessorDefinitions = [\"HASH=#load\"] });\n#endregion\n");
+        Assert.Single((await module.LoadAsync()).Targets);
     }
 
     [Fact]
