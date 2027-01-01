@@ -18,10 +18,10 @@ public static class RegistryProtocolConstants
     public static Uri DefaultApiAddress { get; } = new("https://tazel.canoniqueapis.com");
 
     /// <summary>The JSON Schema identifier for a package's <c>index.json</c>.</summary>
-    public static string IndexSchema => "https://schemas.tazel.net/registry-index.json";
+    public static string IndexSchema => "https://schemas.tazel.net/registry/2026/12/index.json";
 
     /// <summary>The JSON Schema identifier for a version's <c>manifest.json</c>.</summary>
-    public static string ManifestSchema => "https://schemas.tazel.net/registry-manifest.json";
+    public static string ManifestSchema => "https://schemas.tazel.net/registry/2026/12/manifest.json";
 
     /// <summary>The package kind value for a Tazel source module.</summary>
     public static string ModuleKind => "module";
