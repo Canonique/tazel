@@ -17,6 +17,12 @@ internal sealed class Selector(Workspace workspace, Platform platform)
 {
     private readonly Dictionary<(ProjectTarget Target, Platform On), string?> _incompatible = [];
 
+    /// <summary>
+    /// Whether targets are only looked at, and not built: patterns take the manual ones and those of other platforms too, and
+    /// such a target can be named.
+    /// </summary>
+    public bool LooksOnly { get; init; }
+
     /// <summary>How many targets the patterns left out because they do not build for the platform.</summary>
     public int Skipped { get; private set; }
 
@@ -93,7 +99,7 @@ internal sealed class Selector(Workspace workspace, Platform platform)
             throw new ProjectException($"{label} is not {kind}");
         }
 
-        return Incompatibility(target) is { } reason
+        return !LooksOnly && Incompatibility(target) is { } reason
             ? throw new ProjectException($"{label} does not build for {platform.Name()}: {reason}")
             : target;
     }
@@ -143,12 +149,12 @@ internal sealed class Selector(Workspace workspace, Platform platform)
     {
         foreach (var target in workspace.Targets.Values.Where(covered).OrderBy(t => t.Label.ToString(), StringComparer.Ordinal))
         {
-            if (target.IsManual || !wanted(target) || selected.Contains(target))
+            if ((target.IsManual && !LooksOnly) || !wanted(target) || selected.Contains(target))
             {
                 continue;
             }
 
-            if (Incompatibility(target) is not null)
+            if (!LooksOnly && Incompatibility(target) is not null)
             {
                 Skipped++;
                 continue;

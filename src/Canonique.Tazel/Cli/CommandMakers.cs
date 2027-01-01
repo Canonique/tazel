@@ -527,16 +527,29 @@ internal static partial class CommandMakers
         return new UpdateCommand(output, scanned.Has("locked") || frozen, frozen, scanned.Has("offline") || frozen);
     }
 
-    private static IdeCompdbCommand MakeIde(ScannedCommand scanned, OutputOptions output)
+    private const string IdeTakes = "tazel ide takes compdb, workspace or script-options";
+
+    private static readonly string[] IdeSubcommands = ["compdb", "workspace", "script-options"];
+
+    private static Command MakeIde(ScannedCommand scanned, OutputOptions output)
     {
-        if (scanned.Positional.Count == 0 || !string.Equals(scanned.Positional[0], "compdb", StringComparison.Ordinal))
+        if (scanned.Positional.Count == 0)
         {
-            var near = scanned.Positional.Count > 0 ? Suggestions.Nearest(scanned.Positional[0], ["compdb"]) : null;
-            throw new CommandLineException(
-                $"tazel ide takes compdb{(near is null ? "" : $"; did you mean {near}?")}");
+            throw new CommandLineException(IdeTakes);
         }
 
-        return new IdeCompdbCommand(output, scanned.Positional.Skip(1).ToList(), Flags(scanned), scanned.Last("output"));
+        var named = scanned.Positional[0];
+        var rest = scanned.Positional.Skip(1).ToList();
+        return named switch
+        {
+            "compdb" => new IdeCompdbCommand(output, rest, Flags(scanned), scanned.Last("output")),
+            "workspace" => new IdeWorkspaceCommand(output, rest, Flags(scanned), scanned.Last("output")),
+            "script-options" => rest is [var file]
+                ? new IdeScriptOptionsCommand(output, file, scanned.Last("output"))
+                : throw new CommandLineException("tazel ide script-options takes one project file, such as BUILD.csx"),
+            _ => throw new CommandLineException(
+                Suggestions.Nearest(named, IdeSubcommands) is { } near ? $"{IdeTakes}; did you mean {near}?" : IdeTakes),
+        };
     }
 
     private static Command MakeRun(ScannedCommand scanned, OutputOptions output)
