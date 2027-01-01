@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- **Security:** an HTTP remote cache with a client certificate, a proxy or `--remote-max-connections` followed redirects, and took the
+  headers of `--remote-header` and the certificate to the other host. Tazel follows no redirect of a remote cache now.
 - **A `BUILD.csx` reads build settings of other packages whichever file runs first.** It failed with `E0500` when the other package had
   not run yet, which changed from run to run. Packages that read settings of each other are an error that names both.
 - **`PublicKey` and `DecryptionKey` of a remote cache take several keys**, so a key can be replaced without losing what the last one
