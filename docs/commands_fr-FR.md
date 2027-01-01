@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:95bc37769bd0fc1eccd1a75cf1dc7c40ba42f23476d77dfcb508a786864b04a0 -->
+<!-- translation-of: commands.md sha256:2128082fd9b4d304e5bf990d18aba65a9e6b39ed303bed073e0bac3717084c3c -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -326,7 +326,68 @@ s'exécute chaque fois, une réussite instable n'est pas retenue, et `tazel cove
 `tazel run` lance le programme dans son répertoire de runfiles avec l'environnement de Tazel et les `EnvironmentVariables` du programme,
 ses `Arguments` et ce qui suit `--`, et renvoie son code de sortie.
 
-## tazel_options.txt
+## tazel_settings.txt
+
+`tazel_settings.txt` remplace à la fois `tazel_options.txt` et `tazel_envs.txt` avec la syntaxe INI de Tazel (`Canonique.Tazel.INI`) : booléens `True`/`False` sensibles à la casse, commentaires et sections explicites. Un commentaire commence par `#`, ou par `;` en début de ligne ; après une valeur, `;` en fait partie :
+
+```ini
+[Sandbox]
+Enabled=False
+Network=False
+
+[Compilation]
+Platform=linux-amd64
+SourceDigests=False
+WorkingSet=src/app
+
+[Compilation.LocalResources]
+CPU=host-cpus-1
+Memory=host-ram*0.67
+
+[Customize]
+MessageLanguage=Auto
+Color=Auto
+Progress=Auto
+Verbose=False
+Quiet=False
+
+[DotNET]                # couche utilisateur ($TAZEL_HOME/User/tazel_settings.txt) uniquement
+GCHeapHardLimit=512M
+GCSettings.LatencyMode=Interactive
+
+[Daemon]                # couche utilisateur uniquement
+AutoStart=True
+IdleMinutes=180
+MaxHeap=2G
+
+[Trash]                 # couche utilisateur uniquement
+MaxAge=30
+MaxSize=10240M
+
+[SetShellOutputs]       # couche utilisateur uniquement ; aussi .OnlyUnix, .OnlyLinux, .OnlyMacOS, .OnlyWindows
+GitRev="git rev-parse --short HEAD"
+
+[SetEnvironment]
+ExampleVersion="0.1.0"
+ExampleRev.GetShellOutput=GitRev
+```
+
+- **Important — `[SetEnvironment]` ne définit PAS des variables d'environnement shell/OS :** les entrées de `[SetEnvironment]` définissent des valeurs de script Tazel lues exclusivement par `GetEnvironment.From("<Name>")` dans `MODULE.csx` et `BUILD.csx`. Elles ne sont **jamais** exportées comme variables d'environnement du système ou du shell (`Environment.GetEnvironmentVariable`, `getenv`, `$VAR` dans les shells, compilateurs, tests ou processus enfants). Pour passer de vraies variables d'environnement OS à un test ou programme, utilisez `EnvironmentVariables` dans `BUILD.csx` ou `--test-env`.
+- **Sections réservées à l'utilisateur :** `[DotNET]`, `[Daemon]`, `[Trash]` et `[SetShellOutputs*]` ne sont autorisées que dans `$TAZEL_HOME/User/tazel_settings.txt` et sont refusées dans les couches projet ou répertoire afin qu'un dépôt non fiable ne puisse ni modifier les limites du runtime/daemon ni exécuter de commandes shell sur l'hôte.
+- **Couches :** de la plus basse à la plus haute : `$TAZEL_HOME/User/tazel_settings.txt`, répertoires parents, `$TAZEL_HOME/Projects/<key>/tazel_settings.txt`, et répertoire courant. `[Sandbox] Enabled=True` activé dans une couche ne peut être désactivé par une couche supérieure. `[DotNET]` est pré-lu par le client natif avant le démarrage du CLR afin que `GCHeapHardLimit` prenne effet.
+- **Tailles :** `B`, `K`, `M`, `G` ou `T` suivent le nombre (des Kio et au-delà), et un nombre seul est en octets.
+  `trash-max-size` était en Mio : `trash-max-size: 10240` devient `MaxSize=10240M` ; `[Trash] MaxSize` vaut `0` ou au moins `1M`.
+- **Gestion en ligne de commande :**
+
+```text
+tazel settings validate [<file>] [--user | --project | --local]
+tazel settings what-is <section | Section.Key>
+tazel settings get [<section | Section.Key>] [--user | --project | --local]
+tazel settings edit <section> --properties=Key=Value[,+Key=Value,-Key,-Key=Value] [--user | --project]
+tazel settings delete <section | Section.Key> [--user | --project]
+```
+
+## tazel_options.txt (ancien format)
 
 ```text
 # comment

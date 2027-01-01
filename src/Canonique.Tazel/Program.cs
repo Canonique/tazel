@@ -104,12 +104,13 @@ internal static class Program
         {
             var command = CommandLine.Parse(arguments);
             DeclineForDaemon(command, directory);
-            return !TazelOptionsFile.Effective(directory).Options.StartDaemon ? Daemon.DaemonWish.No
-                : command.Output.Quiet || command.Output.Format is not (MessageFormat.RichStdio or MessageFormat.ScriptFriendlyStdio) ? Daemon.DaemonWish.Quietly
+            var options = TazelOptionsFile.Effective(directory).Options;
+            return !options.StartDaemon ? Daemon.DaemonWish.No
+                : command.Output.Quiet || options.Customize.Quiet || command.Output.Format is not (MessageFormat.RichStdio or MessageFormat.ScriptFriendlyStdio) ? Daemon.DaemonWish.Quietly
                 : Daemon.DaemonWish.Aloud;
         }
         catch (Exception error) when (error is CommandLineException or Daemon.DaemonDeclinedException or TazelOptionsException
-            or Dsl.Configuration.ConfigurationHomeException or IOException or UnauthorizedAccessException)
+            or Dsl.Settings.TazelSettingsException or Dsl.Configuration.ConfigurationHomeException or IOException or UnauthorizedAccessException)
         {
             // The command itself says what is wrong.
             return Daemon.DaemonWish.No;
@@ -147,10 +148,15 @@ internal static class Program
             Daemon.DaemonServer.NotifyAccepted();
         }
 
-        var configuredLanguage = TryReadConfiguredLanguage(directory);
-        var effectiveLanguage = MessageLanguages.ResolveEffective(command.Output.Language, configuredLanguage, command.Output.Format);
-        using var reporter = new Reporter(command.Output.Format, output, command.Output.Color, command.Output.Quiet,
-            command.Output.Progress, effectiveLanguage, client);
+        var configured = TryReadOptions(directory);
+        var effectiveLanguage = MessageLanguages.ResolveEffective(command.Output.Language, configured.MessageLanguage, command.Output.Format);
+        using var reporter = new Reporter(command.Output.Format, output, command.Output.Color ?? configured.Customize.Color,
+            command.Output.Quiet || configured.Customize.Quiet, command.Output.Progress ?? configured.Customize.Progress, effectiveLanguage, client);
+        if (command is VersionCommand version && configured.Customize.Verbose)
+        {
+            command = version with { Verbose = true };
+        }
+
         foreach (var warning in command.Warnings)
         {
             reporter.Warning(warning);
@@ -221,12 +227,12 @@ internal static class Program
             return 1;
         }
         catch (Exception error) when (error is ProjectException or LabelException or TazelOptionsException or
-            CustomCommandsException)
+            Dsl.Settings.TazelSettingsException or CustomCommandsException)
         {
             var code = error switch
             {
                 LabelException => ErrorCodes.Label,
-                TazelOptionsException => ErrorCodes.OptionsUnreadable,
+                TazelOptionsException or Dsl.Settings.TazelSettingsException => ErrorCodes.OptionsUnreadable,
                 _ => ErrorCodes.Project,
             };
             reporter.Error(code, error.Message, null, Jokes.ForProject(error.Message));
@@ -278,7 +284,7 @@ internal static class Program
     /// </summary>
     private static void ApplyDotnetSettings(Command command, string directory)
     {
-        if (command is HelpCommand or ExplainCommand or VersionCommand or LicenseCommand or ShellCompletionCommand or DotnetWhatIsCommand or DaemonCommand or DoctorCommand or DumpCommand or NewCommand or InitCommand ||
+        if (command is HelpCommand or ExplainCommand or VersionCommand or LicenseCommand or ShellCompletionCommand or DotnetWhatIsCommand or DaemonCommand or DoctorCommand or DumpCommand or NewCommand or InitCommand or SettingsCommand or FermeSettingsCommand ||
             command is LogCommand { Action: LogAction.Daemon or LogAction.Registries or LogAction.WhatUp or LogAction.Snoop })
         {
             return;
@@ -315,15 +321,16 @@ internal static class Program
         return null;
     }
 
-    private static MessageLanguage? TryReadConfiguredLanguage(string directory)
+    // The options for how Tazel prints; the defaults when a file is wrong, which the command itself reports.
+    private static TazelOptions TryReadOptions(string directory)
     {
         try
         {
-            return TazelOptionsFile.Effective(directory).Options.MessageLanguage;
+            return TazelOptionsFile.Effective(directory).Options;
         }
         catch (TazelOptionsException)
         {
-            return null;
+            return new TazelOptions();
         }
     }
 

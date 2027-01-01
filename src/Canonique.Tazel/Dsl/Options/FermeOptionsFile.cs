@@ -43,18 +43,15 @@ internal sealed class FermeOptionsFile
     public IReadOnlyList<string> Paths { get; }
 
     /// <summary>
-    /// The settings of <paramref name="command"/> over those of its file, with full paths. The file is the one it names, or
-    /// the user's if that is there. One in the current directory is not looked for: a project does not decide how this
-    /// machine serves.
+    /// The settings of <paramref name="command"/> over those of the user's file, if there is one, with full paths. A file in
+    /// the current directory is not looked for: a project does not decide how this machine serves.
     /// </summary>
     public Dictionary<string, string> Effective(Cli.FermeCommand command, string workingDirectory)
     {
         ArgumentNullException.ThrowIfNull(command);
         var settings = new Dictionary<string, string>(StringComparer.Ordinal);
-        var file = command.OptionsFile is { } named
-            ? Path.GetFullPath(named, workingDirectory)
-            : Path.Combine(TazelHome.Directory(), "User", FileName);
-        if (command.OptionsFile is not null || File.Exists(file))
+        var file = Path.Combine(TazelHome.Directory(), "User", FileName);
+        if (File.Exists(file))
         {
             foreach (var (name, value) in Read(file))
             {

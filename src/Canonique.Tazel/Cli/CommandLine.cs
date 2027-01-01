@@ -25,7 +25,7 @@ internal static class CommandLine
     /// <summary>The commands, as <c>tazel help</c> lists them.</summary>
     public static IReadOnlyList<string> Commands { get; } =
         ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "mod", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "custom", "exec",
-            "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "options", "custom-cmds", "envs", "tool", "ignore", "registries", "toolchain", "ferme", "plugin", "login", "logout", "doc", "machine-readable"];
+            "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "settings", "options", "custom-cmds", "envs", "tool", "ignore", "registries", "toolchain", "ferme", "plugin", "login", "logout", "doc", "machine-readable"];
 
     private static readonly string[] Building = ["build", "run", "test", "coverage", "dist", "cquery", "aquery", "ide"];
     private static readonly string[] BuildSettingsScoped = [.. Building, "toolchain"];
@@ -40,11 +40,11 @@ internal static class CommandLine
         new("nouser-options", OptionKind.Flag, null),
         new("noproject-options", OptionKind.Flag, null),
         new("nooptions", OptionKind.Flag, null),
-        new("user", OptionKind.Flag, null, "options", "custom-cmds", "envs", "registries"),
-        new("project", OptionKind.Flag, null, "options", "custom-cmds", "envs"),
-        new("local", OptionKind.Flag, null, "options", "custom-cmds", "envs"),
+        new("user", OptionKind.Flag, null, "settings", "options", "custom-cmds", "envs", "registries"),
+        new("project", OptionKind.Flag, null, "settings", "options", "custom-cmds", "envs"),
+        new("local", OptionKind.Flag, null, "settings", "options", "custom-cmds", "envs"),
         new("create", OptionKind.Flag, null, "options"),
-        new("properties", OptionKind.ListAlways, null, "ferme", "registries"),
+        new("properties", OptionKind.ListAlways, null, "ferme", "registries", "settings"),
         new("mirrors", OptionKind.ListAlways, null, "registries"),
         new("output-dir", OptionKind.Value, null, "tool", "package", "dist"),
         new("bundle", OptionKind.Value, null, "dist"),
@@ -218,6 +218,11 @@ internal static class CommandLine
             .Where(written => written.StartsWith("--", StringComparison.Ordinal) && Renamed.ContainsKey(written[2..]))
             .Distinct(StringComparer.Ordinal)
             .Select(written => $"{written} is deprecated and is removed in Tazel 1.0.0; use --{Renamed[written[2..]]}"));
+        if (scanned.Has("options-file"))
+        {
+            warnings.Add("--options-file does nothing and is removed in Tazel 1.0.0; the settings belong in $TAZEL_HOME/User/ferme_settings.txt");
+        }
+
         var skipped = (scanned.Has("nouser-options") ? Dsl.Options.SkippedOptions.User : Dsl.Options.SkippedOptions.None) |
                       (scanned.Has("noproject-options") ? Dsl.Options.SkippedOptions.Project : Dsl.Options.SkippedOptions.None) |
                       (scanned.Has("nooptions") ? Dsl.Options.SkippedOptions.All : Dsl.Options.SkippedOptions.None);
@@ -282,8 +287,8 @@ internal static class CommandLine
     }
 
     private static OutputOptions OutputOf(ScannedCommand scanned) => new(
-        ParseWhen(scanned.Last("color")) ?? When.Auto,
-        ParseWhen(scanned.Last("progress")) ?? When.Auto,
+        ParseWhen(scanned.Last("color")),
+        ParseWhen(scanned.Last("progress")),
         scanned.Has("quiet"),
         ParseFormat(scanned.Last("message-format")) ?? MessageFormat.RichStdio,
         ParseLanguage(scanned.Last("message-language")));

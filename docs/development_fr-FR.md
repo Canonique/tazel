@@ -1,4 +1,4 @@
-<!-- translation-of: development.md sha256:0b0d1b0af418a12e62091acfc845e157ab6c654cae9bb3226d3f24f3907b1f54 -->
+<!-- translation-of: development.md sha256:85588aa7b163932a14cfbd9dba7bc552984d2f33e0d7acc4217cf5f8c08b4f2a -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -20,9 +20,14 @@ Chaque avertissement du compilateur et des analyseurs .NET est une erreur. Les p
 outils (SharpFuzz, DocFX) sont dans `dotnet-tools.json`, restaurés par `dotnet tool restore`.
 
 Sous Linux et macOS, `dotnet publish src/Canonique.Tazel -r <rid>` compile aussi le client en C (`src/Canonique.Tazel.Client`) avec `cc`, le met à la
-place de `tazel` et nomme le programme .NET `tazel-net`. `-p:TazelClientCompiler="zig cc -target aarch64-linux-musl -static"` prend un autre
+place de `tazel` et nomme le programme .NET `tazel-net`. `-p:TazelClientCompiler="clang --target=aarch64-linux-musl -fuse-ld=lld -static"` prend un autre
 compilateur, dont une autre plateforme a besoin, et `-p:TazelClient=false` omet le client. `dotnet build` et `dotnet run` s'en passent. Le client suit
 les [Canonique CoreC Coding Standards](https://github.com/Canonique/coding-standards) ; son `.clang-format` demande clang-format 23.
+
+Un `Makefile` GNU à la racine sert également d'assistant interne sous Linux et macOS (`make help`) pour compiler le client C11 de façon
+incrémentale (`make client`, `make client-check`, `make client-format`) et piloter les tâches MSBuild/.NET (`make build`, `make test`,
+`make coverage`, `make publish`, `make pack`, `make docs`, `make check-translations`). `BSDmakefile` invite les utilisateurs de BSD `make`
+à lancer GNU Make (`gmake`).
 
 ## Tests
 

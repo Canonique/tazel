@@ -316,7 +316,7 @@ internal sealed class IniEditor
     private static bool IsBlankOrComment(string line)
     {
         var trimmed = line.TrimStart();
-        return trimmed.Length == 0 || trimmed[0] == '#';
+        return trimmed.Length == 0 || trimmed[0] is '#' or ';';
     }
 
     private static bool NeedsQuoting(string value)

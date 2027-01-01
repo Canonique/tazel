@@ -32,10 +32,10 @@ public sealed class CommandLineException : Exception
     }
 }
 
-/// <summary>How Tazel prints, for every command.</summary>
+/// <summary>How Tazel prints, for every command; null is what the command line does not say.</summary>
 internal sealed record OutputOptions(
-    When Color,
-    When Progress,
+    When? Color,
+    When? Progress,
     bool Quiet,
     MessageFormat Format = MessageFormat.RichStdio,
     MessageLanguage? Language = null);
@@ -343,7 +343,7 @@ internal sealed record GitAddCommand(OutputOptions Output) : Command(Output);
 /// <c>tazel ferme serve|worker|token create|token list|token revoke</c>: the action as <c>tazel-ferme</c> names it, and the settings
 /// the command line gives.
 /// </summary>
-internal sealed record FermeCommand(OutputOptions Output, string Action, string? OptionsFile, IReadOnlyDictionary<string, string> Settings)
+internal sealed record FermeCommand(OutputOptions Output, string Action, IReadOnlyDictionary<string, string> Settings)
     : Command(Output);
 
 /// <summary>Subcommand of <c>tazel trash</c>.</summary>
