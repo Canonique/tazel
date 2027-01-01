@@ -332,7 +332,8 @@ public sealed class ModulesCommandsTests
             (code, output) = Run(dir, "mod", "resolve", "--offline");
             Assert.Equal(1, code);
             Assert.Contains("absent-from-every-cache", output, StringComparison.Ordinal);
-            Assert.Contains("offline", output, StringComparison.Ordinal);
+            // Only the portal could have it, which is asked nothing, online or not.
+            Assert.Contains("Tazel Portal Registry, which is not open yet", output, StringComparison.Ordinal);
         }
         finally
         {

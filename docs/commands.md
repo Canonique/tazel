@@ -22,8 +22,8 @@
 | `tazel doctor` | checks local compilers, runtime, git, Linux KVM/MicroVM, and daemon status without requiring a workspace |
 | `tazel dump [--cadre-celeste=...] [-o text\|json]` | inspects the running .NET daemon and Cadre Celeste state without starting a daemon |
 | `tazel ide compdb [labels] [-o <file>]` | writes a deterministic `compile_commands.json` for C/C++/ObjC targets (default `//...`) |
-| `tazel fetch [<target-pattern>...]` | downloads and checks the modules and plugins the module depends on, without building; with patterns, only the modules of Tazel Portal Modules those targets need |
-| `tazel vendor` | copies the modules of Tazel Portal Modules and their manifests into `vendor/` |
+| `tazel fetch [<target-pattern>...]` | downloads and checks the modules and plugins the module depends on, without building; with patterns, only the modules of registries that those targets need |
+| `tazel vendor` | copies the modules of registries and their manifests into `vendor/` |
 | `tazel clean [--expunge] [--dry-run]` | removes the outputs, the test logs, zig's cache and the compiled project files; `--expunge` moves all of `.tazel` to the Trash (see `tazel trash`); `--dry-run` lists what would be removed or moved, and changes nothing |
 | `tazel doc [<subject> [<subtopic>...]] [--short\|--long]` | the documentation as pure Markdown on standard output, offline: the index, `cli [<command>...]` (the help of the commands) or a subject of these docs; an unknown subject is `error[E0100]` with a suggestion |
 | `tazel machine-readable cli [--format proto\|json] [--output <file>]` | every command, option and value of the command line, from the model the parser and `tazel help` use, as the message `tazel.cli.v1.Cli` of [`cli.proto`](../src/Canonique.Tazel/Cli/Protos/tazel/cli/v1/cli.proto) (schema 1): protobuf by default, or its JSON mapping. Binary protobuf goes to `--output` or to a redirected standard output and is refused on a terminal |
@@ -654,6 +654,10 @@ summary; `.tazel/out/<platform>-<mode>-coverage/current/coverage/coverage.lcov` 
 llvm-profdata and llvm-cov are taken beside clang, else from PATH. Zig tests run without coverage.
 
 ## Tazel Portal Registry
+
+**The Tazel Portal is not open yet; it comes after 1.0.** Until then a dependency comes from a registry of
+[`tazel_registries.txt`](#tazel_registriestxt) or is a `LocalModule`, and a plugin is a `LocalPlugin`. Tazel asks nothing of the
+portal, and stops with an error that says so when a module could come from it alone.
 
 A dependency `Module.From(new() { Group, Name, Version, Alias })` comes from Tazel Portal Registry, at
 `https://registry.tazel.net` (or another configured registry in `tazel_registries.txt`). Its `Version` is a NuGet version or range

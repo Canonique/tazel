@@ -312,7 +312,7 @@ public sealed class PortalTests
         portal.Dispose();
         (status, output) = await module.TazelAsync(".", "fetch");
         Assert.True(status == 0, output);
-        Assert.Contains("fetched 2 modules (2 of Tazel Portal Modules)", output, StringComparison.Ordinal);
+        Assert.Contains("fetched 2 modules (2 from registries)", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -337,18 +337,18 @@ public sealed class PortalTests
         // //:app needs json through //:parser, and not base.
         var (status, output) = await module.TazelAsync(".", "fetch", "//:app");
         Assert.True(status == 0, output);
-        Assert.Contains("fetched 1 module (1 of Tazel Portal Modules) and 0 plugins for 1 target; " +
-            "1 module of Tazel Portal Modules not needed by them (com.example:base)", output, StringComparison.Ordinal);
+        Assert.Contains("fetched 1 module (1 from registries) and 0 plugins for 1 target; " +
+            "1 module from registries not needed by them (com.example:base)", output, StringComparison.Ordinal);
 
-        // A pattern of a module of Tazel Portal Modules fetches it.
+        // A pattern of a module of a registry fetches it.
         (status, output) = await module.TazelAsync(".", "fetch", "@base//...");
         Assert.True(status == 0, output);
-        Assert.Contains("fetched 1 module (1 of Tazel Portal Modules) and 0 plugins for 1 target; " +
-            "1 module of Tazel Portal Modules not needed by them (com.example:json)", output, StringComparison.Ordinal);
+        Assert.Contains("fetched 1 module (1 from registries) and 0 plugins for 1 target; " +
+            "1 module from registries not needed by them (com.example:json)", output, StringComparison.Ordinal);
 
         (status, output) = await module.TazelAsync(".", "fetch", "//...");
         Assert.True(status == 0, output);
-        Assert.Contains("fetched 2 modules (2 of Tazel Portal Modules) and 0 plugins for 3 targets", output, StringComparison.Ordinal);
+        Assert.Contains("fetched 2 modules (2 from registries) and 0 plugins for 3 targets", output, StringComparison.Ordinal);
         Assert.DoesNotContain("not needed", output, StringComparison.Ordinal);
 
         (status, output) = await module.TazelAsync(".", "fetch", "//nowhere/...");
@@ -578,7 +578,7 @@ public sealed class PortalTests
         Assert.True(status == 0, output);
         (status, output) = await both.TazelAsync("app", "fetch", "@json//...");
         Assert.True(status == 0, output);
-        Assert.Contains("fetched 1 module (1 of Tazel Portal Modules)", output, StringComparison.Ordinal);
+        Assert.Contains("fetched 1 module (1 from registries)", output, StringComparison.Ordinal);
         Assert.All(Lock.Lockfile.Read(Path.Combine(both.Root, "app", Lock.Lockfile.FileName)).Modules, module => Assert.Equal("beside", module.Registry));
     }
 

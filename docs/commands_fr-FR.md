@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:e5b8c37d416cf38d1e595c24c69d5a4f8ca7c07284103b697e3b0ff8941f17d2 -->
+<!-- translation-of: commands.md sha256:20597d8f1cd73bd26b09d63fef6bfcecb4ee79c1c240779b07f883bd5b768dd6 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -25,8 +25,8 @@
 | `tazel doctor` | vérifie les compilateurs locaux, le runtime, git, KVM/MicroVM sous Linux et l'état du daemon, sans avoir besoin d'un module |
 | `tazel dump [--cadre-celeste=...] [-o text\|json]` | examine l'état du daemon .NET qui tourne et de Cadre Celeste, sans démarrer de daemon |
 | `tazel ide compdb [labels] [-o <file>]` | écrit un `compile_commands.json` déterministe pour les cibles C/C++/ObjC (par défaut `//...`) |
-| `tazel fetch [<target-pattern>...]` | télécharge et vérifie les modules et les plugins dont le module dépend, sans rien construire ; avec des motifs, seulement les modules de Tazel Portal Modules dont ces cibles ont besoin |
-| `tazel vendor` | copie dans `vendor/` les modules de Tazel Portal Modules et leurs manifestes |
+| `tazel fetch [<target-pattern>...]` | télécharge et vérifie les modules et les plugins dont le module dépend, sans rien construire ; avec des motifs, seulement les modules des registres dont ces cibles ont besoin |
+| `tazel vendor` | copie dans `vendor/` les modules des registres et leurs manifestes |
 | `tazel clean [--expunge] [--dry-run]` | supprime les sorties, les journaux des tests, le cache de zig et les fichiers de projet compilés ; `--expunge` déplace tout `.tazel` dans la corbeille (voir `tazel trash`) ; `--dry-run` liste ce qui serait supprimé ou déplacé, et ne change rien |
 | `tazel doc [<subject> [<subtopic>...]] [--short\|--long]` | la documentation en pur Markdown sur la sortie standard, hors ligne : l'index, `cli [<command>...]` (l'aide des commandes) ou un sujet de cette documentation ; un sujet inconnu est `error[E0100]` avec une suggestion |
 | `tazel machine-readable cli [--format proto\|json] [--output <file>]` | toutes les commandes, options et valeurs de la ligne de commande, tirées du modèle qu'utilisent l'analyseur et `tazel help`, sous la forme du message `tazel.cli.v1.Cli` de [`cli.proto`](../src/Canonique.Tazel/Cli/Protos/tazel/cli/v1/cli.proto) (schéma 1) : protobuf par défaut, ou sa forme JSON. Le protobuf binaire va dans `--output` ou vers une sortie standard redirigée, et il est refusé sur un terminal |
@@ -660,6 +660,10 @@ profils avec llvm-profdata et écrit `coverage/coverage.lcov` dans le répertoir
 à côté de clang, sinon dans le PATH. Les tests Zig s'exécutent sans couverture.
 
 ## Tazel Portal Registry
+
+**Le Tazel Portal n'est pas encore ouvert ; il viendra après la 1.0.** D'ici là, une dépendance vient d'un registre de
+[`tazel_registries.txt`](#tazel_registriestxt) ou est un `LocalModule`, et un plugin est un `LocalPlugin`. Tazel ne demande rien au
+portail, et s'arrête avec une erreur qui le dit quand un module ne pourrait venir que de lui.
 
 Une dépendance `Module.From(new() { Group, Name, Version, Alias })` vient de Tazel Portal Registry, à `https://registry.tazel.net` (ou d'un autre registre configuré dans `tazel_registries.txt`). Sa `Version` est une version ou un intervalle NuGet
 ([Fichiers de projet](project-files_fr-FR.md)). Le solveur Z3 est le seul : il lit le manifeste de chaque module que les demandes

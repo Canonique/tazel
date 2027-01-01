@@ -327,7 +327,7 @@ internal sealed partial class Commands
         WarnAboutYanked(workspace.YankedModules);
         var left = unneeded.Count == 0
             ? ""
-            : $"; {unneeded.Count} module{(unneeded.Count == 1 ? "" : "s")} of Tazel Portal Modules not needed by them " +
+            : $"; {unneeded.Count} module{(unneeded.Count == 1 ? "" : "s")} from registries not needed by them " +
               $"({string.Join(", ", unneeded.Select(module => module.Key))})";
         reporter.Success($"{Fetched(workspace)} for {selected.Count} target{(selected.Count == 1 ? "" : "s")}{left}");
         return 0;
@@ -337,7 +337,7 @@ internal sealed partial class Commands
     {
         var plugins = workspace.PluginsOf.Values.Sum(list => list.Count);
         var done = Network.IsForbidden ? "found, without a network," : "fetched";
-        return $"{done} {Counted(workspace.External.Count, "module")} ({workspace.PortalModules.Count} of Tazel Portal Modules) and {Counted(plugins, "plugin")}";
+        return $"{done} {Counted(workspace.External.Count, "module")} ({workspace.PortalModules.Count} from registries) and {Counted(plugins, "plugin")}";
     }
 
     private static string Counted(int number, string noun) => number == 1 ? $"1 {noun}" : $"{number} {noun}s";
@@ -358,8 +358,8 @@ internal sealed partial class Commands
 
         WarnAboutYanked(registries.Yanked);
         reporter.Success(modules.Count == 0
-            ? "the module depends on no module of Tazel Portal Modules; its local modules and plugins are in it already"
-            : $"vendor/ holds the {modules.Count} module{(modules.Count == 1 ? "" : "s")} of Tazel Portal Modules the module needs");
+            ? "the module depends on no module of a registry; its local modules and plugins are in it already"
+            : $"vendor/ holds the {modules.Count} module{(modules.Count == 1 ? "" : "s")} from registries the module needs");
         return 0;
     }
 }

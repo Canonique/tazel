@@ -47,8 +47,8 @@ internal static class PluginPackages
             if (reference.Path is null)
             {
                 throw new ProjectException(
-                    $"{place}: {reference.Group}.{reference.Name} is a plugin of Tazel Portal, and this Tazel fetches no " +
-                    "plugins; use LocalPlugin.From with its archive");
+                    $"{place}: {reference.Group}.{reference.Name} would come from Tazel Portal Registry, which is not " +
+                    "open yet; use LocalPlugin.From with its archive");
             }
 
             var plugin = PrepareOne(mainRoot, module, reference, place);

@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- A module or plugin that could come from the Tazel Portal alone is an error that says that the portal is not open yet, and what to use
+  instead. It was a network error, and Tazel asks the portal nothing now.
 - **A `BUILD.csx` reads build settings of every module it may name, whichever loads first.** It failed when a dependency read a setting
   of its own dependency, and `tazel fetch` with targets failed for a setting of any dependency. A module of a registry whose setting is
   read is fetched for that.

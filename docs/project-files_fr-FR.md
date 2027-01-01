@@ -1,4 +1,4 @@
-<!-- translation-of: project-files.md sha256:935e5bb455acb069de3163a2b5659567c47b154de4588b3b0773df97ea3bef2a -->
+<!-- translation-of: project-files.md sha256:276f487fb2159a85d55124c757a5961376a236e1c99dbccca26a728ad342d587 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -69,7 +69,7 @@ toolchains = Toolchains.Define("//toolchains:clang");
   `group:module`, après avoir retenu le moins de modules possible.
 - `TazelVersion` a `Exactly`, `AtLeast`, `GreaterThan`, `AtMost`, `LessThan` et `Between`, qui comprend les deux bornes. Un Tazel
   hors de l'intervalle s'arrête en donnant l'intervalle et sa propre version.
-- Une dépendance est un `LocalModule` ou, avec `Module.From`, un module d'un registre comme Tazel Portal Modules
+- Une dépendance est un `LocalModule` ou, avec `Module.From`, un module d'un registre
   ([Commandes](commands_fr-FR.md#tazel-portal-registry)). Tazel vérifie son archive par son SHA-256 et l'extrait une fois sous
   `.tazel/`. Ses cibles publiques sont `@name//dir:x`.
 - `plugins` charge des archives locales de plugins ([Plugins](plugins_fr-FR.md)).
