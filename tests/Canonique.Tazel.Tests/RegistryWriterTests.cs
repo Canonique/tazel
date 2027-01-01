@@ -56,7 +56,7 @@ public sealed class RegistryWriterTests : IDisposable
         var (index, text) = (await client.IndexAsync("com.example", "json", Cancel))!.Value;
         Assert.Equal(["1.9.0", "1.10.0-rc.1", "1.10.0"], index.Versions.Select(entry => entry.Version));
         Assert.All(index.Versions, entry => Assert.Equal((Now, false), (entry.Pushed, entry.Yanked)));
-        Assert.Contains("https://schemas.tazel.net/registry-index.json", text, StringComparison.Ordinal);
+        Assert.Contains("https://schemas.tazel.net/registry/2026/12/index.json", text, StringComparison.Ordinal);
 
         var (manifest, path, _) = (await client.ManifestAsync("com.example", "json", NuGetVersion.Parse("1.9.0"), Cancel))!.Value;
         Assert.Equal("com.example/json/versions/1.9.0/manifest.json", path);
