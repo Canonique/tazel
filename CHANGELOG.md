@@ -8,6 +8,7 @@
 
 - **A `BUILD.csx` reads build settings of other packages whichever file runs first.** It failed with `E0500` when the other package had
   not run yet, which changed from run to run. Packages that read settings of each other are an error that names both.
+- A client that leaves before the daemon takes its connection no longer ends the daemon, and neither does a wait that Windows gives up.
 - **A compiler, archiver or linker that changed in place makes its outputs again.** After an update by a package manager everything
   stayed current, and the old program ran. The keys of shared caches know the version and the linker too; they knew the file of the
   compiler only. The first build with this Tazel therefore compiles everything once, and takes nothing that an older one shared.
