@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:857da61f687299da96ceac2ddc312fae4531323fe5e9d2025f6c663b85cd7ab8 -->
+<!-- translation-of: commands.md sha256:77f00dfd0ed6fc71d04e4336aacc46d14067d544626395905f6bf81c9ab453bd -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -92,6 +92,7 @@ avant `--`. Une commande, une option ou une valeur mal écrite reçoit une sugge
 | `--progress always\|auto\|never` | toutes | le compteur `[done/total]` d'un build |
 | `--quiet` | toutes | seulement les problèmes et la sortie de ce qui a été lancé |
 | `--message-format rich-stdio\|script-friendly-stdio\|jsonl\|xml` | toutes | la forme des messages ; `rich-stdio` par défaut |
+| `--message-language auto\|en-us\|fr-fr\|pt-br\|de-de\|ko-kr\|zu-za\|en-au\|ru-ru` | toutes | la langue de `rich-stdio` ; `auto`, par défaut, prend celle du système, ou `en-us`. Pour l'instant, elle ne traduit que les mots « error », « warning », « help » et « success », et les messages sont en anglais |
 | `--dotnet-settings Name=Value[,...]` | toutes | le runtime .NET de ce processus Tazel ([plus bas](#le-runtime-net-de-tazel)) |
 | `--nouser-options` | toutes | le `tazel_options.txt` de l'utilisateur, dans `$TAZEL_HOME/User/`, n'est pas lu |
 | `--noproject-options` | toutes | les autres couches de `tazel_options.txt` ne sont pas lues : les répertoires au-dessus, celle de cette machine pour le projet dans `$TAZEL_HOME/Projects/<key>/`, et celle du répertoire courant |

@@ -89,6 +89,7 @@ A misspelt command, option or value gets a hint that keeps how it was written: `
 | `--progress always\|auto\|never` | all | the `[done/total]` counter of a build |
 | `--quiet` | all | only problems and the output of what was run |
 | `--message-format rich-stdio\|script-friendly-stdio\|jsonl\|xml` | all | how messages are printed; `rich-stdio` is the default |
+| `--message-language auto\|en-us\|fr-fr\|pt-br\|de-de\|ko-kr\|zu-za\|en-au\|ru-ru` | all | the language of `rich-stdio`; `auto`, the default, takes that of the system, or `en-us`. So far it translates the words "error", "warning", "help" and "success" alone, and the messages are English |
 | `--dotnet-settings Name=Value[,...]` | all | the .NET runtime of this Tazel process ([below](#the-net-runtime-of-tazel)) |
 | `--nouser-options` | all | the user's `tazel_options.txt`, in `$TAZEL_HOME/User/`, is not read |
 | `--noproject-options` | all | the other layers of `tazel_options.txt` are not read: the directories above, this machine's for the project in `$TAZEL_HOME/Projects/<key>/`, and the current directory's |
