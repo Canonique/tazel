@@ -6,6 +6,10 @@
 
 ## Unreleased
 
+- **The messages of `--message-format=jsonl` and `xml` have a version.** `jsonl` begins with `{"kind":"start","protocol":1,"tazel":"…"}`, and `<tazel>`
+  has the same as attributes. `docs/messages.md` lists every kind with its fields and says what may change. A JSON document that a command
+  prints is an `output` message with `"format":"json"`.
+- `--test-output=streamed` with `--message-format=script-friendly-stdio` prints the lines of the tests. It crashed.
 - **`--since <commit>` takes only the targets that a change can affect**, for `build`, `test`, `coverage` and `query`:
   `tazel test //... --since main`. It follows includes without compiling, and takes more when it cannot tell.
 - **On Windows, too, `tazel` is a small program in C** that hands `build`, `test` and `query` to a running daemon without starting .NET.

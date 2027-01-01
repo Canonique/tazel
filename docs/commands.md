@@ -235,33 +235,12 @@ such as the labels of `tazel query`, is an `output` message.
   | `diagnostic` | `error[<code>]: <file>:<line>:<column>: <message>`, then `here: <label>` and `help: <help>` |
   | `warning` | `warning: <message>` |
   | `success` | `SUCCESS <message>` |
-  | `test` | `PASSED`, `CACHED`, `FAILED`, `TIMED-OUT`, `FLAKY` or `NOT-BUILT`, then `<label> <seconds> s` |
+  | `test` | `PASSED`, `CACHED`, `FAILED`, `TIMED-OUT`, `FLAKY`, `FLAKY-FAILED`, `NOT-BUILT`, `BUILT-NOT-TESTED` or `NOT-RUN`, then `<label> <seconds> s` |
   | `test-summary` | `TESTS <passed> passed, <failed> failed, <total> in all` |
   | `test-log` | `LOG <label>` |
   | `explanation` | `<code> <title> (<file>)` |
 
-- `jsonl`: one JSON object per message per line, its kind first: `{"kind":"error","code":"E0500","message":"..."}`.
-  A field without a value is left out; a command line is a list of strings, a table has `columns` and `rows`.
-- `xml`: one `<tazel>` document, written as the messages come and closed when the command ends. A message is an
-  element named by its kind with an element per field; the items of a list are `<item>`, the rows of a table
-  `<row>` of `<cell>`. A control character that XML cannot hold becomes U+FFFD.
-
-The fields of each kind:
-
-| Kind | Fields |
-| --- | --- |
-| `status` | `text` |
-| `action` | `done`, `total`, `description`, `output` |
-| `action-failed` | `description`, `command`, `output` |
-| `error` | `code`, `message`, `help`, `joke` |
-| `diagnostic` | `code`, `message`, `file`, `line`, `column`, `width`, `label`, `source`, `help`, `joke` |
-| `warning`, `success` | `message` |
-| `test` | `label`, `status` (`passed`, `cached`, `failed`, `timed-out`, `flaky`, `not-built`), `seconds` |
-| `test-summary` | `passed`, `failed`, `total` |
-| `test-log` | `label`, `log` |
-| `output` | `text` |
-| `table` | `columns`, `rows` |
-| `explanation` | `code`, `title`, `where`, `text`, `wrong`, `right`, `related` |
+- `jsonl` and `xml`: for programs. [Messages for Programs](messages.md) has every kind of message with its fields, and what may change.
 
 ## Builds, tests and runs
 

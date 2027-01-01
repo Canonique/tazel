@@ -458,6 +458,15 @@ internal sealed class Reporter : IDisposable
         }
     }
 
+    /// <summary>A JSON document that a command prints as its result; the messages say that their text is one.</summary>
+    public void Json(string document)
+    {
+        if (!Send(new Message("output", new Field("text", document), new Field("format", "json"))))
+        {
+            Plain(document);
+        }
+    }
+
     /// <summary>A heading of the output of a command, bold in rich-stdio.</summary>
     public void Strong(string text)
     {

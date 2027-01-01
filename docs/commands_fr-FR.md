@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:103ae629c537085f62e3a5bfd683dd0ae3c97e6e608c8a0a54d3b96cc1683e3c -->
+<!-- translation-of: commands.md sha256:857da61f687299da96ceac2ddc312fae4531323fe5e9d2025f6c663b85cd7ab8 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -239,33 +239,13 @@ exemple les étiquettes de `tazel query`, est un message `output`.
   | `diagnostic` | `error[<code>]: <file>:<line>:<column>: <message>`, puis `here: <label>` et `help: <help>` |
   | `warning` | `warning: <message>` |
   | `success` | `SUCCESS <message>` |
-  | `test` | `PASSED`, `CACHED`, `FAILED`, `TIMED-OUT`, `FLAKY` ou `NOT-BUILT`, puis `<label> <seconds> s` |
+  | `test` | `PASSED`, `CACHED`, `FAILED`, `TIMED-OUT`, `FLAKY`, `FLAKY-FAILED`, `NOT-BUILT`, `BUILT-NOT-TESTED` ou `NOT-RUN`, puis `<label> <seconds> s` |
   | `test-summary` | `TESTS <passed> passed, <failed> failed, <total> in all` |
   | `test-log` | `LOG <label>` |
   | `explanation` | `<code> <title> (<file>)` |
 
-- `jsonl` : un objet JSON par message et par ligne, son genre d'abord : `{"kind":"error","code":"E0500","message":"..."}`. Un champ
-  sans valeur est omis ; une ligne de commande est une liste de chaînes, un tableau a `columns` et `rows`.
-- `xml` : un document `<tazel>`, écrit à mesure que les messages arrivent et fermé à la fin de la commande. Un message est un élément
-  nommé par son genre, avec un élément par champ ; les éléments d'une liste sont des `<item>`, les lignes d'un tableau des `<row>` de
-  `<cell>`. Un caractère de contrôle que XML ne peut pas contenir devient U+FFFD.
-
-Les champs de chaque genre :
-
-| Genre | Champs |
-| --- | --- |
-| `status` | `text` |
-| `action` | `done`, `total`, `description`, `output` |
-| `action-failed` | `description`, `command`, `output` |
-| `error` | `code`, `message`, `help`, `joke` |
-| `diagnostic` | `code`, `message`, `file`, `line`, `column`, `width`, `label`, `source`, `help`, `joke` |
-| `warning`, `success` | `message` |
-| `test` | `label`, `status` (`passed`, `cached`, `failed`, `timed-out`, `flaky`, `not-built`), `seconds` |
-| `test-summary` | `passed`, `failed`, `total` |
-| `test-log` | `label`, `log` |
-| `output` | `text` |
-| `table` | `columns`, `rows` |
-| `explanation` | `code`, `title`, `where`, `text`, `wrong`, `right`, `related` |
+- `jsonl` et `xml` : pour les programmes. [Messages pour les programmes](messages_fr-FR.md) donne chaque genre de message avec ses champs, et ce qui
+  peut changer.
 
 ## Builds, tests et exécutions
 

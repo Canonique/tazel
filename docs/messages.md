@@ -1,0 +1,93 @@
+<!-- SPDX-FileCopyrightText: 2027 Canonique <contact@canonique.co> -->
+<!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
+
+# Messages for Programs
+
+[Français](messages_fr-FR.md)
+
+A program that starts Tazel, such as an IDE or a CI system, reads its messages with `--message-format=jsonl` or
+`--message-format=xml`. The formats for people are in [Commands](commands.md#message-formats).
+
+```sh
+tazel build //... --message-format=jsonl
+```
+
+```json
+{"kind":"start","protocol":1,"tazel":"0.9.0"}
+{"kind":"status","text":"loading the module for linux-amd64, debug"}
+{"kind":"action","done":1,"total":2,"description":"Compiling a.c"}
+{"kind":"success","message":"built 1 target"}
+```
+
+- **`jsonl`:** one JSON object on each line, its `kind` first.
+- **`xml`:** one `<tazel>` document with an element for each message and one in it for each field. The items of a list are
+  `<item>`, the rows of a table `<row>` with `<cell>`. A control character that XML cannot hold becomes U+FFFD. Instead
+  of a `start` message, `<tazel>` has the attributes `protocol` and `version`.
+
+## What May Change
+
+- **New kinds and fields can come with every version of Tazel.** Skip what you do not know.
+- **`protocol` goes up** when a kind or a field goes away or means something else. Stop, or warn, when it is higher than the one
+  you know.
+- **The texts are for people** and change at any time, and so does the order of messages that come from different actions. Decide
+  by `kind`, `code` and `status`, and by the exit status of Tazel.
+- A field without a value is left out.
+
+## Commands That Print JSON
+
+`tazel version -o json` and the JSON formats of `tazel query` print a document. With `--message-format=jsonl` it is the `text`
+of an `output` message, which then has `"format":"json"`. To get the document alone, leave `--message-format` out.
+
+## Kinds and Fields
+
+| Kind | Field | Value |
+| --- | --- | --- |
+| `start` | `protocol` | the version of the messages, `1` |
+| `start` | `tazel` | the version of Tazel |
+| `status` | `text` | what Tazel does now |
+| `action` | `done` | how many actions have ended |
+| `action` | `total` | how many there are |
+| `action` | `description` | what the action makes, such as `Compiling a.c` |
+| `action` | `output` | what its command printed |
+| `action-failed` | `description` | as above |
+| `action-failed` | `command` | the command line, a list |
+| `action-failed` | `output` | what it printed |
+| `error` | `code` | the code that `tazel explain` takes |
+| `error` | `message` | what is wrong |
+| `error` | `help` | what to do |
+| `error` | `joke` | a light line, for people |
+| `diagnostic` | `code` | the same as of `error` |
+| `diagnostic` | `message` | what is wrong |
+| `diagnostic` | `file` | the file, relative to the module |
+| `diagnostic` | `line` | the line, from 1 |
+| `diagnostic` | `column` | the column, from 1 |
+| `diagnostic` | `width` | how many characters it is about |
+| `diagnostic` | `label` | what to say at that place |
+| `diagnostic` | `source` | the text of the line |
+| `diagnostic` | `help` | what to do |
+| `diagnostic` | `joke` | a light line, for people |
+| `warning` | `message` | what to look at |
+| `success` | `message` | what has worked |
+| `test` | `label` | the label of the test |
+| `test` | `status` | `passed`, `cached`, `failed`, `timed-out`, `flaky`, `flaky-failed`, `not-built`, `built-not-tested` or `not-run` |
+| `test` | `seconds` | how long it ran |
+| `test-output` | `label` | the label of the test |
+| `test-output` | `text` | a line it printed, with `--test-output=streamed` |
+| `test-log` | `label` | the label of the test |
+| `test-log` | `log` | all that it printed |
+| `test-summary` | `passed` | how many tests passed |
+| `test-summary` | `failed` | how many failed |
+| `test-summary` | `not-tested` | how many were built for another platform; left out at 0 |
+| `test-summary` | `not-run` | how many did not run; left out at 0 |
+| `test-summary` | `total` | how many there are |
+| `output` | `text` | what the command prints as its result |
+| `output` | `format` | `json` when the text is a JSON document |
+| `table` | `columns` | the header, a list |
+| `table` | `rows` | the rows, each a list |
+| `explanation` | `code` | the code of the error |
+| `explanation` | `title` | its name |
+| `explanation` | `where` | the files it is about |
+| `explanation` | `text` | what it means |
+| `explanation` | `wrong` | an example that causes it |
+| `explanation` | `right` | the same without it |
+| `explanation` | `related` | codes that are close to it, a list |

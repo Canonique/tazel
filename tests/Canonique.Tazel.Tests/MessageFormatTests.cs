@@ -34,6 +34,8 @@ public sealed class MessageFormatTests
             reporter.TestSummary([new TestOutcome("//:t", TestStatus.Passed, TimeSpan.FromSeconds(1.25), ""),
                 new TestOutcome("//:u", TestStatus.TimedOut, TimeSpan.FromSeconds(3), "")]);
             reporter.TestLog("//:u", "line one\nline two\n");
+            reporter.TestLine("//:u", "as it came");
+            reporter.Json("{}");
             reporter.Plain("//:a\n//:b");
             reporter.Strong("com.example:json  latest 1.0.0");
             reporter.Table(["Version", "Pushed"], [["1.0.0", "2026-11-26"], ["0.9.0 yanked", "2026-11-20"]]);
@@ -89,6 +91,8 @@ public sealed class MessageFormatTests
             LOG //:u
               line one
               line two
+            as it came
+            {}
             //:a
             //:b
             com.example:json  latest 1.0.0
@@ -104,19 +108,70 @@ public sealed class MessageFormatTests
     {
         var lines = Everything(MessageFormat.Jsonl).TrimEnd('\n').Split('\n');
         var kinds = lines.Select(line => JsonDocument.Parse(line).RootElement.GetProperty("kind").GetString()).ToList();
-        Assert.Equal(["status", "action", "action", "action-failed", "error", "diagnostic", "warning", "success", "test",
-            "test", "test-summary", "test-log", "output", "output", "table"], kinds);
-        var diagnostic = JsonDocument.Parse(lines[5]).RootElement;
+        Assert.Equal(["start", "status", "action", "action", "action-failed", "error", "diagnostic", "warning", "success", "test",
+            "test", "test-summary", "test-log", "test-output", "output", "output", "output", "table"], kinds);
+        var diagnostic = JsonDocument.Parse(lines[6]).RootElement;
         Assert.Equal(2, diagnostic.GetProperty("line").GetInt32());
         Assert.Equal(5, diagnostic.GetProperty("column").GetInt32());
         Assert.Equal("tazel_envs.txt", diagnostic.GetProperty("file").GetString());
         // An action with no output has no output field; a list stays a list.
-        Assert.False(JsonDocument.Parse(lines[2]).RootElement.TryGetProperty("output", out _));
+        Assert.False(JsonDocument.Parse(lines[3]).RootElement.TryGetProperty("output", out _));
         Assert.Equal(["cc", "-c", "b c.c"],
-            JsonDocument.Parse(lines[3]).RootElement.GetProperty("command").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal(1.25, JsonDocument.Parse(lines[8]).RootElement.GetProperty("seconds").GetDouble());
-        Assert.Equal("timed-out", JsonDocument.Parse(lines[9]).RootElement.GetProperty("status").GetString());
-        Assert.Equal("0.9.0 yanked", JsonDocument.Parse(lines[14]).RootElement.GetProperty("rows")[1][0].GetString());
+            JsonDocument.Parse(lines[4]).RootElement.GetProperty("command").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(1.25, JsonDocument.Parse(lines[9]).RootElement.GetProperty("seconds").GetDouble());
+        Assert.Equal("timed-out", JsonDocument.Parse(lines[10]).RootElement.GetProperty("status").GetString());
+        Assert.Equal("0.9.0 yanked", JsonDocument.Parse(lines[17]).RootElement.GetProperty("rows")[1][0].GetString());
+    }
+
+    [Fact]
+    public async Task TheFirstMessageSaysWhatToExpect()
+    {
+        using var module = new TemporaryModule();
+        foreach (var arguments in new string[][] { ["version", "-o", "json"], ["build", "--nope"] })
+        {
+            var (_, output) = await module.TazelAsync("", [.. arguments, "--message-format=jsonl", "--quiet"]);
+            var lines = output.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n').Select(line => JsonDocument.Parse(line).RootElement).ToList();
+            Assert.Equal(("start", MessageWriter.Protocol, Commands.TazelVersion.ToString(3)),
+                (lines[0].GetProperty("kind").GetString(), lines[0].GetProperty("protocol").GetInt32(), lines[0].GetProperty("tazel").GetString()));
+            Assert.Single(lines, line => line.GetProperty("kind").GetString() == "start");
+            if (arguments[0] == "version")
+            {
+                Assert.Equal("json", lines[1].GetProperty("format").GetString());
+                Assert.Equal(JsonValueKind.Object, JsonDocument.Parse(lines[1].GetProperty("text").GetString()!).RootElement.ValueKind);
+            }
+        }
+    }
+
+    // The page is written by hand, so this keeps it and the code from growing apart.
+    [Theory]
+    [InlineData("messages.md")]
+    [InlineData("messages_fr-FR.md")]
+    public void TheDocumentationNamesEveryKindWithItsFields(string page)
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root!.FullName, "Tazel.slnx")))
+        {
+            root = root.Parent;
+        }
+
+        var sent = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.SortedSet<string>>(StringComparer.Ordinal);
+        foreach (var file in new[] { "Reporter.cs", "Messages.cs" })
+        {
+            var code = File.ReadAllText(Path.Combine(root.FullName, "src", "Canonique.Tazel", "Output", file));
+            foreach (var part in code.Split("new Message(\"").Skip(1))
+            {
+                var kind = part[..part.IndexOf('"', StringComparison.Ordinal)];
+                var fields = System.Text.RegularExpressions.Regex.Matches(part[..part.IndexOf(';', StringComparison.Ordinal)], "new Field\\(\"([a-z-]+)\"");
+                sent.TryAdd(kind, new(StringComparer.Ordinal));
+                sent[kind].UnionWith(fields.Select(match => match.Groups[1].Value));
+            }
+        }
+
+        var written = File.ReadAllLines(Path.Combine(root.FullName, "docs", page)).Where(line => line.StartsWith("| `", StringComparison.Ordinal))
+            .Select(line => line.Split('|')).Where(cells => cells.Length == 5)
+            .Select(cells => (Kind: cells[1].Trim(' ', '`'), Field: cells[2].Trim(' ', '`'))).ToLookup(row => row.Kind, row => row.Field);
+        Assert.Equal(sent.Keys.Order(StringComparer.Ordinal), written.Select(rows => rows.Key).Order(StringComparer.Ordinal));
+        Assert.All(sent, kind => Assert.Equal(kind.Value, written[kind.Key].Order(StringComparer.Ordinal)));
     }
 
     [Fact]
@@ -136,7 +191,8 @@ public sealed class MessageFormatTests
     {
         var document = XDocument.Parse(Everything(MessageFormat.Xml));
         Assert.Equal("tazel", document.Root!.Name.LocalName);
-        Assert.Equal(15, document.Root.Elements().Count());
+        Assert.Equal(17, document.Root.Elements().Count());
+        Assert.Equal(("1", Commands.TazelVersion.ToString(3)), (document.Root.Attribute("protocol")!.Value, document.Root.Attribute("version")!.Value));
         var failed = document.Root.Element("action-failed")!;
         Assert.Equal(["cc", "-c", "b c.c"], failed.Element("command")!.Elements("item").Select(e => e.Value));
         Assert.Equal("1.25", document.Root.Element("test")!.Element("seconds")!.Value);
@@ -187,7 +243,7 @@ public sealed class MessageFormatTests
         module.Write("MODULE.csx", TemporaryModule.ModuleFile);
         var (status, output) = await module.TazelAsync("", "build", "--nope", "--message-format=jsonl");
         Assert.Equal(2, status);
-        var error = JsonDocument.Parse(output.Trim()).RootElement;
+        var error = JsonDocument.Parse(output.ReplaceLineEndings("\n").Trim().Split('\n')[^1]).RootElement;
         Assert.Equal("E0100", error.GetProperty("code").GetString());
     }
 
