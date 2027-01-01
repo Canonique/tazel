@@ -125,6 +125,7 @@ A misspelt command, option or value gets a hint that keeps how it was written: `
 | `--test-timeout <seconds>` | test, coverage | one time limit for every test, its own `Timeout` included; or four, separated by commas, for small, medium, large and enormous tests without a `Timeout`, with `-1` for the default of a size |
 | `--local-test-jobs <n>` | test, coverage | how many tests run at once on this machine, apart from `--jobs`, which counts build actions; a test tagged `exclusive` still runs alone |
 | `--runs-per-test <n>` | test, coverage | each test runs `n` times (1 to 1000), and none comes from the cache; a test whose runs disagree is reported `FLAKY (runs disagree)` and fails, with each run's result in its log |
+| `--since <commit>` | build, test, coverage, query | only the targets that a change since the commit can affect; see [Only What Changed](#only-what-changed) |
 | `--flaky-test-attempts <n>\|default` | test, coverage | how many attempts each test gets before it fails (1 to 10), as Bazel's `--flaky_test_attempts`; `default` gives three to a test marked `Flaky` and one to the rest. A test that passes on a later attempt is reported `FLAKY` and passes |
 | `--test-output summary\|errors\|all\|streamed` | test, coverage | which test logs are printed: none, those of the tests that failed (the default), every one, or each line as it comes, with the tests run one at a time |
 | `--test-summary short\|terse\|detailed\|none` | test, coverage | the table after the tests: a row for every test (the default), rows only for the tests that did not pass, every row with the file that keeps its log, or no table |
@@ -624,6 +625,32 @@ double quotes, single quotes or backticks and have no escapes. `<N>` is the Nth 
 them. The longest name that fits the command line wins, and `--` ends the name. Each command ends with `;`, which the
 last one in the file may leave out, as may the last option of `tazel_options.txt` and the last value of
 `tazel_envs.txt`.
+
+## Only What Changed
+
+```sh
+tazel test //... --since main
+```
+
+Of the targets that the labels name, this takes those that a change can affect. A change is what differs between the commit that `main` and
+`HEAD` have in common and the files as they are now, committed or not. It helps most in CI, where a fresh machine has no cache.
+`tazel query //... --since main` prints the same targets.
+
+| What changed | What is taken |
+| --- | --- |
+| a file that a target lists, or that one of its files leads to by `#include`, `@import` or the like | the target and all that depend on it |
+| `BUILD.csx`, or a file that is gone | all targets of the package and what depends on them |
+| `MODULE.csx`, `LOCK.sqlite3`, a settings, registries or ignore file, `vendor/`, a file that `MODULE.csx` names, a submodule | everything |
+| `BUILD.csx` of a package with toolchains, platforms or build settings | everything |
+| anything else, such as a `README.md` | nothing |
+
+Nothing is compiled to find this out, so Tazel takes more when it cannot tell: every file that a name could stand for, each
+target with an `#include` of a macro, and each package whose `BUILD.csx` reads files itself. Tazel says how many targets it
+took, and why when it took all. With none, the command ends with 0. What is not in Git is not seen: an ignored file, a
+compiler that was updated, a variable of the environment.
+
+A shallow clone may not reach the commit in common, which is an error. `actions/checkout` gets the whole history with
+`fetch-depth: 0`.
 
 ## Queries
 

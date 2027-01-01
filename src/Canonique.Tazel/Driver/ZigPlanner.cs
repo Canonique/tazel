@@ -294,6 +294,14 @@ internal sealed partial class Planner
         return options;
     }
 
+    /// <summary>The sources of a Zig target that names none: every .zig file below the directory of its root file.</summary>
+    internal static Files DefaultZigSources(ZigModuleSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var directory = (Path.GetDirectoryName(settings.RootSourceFile) ?? "").Replace('\\', '/');
+        return new Glob(directory.Length == 0 ? "**/*.zig" : $"{directory}/**/*.zig");
+    }
+
     // The sources a Zig target names, or without any, every .zig file below the directory of its root file.
     private Files ZigSourcesOf(ProjectTarget target, ZigModuleSettings settings)
     {
@@ -304,9 +312,7 @@ internal sealed partial class Planner
 
         if (!_defaultZigSources.TryGetValue(target, out var files))
         {
-            var rootDirectory = (Path.GetDirectoryName(settings.RootSourceFile) ?? "").Replace('\\', '/');
-            files = new Glob(rootDirectory.Length == 0 ? "**/*.zig" : $"{rootDirectory}/**/*.zig");
-            _defaultZigSources[target] = files;
+            _defaultZigSources[target] = files = DefaultZigSources(settings);
         }
 
         return files;

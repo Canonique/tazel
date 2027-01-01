@@ -86,6 +86,9 @@ internal sealed record BuildFlags
     /// </summary>
     public bool WorkingSetDisabled { get; init; }
 
+    /// <summary><c>--since</c>: only the targets that a change since this commit can affect; null for all.</summary>
+    public string? Since { get; init; }
+
     /// <summary><c>--working-set-strict</c>: fail immediately when an external edit intersects the verification set.</summary>
     public bool WorkingSetStrict { get; init; }
 

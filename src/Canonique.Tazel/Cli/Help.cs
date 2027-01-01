@@ -26,6 +26,7 @@ internal static class Help
                                         its edits can change in memory; empty (--working-set=) takes back what was given
                                         before (no effect until the daemon keeps the graph between commands)
           --working-set-strict          fail on an edit outside the working set instead of loading the graph again
+          --since <commit>              build, test and coverage: only the targets that a change since then can affect
           --source-digests              let Clang write a digest of each source into debug information, by which a debugger
                                         sees that a source has changed; then an edited comment compiles its file again
           --keep-going                  go on with what does not depend on a failed action
@@ -177,6 +178,8 @@ internal static class Help
               tests(x)                         the tests of x
               x + y, x - y, x ^ y              union, difference, intersection; also union, except, intersect
             An operator stands apart, with spaces around it.
+
+              --since <commit>                 only the targets that a change since then can affect
 
             Examples:
               tazel query 'deps(//app:greeter)'

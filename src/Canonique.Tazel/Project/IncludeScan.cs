@@ -31,14 +31,14 @@ internal sealed partial class IncludeScan
 
     // include, include_next, __has_include, import, embed, .incbin and @import, @embedFile and @cInclude of Zig, each with its name.
     [GeneratedRegex("""(?:include(?:_next)?|import|embed(?:File)?|incbin)(?:\s|\(|/\*.*?\*/)*(?:"(?<quoted>[^"\r\n]+)"|<(?<angled>[^>\r\n]+)>)""",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
     private static partial Regex Named();
 
     // #include NAME, and the @import of Objective-C, whose module can stand for any header.
-    [GeneratedRegex("""(?:\#\s*(?:include(?:_next)?|import|embed)|@import)(?:\s|/\*.*?\*/)+[A-Za-z_]""", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("""(?:\#\s*(?:include(?:_next)?|import|embed)|@import)(?:\s|/\*.*?\*/)+[A-Za-z_]""", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex Computed();
 
-    [GeneratedRegex("""\\\r?\n""", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("""\\\r?\n""", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex Continued();
 
     /// <summary>Whether <paramref name="file"/> has changed, leads to a file that has, or to one of which nobody can say.</summary>

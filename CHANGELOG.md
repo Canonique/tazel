@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- **`--since <commit>` takes only the targets that a change can affect**, for `build`, `test`, `coverage` and `query`:
+  `tazel test //... --since main`. It follows includes without compiling, and takes more when it cannot tell.
 - **On Windows, too, `tazel` is a small program in C** that hands `build`, `test` and `query` to a running daemon without starting .NET.
   The .NET program is `tazel-net.exe` beside it. Output goes to the console as UTF-16, whatever its code page is.
 - **The Ferme names the blobs of an action that it lacks**, as the Remote Execution API asks for, so a client such as Bazel uploads them again
