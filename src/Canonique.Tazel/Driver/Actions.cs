@@ -208,10 +208,34 @@ internal sealed class Digests
     /// <summary>What a compiler sees of <paramref name="file"/>; null when only <see cref="Of"/> can tell a change of it.</summary>
     public CodeDigest? CodeOf(string file) => _code.GetOrAdd(file, ReadCode);
 
+    // As _known, for the programs that actions start.
+    private readonly ConcurrentDictionary<string, string> _tools = new(StringComparer.Ordinal);
+
+    /// <summary>What tells <paramref name="program"/> from another version of itself, see <see cref="Tools.IdentityOf"/>.</summary>
+    public string ToolOf(string program) => _tools.GetOrAdd(program, path => Tools.IdentityOf(path) ?? Tools.Missing);
+
+    /// <summary>
+    /// What binds a shared result of <paramref name="action"/> to the programs of this machine that made it; empty when it
+    /// names none, and null when one cannot be read.
+    /// </summary>
+    public string? ToolsOf(BuildAction action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var tools = Tools.Of(action);
+        if (tools.Count == 0)
+        {
+            return Path.IsPathFullyQualified(action.Command[0]) ? Of(action.Command[0]) : "";
+        }
+
+        var identities = tools.Select(ToolOf).ToList();
+        return identities.Contains(Tools.Missing, StringComparer.Ordinal) ? null : Sha256(Encoding.UTF8.GetBytes(string.Join('\n', identities)));
+    }
+
     /// <summary>Forgets <paramref name="file"/>, before or after a build writes it.</summary>
     public void Forget(string file)
     {
         _known.TryRemove(file, out _);
+        _tools.TryRemove(file, out _);
         _code.TryRemove(file, out _);
     }
 
@@ -283,15 +307,20 @@ internal sealed class ActionCache(Digests digests, ActionStore store, bool enabl
         }
 
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        var programs = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in record.Files)
         {
             files[file.Path] = file.Digest;
+            if (file.Role == RecordedRole.Tool)
+            {
+                programs.Add(file.Path);
+            }
         }
 
         var outputs = action.Outputs.Select(action.Full).ToHashSet(StringComparer.Ordinal);
         foreach (var (file, was) in files.OrderBy(entry => outputs.Contains(entry.Key)).ThenBy(entry => entry.Key, StringComparer.Ordinal))
         {
-            var now = digests.Of(file);
+            var now = programs.Contains(file) ? digests.ToolOf(file) : digests.Of(file);
             if (now != was)
             {
                 var cause = outputs.Contains(file) ? RebuildCause.OutputChanged : RebuildCause.InputChanged;
@@ -308,7 +337,10 @@ internal sealed class ActionCache(Digests digests, ActionStore store, bool enabl
             }
         }
 
-        return null;
+        // A record of Tazel 0.8 names no program, so nobody knows which one made the outputs.
+        return Tools.Of(action).FirstOrDefault(tool => !files.ContainsKey(tool)) is { } unknown
+            ? Reason(action, RebuildCause.InputAdded, unknown, null, digests.ToolOf(unknown))
+            : null;
     }
 
     /// <summary>A reason for <paramref name="action"/>.</summary>
@@ -330,7 +362,7 @@ internal sealed class ActionCache(Digests digests, ActionStore store, bool enabl
         var files = new SortedDictionary<string, RecordedRole>(StringComparer.Ordinal);
         foreach (var (paths, role) in new[]
         {
-            (discovered, RecordedRole.Discovered), (action.Inputs, RecordedRole.Input), (action.Outputs, RecordedRole.Output),
+            (Tools.Of(action), RecordedRole.Tool), (discovered, RecordedRole.Discovered), (action.Inputs, RecordedRole.Input), (action.Outputs, RecordedRole.Output),
         })
         {
             foreach (var path in paths)
@@ -340,7 +372,7 @@ internal sealed class ActionCache(Digests digests, ActionStore store, bool enabl
         }
 
         var recorded = files.Select(entry => new RecordedFile(
-            entry.Key, digests.Of(entry.Key) ?? throw new IOException($"{entry.Key} was not written or cannot be read"), entry.Value));
+            entry.Key, (entry.Value == RecordedRole.Tool ? digests.ToolOf(entry.Key) : digests.Of(entry.Key)) ?? throw new IOException($"{entry.Key} was not written or cannot be read"), entry.Value));
         store.Write(new ActionRecord(
             ActionStore.IdOf(action), action.Full(action.Outputs[0]), action.Key, action.Kind, action.Target, [.. recorded]));
     }

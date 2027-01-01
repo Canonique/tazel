@@ -21,6 +21,9 @@ internal enum RecordedRole
 
     /// <summary>An output the action wrote.</summary>
     Output,
+
+    /// <summary>A program of this machine that made the outputs; its digest is <see cref="Tools.IdentityOf"/>.</summary>
+    Tool,
 }
 
 /// <summary>A file of an action's record: its full path, its SHA-256 and why it is there.</summary>

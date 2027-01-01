@@ -33,6 +33,9 @@ internal sealed class ActionGraph
     /// <summary>The kind of a source or header of which only the code counts, not the comments; its name is that of the file.</summary>
     private const string CodeKind = "code";
 
+    /// <summary>The kind of a program that makes the outputs of an action, see <see cref="Tools"/>; its name is its path.</summary>
+    private const string ToolKind = "tool";
+
     private const string KeyKind = "actionkey";
     private const string ActionKind = "action";
 
@@ -80,6 +83,8 @@ internal sealed class ActionGraph
             ValueTask.FromResult(Resolve(key.Name, previousStamp, previousHash, path => _digests.Of(path) ?? "unreadable")));
         _engine.RegisterInputResolver(CodeKind, (key, previousStamp, previousHash, _) =>
             ValueTask.FromResult(Resolve(key.Name, previousStamp, previousHash, CodeOrBytes)));
+        _engine.RegisterInputResolver(ToolKind, (key, previousStamp, previousHash, _) =>
+            ValueTask.FromResult(Resolve(key.Name, previousStamp, previousHash, path => _digests.ToolOf(path))));
     }
 
     /// <summary>
@@ -201,6 +206,7 @@ internal sealed class ActionGraph
         var dependencies = new List<NodeKey> { KeyOf(action) };
         dependencies.AddRange(action.Prerequisites.Select(NodeOf));
         var code = CodeFilesOf(action, files);
+        dependencies.AddRange(Tools.Of(action).Where(tool => !seen.Contains(tool)).Select(tool => new NodeKey(ToolKind, tool)));
         dependencies.AddRange(files.Select(file => new NodeKey(code.Contains(file) ? CodeKind : FileKind, file)));
         var outputs = new StringBuilder();
         foreach (var output in action.Outputs.Select(action.Full))
@@ -395,7 +401,10 @@ internal sealed class ActionGraph
     private static NodeKey KeyOf(BuildAction action) => new(KeyKind, ActionStore.IdOf(action));
 
     // The action's key is an input set by the build itself; the same key as before is no change.
-    private void SetKey(BuildAction action) => _engine.SetInput(KeyOf(action), null, ContentHash.FromString(action.Key));
+    private void SetKey(BuildAction action) => _engine.SetInput(KeyOf(action), null, ContentHash.FromString(KeyVersion + action.Key));
+
+    // Another one than the last makes every action ask the action cache once: graphs of Tazel 0.8 do not know the programs.
+    private const string KeyVersion = "2\n";
 
     // The file's state by its stamp: the old hash when the stamp did not move, else its digest.
     private (object? Value, ContentHash Hash, string? Stamp) Resolve(

@@ -172,9 +172,14 @@ internal sealed class CacheChecks(string root)
     {
         reason = null;
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        var programs = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in record.Files)
         {
             files[file.Path] = file.Digest;
+            if (file.Role == RecordedRole.Tool)
+            {
+                programs.Add(file.Path);
+            }
         }
 
         var output = record.Output;
@@ -184,7 +189,8 @@ internal sealed class CacheChecks(string root)
             return RecordState.Broken;
         }
 
-        var changed = files.Where(entry => DigestOf(entry.Key) != entry.Value).Select(entry => entry.Key).ToList();
+        var changed = files.Where(entry =>
+            (programs.Contains(entry.Key) ? Driver.Tools.IdentityOf(entry.Key) ?? Driver.Tools.Missing : DigestOf(entry.Key)) != entry.Value).Select(entry => entry.Key).ToList();
         if (changed.Count == 0)
         {
             return RecordState.Valid;
