@@ -184,8 +184,9 @@ public sealed class RemoteSettings
     /// <summary>The token that signs in.</summary>
     public string? Token { get; init; }
 
-    /// <summary>The key that checks what is read.</summary>
-    public string? PublicKey { get; init; }
+    /// <summary>The keys that check what is read: what one of them signed is taken. Without a key everything is.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public KeyList PublicKey { get; init => field = value ?? []; } = [];
 
     /// <summary>The key that signs what is written.</summary>
     public string? SigningKey { get; init; }
@@ -193,8 +194,9 @@ public sealed class RemoteSettings
     /// <summary>The key (<c>ml-kem-768:</c>) that seals what is written, for the holders of the DecryptionKey.</summary>
     public string? EncryptionKey { get; init; }
 
-    /// <summary>The key (<c>ml-kem-768:</c>) that opens what is read; with it, only sealed results are taken.</summary>
-    public string? DecryptionKey { get; init; }
+    /// <summary>The keys (<c>ml-kem-768:</c>) that open what is read; with one, only results sealed for it are taken.</summary>
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public KeyList DecryptionKey { get; init => field = value ?? []; } = [];
 
     /// <summary>The instance name of a REAPI server (<c>grpcs://</c>, <c>grpc://</c>, <c>grpc+unix://</c>); default: "".</summary>
     public string Instance { get; init; } = "";

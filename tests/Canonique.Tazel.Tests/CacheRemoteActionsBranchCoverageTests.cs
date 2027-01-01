@@ -168,22 +168,22 @@ public sealed class CacheRemoteActionsBranchCoverageTests : IDisposable
         var otherDec = CacheEncryptionKey.ParseDecryption(otherDecText, "test");
 
         using var sealedStore = new MemoryRemoteStore();
-        var writer = new RemoteActions(sealedStore, read: true, write: true, new Digests(), warnings.Add, trusted: pub, signing: sign, encrypting: enc, decrypting: dec);
+        var writer = new RemoteActions(sealedStore, read: true, write: true, new Digests(), warnings.Add, trusted: [pub], signing: sign, encrypting: enc, decrypting: [dec]);
         await writer.StoreAsync(action, ct);
         Assert.True(await writer.HoldsTrustedAsync(action, ct));
         File.Delete(Path.Combine(_root, "out.o"));
         Assert.True(await writer.FetchAsync(action, ct));
 
         // Reader without DecryptionKey refuses sealed result and warns once
-        var noDecReader = new RemoteActions(sealedStore, read: true, write: false, new Digests(), warnings.Add, trusted: pub);
+        var noDecReader = new RemoteActions(sealedStore, read: true, write: false, new Digests(), warnings.Add, trusted: [pub]);
         Assert.False(await noDecReader.FetchAsync(action, ct));
 
         // Reader with wrong DecryptionKey fails opening discovered inputs and warns
-        var wrongDecReader = new RemoteActions(sealedStore, read: true, write: false, new Digests(), warnings.Add, trusted: pub, decrypting: otherDec);
+        var wrongDecReader = new RemoteActions(sealedStore, read: true, write: false, new Digests(), warnings.Add, trusted: [pub], decrypting: [otherDec]);
         Assert.False(await wrongDecReader.FetchAsync(action, ct));
 
         // Reader with trusted key refuses unsigned plain store result and warns
-        var strictReader = new RemoteActions(store, read: true, write: false, new Digests(), warnings.Add, trusted: pub);
+        var strictReader = new RemoteActions(store, read: true, write: false, new Digests(), warnings.Add, trusted: [pub]);
         Assert.False(await strictReader.FetchAsync(action, ct));
 
         // Path traversal in cached ActionResult is refused

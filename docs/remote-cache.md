@@ -117,6 +117,13 @@ cache = Cache.Define(new() {
 - With a `PublicKey`, a result is taken only when its record names the algorithm of that key and the key verifies
   its signature. An unsigned result, one signed by another key, and one signed with another algorithm are not taken;
   that is said once as a warning, and the actions run here.
+- `PublicKey` takes several keys while a new one takes the place of the old. Give every reader both, then sign with the new one,
+  and take the old one out when its results are no longer needed:
+
+  ```cs
+  PublicKey = ["ed25519+ml-dsa-65:<new>", "ed25519+ml-dsa-65:<old>"],
+  ```
+
 - Writing with a `PublicKey` and no `SigningKey` is said as a warning: no reader that trusts the key takes what such a
   build writes.
 
@@ -148,7 +155,8 @@ Remote = Remote.From("https://cache.example.com", new() {
 - A chunk is bound to its file, its place in the file and the end of the file. A sealed file therefore cannot be
   changed, cut short, reordered, or passed off as another file of the result.
 - A reader with a `DecryptionKey` takes only results sealed for it; a reader without one takes no sealed result. Either
-  way, a result it cannot open is said once as a warning, and the actions run here.
+  way, a result it cannot open is said once as a warning, and the actions run here. `DecryptionKey` takes several keys as
+  `PublicKey` does; a result says for which pair it was sealed.
 - The cache still sees the paths of the files and their exact sizes. It does not see their content, nor
   the inputs the compiler found by itself.
 - Signing and sealing go together. A signature covers the encapsulation and the sealed files, so a reader who trusts

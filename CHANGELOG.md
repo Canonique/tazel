@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- **`PublicKey` and `DecryptionKey` of a remote cache take several keys**, so a key can be replaced without losing what the last one
+  signed or sealed. One key is written as before. A sealed result names the pair it is for, and those of an older Tazel are not taken.
 - A client that leaves before the daemon takes its connection no longer ends the daemon, and neither does a wait that Windows gives up.
 - **A compiler, archiver or linker that changed in place makes its outputs again.** After an update by a package manager everything
   stayed current, and the old program ran. The keys of shared caches know the version and the linker too; they knew the file of the
