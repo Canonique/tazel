@@ -101,6 +101,8 @@ public sealed class ToolsTests : IDisposable
         Assert.Equal([compiler, cache], Of(Action(ActionKind.Link, compiler, "-fuse-ld=" + cache, "a.o")));
         Assert.Empty(Of(Action(ActionKind.Step, compiler)));
         Assert.Empty(Of(Action(ActionKind.Compile, "no-such-compiler-anywhere")));
+        Assert.Empty(Of(Action(ActionKind.Link, "no-such-compiler-anywhere")));
+        Assert.Equal([compiler], Tools.Of(Action(ActionKind.Link, compiler, "a.o"), _ => null));
     }
 
     private static IReadOnlyList<string> Of(BuildAction action) => Tools.Of(action, Host.Which);
@@ -134,6 +136,7 @@ public sealed class ToolsTests : IDisposable
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(Path.Combine(other, "ld"), UnixFileMode.UserRead);
+            Assert.Equal((true, false), (Host.ProgramsOf(windows: true)(Path.Combine(other, "ld")), Host.ProgramsOf(windows: false)(Path.Combine(other, "ld"))));
             Assert.Equal(crossLinker, LinkerOf(cross, "-B" + other));
         }
     }
