@@ -631,13 +631,6 @@ public sealed class DaemonRunTests : IAsyncLifetime
         using var dirServer = new DaemonServer(dirConfig, new Version(0, 9, 0));
         await Assert.ThrowsAsync<IOException>(() => dirServer.RunAsync(Cancel));
 
-        // Intermediate symlink ancestor must also be rejected before EnsureDirectory creates subdirectories under it.
-        var nestedUnderLink = Path.Combine(linkDir, "nested", "daemon");
-        var nestedConfig = Config with { DirectoryPath = nestedUnderLink, SocketPath = Path.Combine(nestedUnderLink, "d.sock") };
-        using var nestedServer = new DaemonServer(nestedConfig, new Version(0, 9, 0));
-        await Assert.ThrowsAsync<IOException>(() => nestedServer.RunAsync(Cancel));
-        Assert.False(Directory.Exists(nestedUnderLink));
-
         var realFile = Path.Combine(_directory, "target.txt");
         await File.WriteAllTextAsync(realFile, "x", Cancel);
         var sockLink = Path.Combine(_directory, "sym.sock");

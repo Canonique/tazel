@@ -70,10 +70,13 @@ jobs:
       # The same as in ci.yml, without the coverage: a test that hangs is named and dumped at 15 minutes.
       - name: Test
         timeout-minutes: 35
-        run: >-
-          dotnet test --solution Tazel.slnx -c Release --no-build --results-directory artifacts/coverage
-          --hangdump --hangdump-timeout 15m --hangdump-type Mini --timeout 30m
-          --diagnostic --diagnostic-output-directory artifacts/diagnostics
+        # A command with a priority of its own goes without the daemon (DaemonStart.IsOnItsOwn), which some tests start.
+        run: |
+          echo "priority of this job: $(ps -o nice= -p $$)"
+          sudo renice 0 -p $$
+          dotnet test --solution Tazel.slnx -c Release --no-build --results-directory artifacts/coverage \
+            --hangdump --hangdump-timeout 15m --hangdump-type Mini --timeout 30m \
+            --diagnostic --diagnostic-output-directory artifacts/diagnostics
 
       - name: Keep what a failed run left
         if: failure() || cancelled()

@@ -4,12 +4,12 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Canonique.Tazel.Runtime;
 
 namespace Canonique.Tazel.Daemon;
 
@@ -30,9 +30,9 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks", Justification = "monitor is awaited in finally before stop is disposed.")]
     public async Task<int> RunAsync(CancellationToken cancel)
     {
-        RejectReparsePointPath(config.DirectoryPath);
+        OwnPaths.RejectLinks(config.DirectoryPath);
         config.EnsureDirectory();
-        RejectReparsePointPath(config.SocketPath);
+        OwnPaths.RejectLinks(config.SocketPath);
 
         DeleteIfExists(config.SocketPath);
 
@@ -216,44 +216,6 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
         File.WriteAllText(config.MetadataPath, json);
         DaemonPeerCredentials.RestrictToCurrentUser(config.MetadataPath);
     }
-
-    /// <summary>
-    /// Rejects any existing path component (leaf or ancestor) that is a symbolic link or directory junction,
-    /// so intermediate links cannot redirect daemon directory creation or socket binding.
-    /// Uses <see cref="FileSystemInfo.LinkTarget"/> rather than raw <see cref="FileAttributes.ReparsePoint"/>
-    /// because Windows <c>AF_UNIX</c> socket files are themselves NTFS reparse points (<c>IO_REPARSE_TAG_AF_UNIX</c>).
-    /// </summary>
-    internal static void RejectReparsePointPath(string path)
-    {
-        var current = Path.GetFullPath(path);
-        while (!string.IsNullOrEmpty(current))
-        {
-            var parent = Path.GetDirectoryName(current);
-            if (parent is null)
-            {
-                break;
-            }
-
-            if (!IsMacSystemRootLink(current) && IsSymbolicLinkOrJunction(current))
-            {
-                throw new IOException($"refusing to use daemon path '{path}' because '{current}' is a symbolic link");
-            }
-
-            current = parent;
-        }
-    }
-
-    private static bool IsSymbolicLinkOrJunction(string path) =>
-        Directory.Exists(path)
-            ? new DirectoryInfo(path).LinkTarget is not null
-            : File.Exists(path) && new FileInfo(path).LinkTarget is not null;
-
-    [ExcludeFromCodeCoverage(Justification = "macOS system root firmlinks (/tmp, /var, /etc -> /private/*).")]
-    private static bool IsMacSystemRootLink(string path) =>
-        OperatingSystem.IsMacOS() &&
-        (string.Equals(path, "/tmp", StringComparison.Ordinal) ||
-         string.Equals(path, "/var", StringComparison.Ordinal) ||
-         string.Equals(path, "/etc", StringComparison.Ordinal));
 
     private static void DeleteIfExists(string path)
     {
