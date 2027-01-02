@@ -47,6 +47,14 @@ internal sealed record PromptCommandLine(PromptLink Link, IReadOnlyList<string> 
     public bool IsOwn => Words[0].StartsWith(':');
 }
 
+/// <summary>The word that an unfinished entry ends in, for completion.</summary>
+/// <param name="Words">The words of its command that stand before it.</param>
+/// <param name="Word">What is there of it, without quotes.</param>
+/// <param name="Start">Where it begins in the entry, its quotes included.</param>
+/// <param name="Quote">The quote that is still open, if one is.</param>
+/// <param name="IsFile">Whether it is the file of a redirection.</param>
+internal sealed record PromptPlace(IReadOnlyList<string> Words, string Word, int Start, char? Quote, bool IsFile);
+
 /// <summary>An entry that the prompt cannot take.</summary>
 /// <param name="message">What is wrong, or what is missing.</param>
 /// <param name="isIncomplete">Whether more text can complete it.</param>
@@ -75,6 +83,12 @@ internal sealed class PromptLanguage
     private PromptRedirection? _open;
     private string _operator = "";
 
+    // For completion: where the word begins, the quote that is open, and whether the entry ends in a comment.
+    private int _begin;
+    private char? _quote;
+    private bool _isInComment;
+    private bool _isUnfinished;
+
     private PromptLanguage(string text) => _text = text;
 
     /// <summary>The commands of <paramref name="entry"/>; none for an empty one and for one that has comments alone.</summary>
@@ -84,7 +98,25 @@ internal sealed class PromptLanguage
         return new PromptLanguage(entry).Entry();
     }
 
-    private List<PromptCommandLine> Entry()
+    /// <summary>The word that <paramref name="entry"/> ends in; null where no word can be completed.</summary>
+    public static PromptPlace? PlaceAtEnd(string entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        var language = new PromptLanguage(entry) { _isUnfinished = true };
+        try
+        {
+            language.Scan();
+        }
+        catch (PromptException)
+        {
+            return null;
+        }
+
+        return language._isInComment ? null : new PromptPlace(language._words, language._word.ToString(),
+            language._inWord ? language._begin : entry.Length, language._quote, language._open is not null);
+    }
+
+    private void Scan()
     {
         while (_at < _text.Length)
         {
@@ -102,6 +134,7 @@ internal sealed class PromptLanguage
             {
                 var end = _text.IndexOf('\n', _at);
                 _at = end < 0 ? _text.Length : end;
+                _isInComment = end < 0;
             }
             else if (letter is '"' or '\'' or '`')
             {
@@ -113,12 +146,16 @@ internal sealed class PromptLanguage
             }
             else
             {
+                BeginWord();
                 _word.Append(letter);
-                _inWord = true;
                 _at++;
             }
         }
+    }
 
+    private List<PromptCommandLine> Entry()
+    {
+        Scan();
         EndWord();
         if (_open is not null)
         {
@@ -134,16 +171,30 @@ internal sealed class PromptLanguage
         return _commands;
     }
 
+    private void BeginWord()
+    {
+        _begin = _inWord ? _begin : _at;
+        _inWord = true;
+    }
+
     private void Quoted(char quote)
     {
+        BeginWord();
         var end = _text.IndexOf(quote, _at + 1);
         if (end < 0)
         {
+            if (_isUnfinished)
+            {
+                _quote = quote;
+                _word.Append(_text, _at + 1, _text.Length - _at - 1);
+                _at = _text.Length;
+                return;
+            }
+
             throw new PromptException($"a closing {quote} is missing", isIncomplete: true);
         }
 
         _word.Append(_text, _at + 1, end - _at - 1);
-        _inWord = true;
         _isQuoted = true;
         _at = end + 1;
     }

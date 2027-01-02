@@ -106,10 +106,23 @@ Copyright (c) 2026 Canonique
 | `:cd <path>`, `:pwd`, `:help`, `:quit` | the prompt's own commands; `~` is your home |
 
 This is the same on every platform. A file that cannot be opened keeps its command from running. There is no `|`, `<` or `&` in the background,
-and there are no variables and patterns: `exec '…'` gives a line to the shell of the platform. An entry goes on in the next line while
-something is missing, such as the command after `&&` or a closing quote.
+and there are no variables and patterns: `exec '…'` gives a line to the shell of the platform.
 
-Ctrl+C stops the command that runs and drops the rest of its entry. `:quit` and Ctrl+D leave. `--nopath` shows `>` instead of the directory.
+| Key | Does |
+| --- | --- |
+| Enter | sends the entry; when something is missing or wrong, it says so below and leaves the entry there |
+| Shift+Enter, Ctrl+J | begins a new line, which separates commands as `;` does, except after `&&` and `\|\|` and in quotes |
+| Left, Right, Home, End | move in the entry |
+| Up, Down | move between its lines, and from the first and the last one through the history |
+| Tab | completes commands, options, their values and paths, and shows the choices |
+| Ctrl+C | stops the command that runs and drops the rest of its entry; otherwise clears the entry |
+| Ctrl+D, `:quit` | leave |
+
+Terminals with the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) tell Shift+Enter from Enter; Ctrl+J works in every
+one. Pasted lines wait in the entry until Enter. `--nopath` shows `>` instead of the directory.
+
+The history is `$TAZEL_HOME/User/prompt_history`, with at most 1,000 entries, which only you can read. An entry with a header of a remote cache or
+executor, or with something that is called a token, a key or a password, is not written there. Other secrets cannot be told from text.
 
 Each command runs in a process of its own. When standard input is no terminal, `tazel prompt` reads line by line until the first line that
 fails, and ends with its exit status; the commands get no input then:

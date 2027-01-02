@@ -100,6 +100,21 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         };
     }
 
+    // The editor needs a terminal that moves its cursor, which has nothing to do with --color.
+    private static IPromptEntries PromptEntries(bool isInteractive)
+    {
+        if (!isInteractive)
+        {
+            return new PromptLines(Console.In, null);
+        }
+
+        var terminal = Spectre.Console.AnsiConsole.Create(new Spectre.Console.AnsiConsoleSettings { Interactive = Spectre.Console.InteractionSupport.Yes });
+        return terminal.Profile.Capabilities.Ansi && !Console.IsOutputRedirected
+            ? new PromptEditor(terminal.Input, Console.Out, () => (Console.WindowWidth, Console.WindowHeight),
+                new PromptHistory(PromptHistory.UserFilePath()), isEditing => Console.TreatControlCAsInput = isEditing)
+            : new PromptLines(Console.In, Console.Out);
+    }
+
     private async Task<int> PromptAsync(PromptCommand command, CancellationToken cancel)
     {
         if (command.Output.Format is MessageFormat.Jsonl or MessageFormat.Xml)
@@ -108,8 +123,9 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
 
         var tazel = PromptProcess.Itself(Environment.ProcessPath ?? "", AppContext.BaseDirectory);
-        return await PromptSession.RunAsync(reporter, Console.In, Console.Out, workingDirectory, tazel, TazelVersion,
-            isInteractive: !Console.IsInputRedirected, command.HidesPath, Program.InterruptsGoTo, cancel).ConfigureAwait(false);
+        var isInteractive = !Console.IsInputRedirected;
+        return await PromptSession.RunAsync(reporter, PromptEntries(isInteractive), Console.Out, workingDirectory, tazel, TazelVersion,
+            isInteractive, command.HidesPath, Program.InterruptsGoTo, cancel).ConfigureAwait(false);
     }
 
     /// <summary>The commands that only print or remove, and need nothing to wait for.</summary>

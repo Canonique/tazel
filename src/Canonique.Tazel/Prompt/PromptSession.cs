@@ -17,11 +17,11 @@ internal delegate Task<int> PromptRun(IReadOnlyList<string> words, PromptOutput 
 
 /// <summary><c>tazel prompt</c>: reads entries, runs their commands, and keeps the directory that they run in.</summary>
 /// <param name="reporter">Says what is wrong with an entry.</param>
-/// <param name="input">Where the entries come from.</param>
+/// <param name="entries">Where the entries come from.</param>
 /// <param name="output">Where the prompt and the answers of its own commands go.</param>
 /// <param name="directory">The directory it begins in.</param>
 /// <param name="run">Runs a command of Tazel.</param>
-internal sealed class PromptSession(Reporter reporter, TextReader input, TextWriter output, string directory, PromptRun run)
+internal sealed class PromptSession(Reporter reporter, IPromptEntries entries, TextWriter output, string directory, PromptRun run)
 {
     private const int Interrupted = 130;
 
@@ -40,6 +40,7 @@ internal sealed class PromptSession(Reporter reporter, TextReader input, TextWri
 
     private volatile bool _isInterrupted;
     private volatile bool _isRunning;
+    private volatile bool _isConversing;
     private bool _isOver;
 
     public string Directory { get; private set; } = Path.GetFullPath(directory);
@@ -49,9 +50,9 @@ internal sealed class PromptSession(Reporter reporter, TextReader input, TextWri
 
     private string Sign => HidesPath ? "> " : $"{Directory}> ";
 
-    /// <summary>Runs the commands of <paramref name="input"/> with <paramref name="tazel"/> until they end.</summary>
+    /// <summary>Runs the commands of <paramref name="entries"/> with <paramref name="tazel"/> until they end.</summary>
     /// <param name="reporter">Says what is wrong with an entry.</param>
-    /// <param name="input">Where the entries come from.</param>
+    /// <param name="entries">Where the entries come from.</param>
     /// <param name="output">Where the prompt and the answers of its own commands go.</param>
     /// <param name="directory">The directory it begins in.</param>
     /// <param name="tazel">The program of Tazel, with the arguments before those of a command.</param>
@@ -61,11 +62,11 @@ internal sealed class PromptSession(Reporter reporter, TextReader input, TextWri
     /// <param name="interruptsGoTo">Takes who gets Ctrl+C, and null at the end.</param>
     /// <param name="cancel">Ends it.</param>
     public static async Task<int> RunAsync(
-        Reporter reporter, TextReader input, TextWriter output, string directory, IReadOnlyList<string> tazel, Version version,
+        Reporter reporter, IPromptEntries entries, TextWriter output, string directory, IReadOnlyList<string> tazel, Version version,
         bool isInteractive, bool hidesPath, Action<Action?> interruptsGoTo, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(interruptsGoTo);
-        var session = new PromptSession(reporter, input, output, directory, new PromptProcess(tazel, isInteractive).RunAsync) { HidesPath = hidesPath };
+        var session = new PromptSession(reporter, entries, output, directory, new PromptProcess(tazel, isInteractive).RunAsync) { HidesPath = hidesPath };
         interruptsGoTo(session.Interrupt);
         try
         {
@@ -83,12 +84,13 @@ internal sealed class PromptSession(Reporter reporter, TextReader input, TextWri
     /// </summary>
     public void Interrupt()
     {
-        _isInterrupted = true;
-        if (!_isRunning)
+        if (_isConversing && !_isRunning)
         {
-            output.WriteLine();
-            output.Write(Sign);
-            output.Flush();
+            entries.Interrupt();
+        }
+        else
+        {
+            _isInterrupted = true;
         }
     }
 
@@ -96,16 +98,15 @@ internal sealed class PromptSession(Reporter reporter, TextReader input, TextWri
     public async Task<int> ConverseAsync(Version version, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(version);
+        _isConversing = true;
         await output.WriteLineAsync($"Tazel, version {version.ToString(3)}").ConfigureAwait(false);
         await output.WriteLineAsync("Copyright (c) 2026 Canonique").ConfigureAwait(false);
         await output.WriteLineAsync().ConfigureAwait(false);
         while (!_isOver)
         {
             _isInterrupted = false;
-            if (await NextAsync(isShown: true, cancel).ConfigureAwait(false) is not { } entry)
+            if (await entries.NextAsync(Sign, Directory, cancel).ConfigureAwait(false) is not { } entry)
             {
-                // The line of the prompt has no end yet.
-                await output.WriteLineAsync().ConfigureAwait(false);
                 break;
             }
 
@@ -119,57 +120,12 @@ internal sealed class PromptSession(Reporter reporter, TextReader input, TextWri
     public async Task<int> ReadAsync(CancellationToken cancel)
     {
         var status = 0;
-        while (status == 0 && !_isOver && await NextAsync(isShown: false, cancel).ConfigureAwait(false) is { } entry)
+        while (status == 0 && !_isOver && await entries.NextAsync(Sign, Directory, cancel).ConfigureAwait(false) is { } entry)
         {
             status = await RunAsync(entry, isShown: false, cancel).ConfigureAwait(false);
         }
 
-        return status;
-    }
-
-    // A line, and those after it while something is missing; null at the end of the input.
-    private async Task<string?> NextAsync(bool isShown, CancellationToken cancel)
-    {
-        var entry = "";
-        while (true)
-        {
-            if (isShown)
-            {
-                await output.WriteAsync(entry.Length == 0 ? Sign : "... ").ConfigureAwait(false);
-                await output.FlushAsync(cancel).ConfigureAwait(false);
-            }
-
-            if (await input.ReadLineAsync(cancel).ConfigureAwait(false) is not { } line)
-            {
-                return entry.Length == 0 ? null : entry;
-            }
-
-            if (isShown && _isInterrupted)
-            {
-                // Ctrl+C took back what was there before this line.
-                _isInterrupted = false;
-                entry = "";
-            }
-
-            entry = entry.Length == 0 ? line : entry + "\n" + line;
-            if (!IsIncomplete(entry))
-            {
-                return entry;
-            }
-        }
-    }
-
-    private static bool IsIncomplete(string entry)
-    {
-        try
-        {
-            PromptLanguage.Parse(entry);
-            return false;
-        }
-        catch (PromptException error)
-        {
-            return error.IsIncomplete;
-        }
+        return _isInterrupted ? Interrupted : status;
     }
 
     /// <summary>Runs an entry, and returns the status of the last command of it that ran.</summary>
