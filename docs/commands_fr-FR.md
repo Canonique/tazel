@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:218218b36f0c47f5bee19ff2a6f50123544adb36a3c04b481562fb370f5a8981 -->
+<!-- translation-of: commands.md sha256:29c5903afcdcea5d4dccb9651889e4143a921ef49b064baaa3dd00518f725529 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -315,7 +315,8 @@ exemple les étiquettes de `tazel query`, est un message `output`.
 Chaque action est une commande lancée directement, sans shell, à la racine du module, avec un petit environnement : `PATH`, le
 répertoire temporaire, `HOME`, les variables des SDK de macOS et de Windows, et `LC_ALL=C`. Chaque action a un enregistrement dans
 `.tazel/state.sqlite3` ; elle n'est relancée que si le contenu de sa ligne de commande, de son environnement, d'une entrée ou d'une
-sortie a changé. Les en-têtes qu'une compilation a lus viennent de son fichier de dépendances.
+sortie a changé. Les en-têtes qu'une compilation a lus viennent de son fichier de dépendances. Quand un fichier est enregistré pendant
+qu'une action le lit, la construction le dit et ne garde aucun enregistrement de cette action ; la suivante la relance donc.
 
 Les programmes comptent aussi : le compilateur, l'archiveur, et l'éditeur de liens qu'un compilateur lance. Une autre version sous
 le même chemin, telle qu'un gestionnaire de paquets l'installe, fait compiler et lier de nouveau. Un programme se distingue d'une

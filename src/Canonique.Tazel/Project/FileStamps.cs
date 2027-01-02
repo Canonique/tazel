@@ -106,7 +106,8 @@ internal static class FileStamps
         var (ctimeSeconds, ctimeNanos) = (BinaryPrimitives.ReadInt64LittleEndian(span[96..]), BinaryPrimitives.ReadUInt32LittleEndian(span[104..]));
         var (mtimeSeconds, mtimeNanos) = (BinaryPrimitives.ReadInt64LittleEndian(span[112..]), BinaryPrimitives.ReadUInt32LittleEndian(span[120..]));
         var device = ((ulong)BinaryPrimitives.ReadUInt32LittleEndian(span[136..]) << 32) | BinaryPrimitives.ReadUInt32LittleEndian(span[140..]);
-        var touched = DateTime.UnixEpoch.AddSeconds(Math.Max(mtimeSeconds, ctimeSeconds));
+        var (seconds, nanos) = (mtimeSeconds, mtimeNanos).CompareTo((ctimeSeconds, ctimeNanos)) > 0 ? (mtimeSeconds, mtimeNanos) : (ctimeSeconds, ctimeNanos);
+        var touched = DateTime.UnixEpoch.AddSeconds(seconds).AddTicks(nanos / TimeSpan.NanosecondsPerTick);
         return (string.Create(CultureInfo.InvariantCulture,
             $"{size}:{mtimeSeconds}.{mtimeNanos:D9}:{ctimeSeconds}.{ctimeNanos:D9}:{device}:{inode}"), touched);
     }
