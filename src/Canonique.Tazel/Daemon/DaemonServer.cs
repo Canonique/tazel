@@ -27,7 +27,12 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
     internal Func<Socket, CancellationToken, ValueTask<Socket>> Accept { get; set; } = (listener, cancel) => listener.AcceptAsync(cancel);
 
     /// <inheritdoc/>
-    public void Dispose() => _turn.Dispose();
+    public void Dispose()
+    {
+        _watcher?.Dispose();
+        _noneAhead.Dispose();
+        _turn.Dispose();
+    }
 
     /// <summary>Runs the daemon listener until shutdown, idle timeout, cancellation, or executable removal.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2025:Do not pass 'IDisposable' instances into unawaited tasks", Justification = "monitor is awaited in finally before stop is disposed.")]
@@ -77,6 +82,7 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
         {
             // A graceful end lets the running command finish; the client's limit for that is a minute.
             await Task.WhenAll(clients).ConfigureAwait(false);
+            await EndAheadAsync().ConfigureAwait(false);
             await stop.CancelAsync().ConfigureAwait(false);
             if (monitor is not null)
             {
@@ -193,7 +199,8 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
             uptime,
             ActiveCommand,
             message,
-            config.Build);
+            config.Build,
+            OnSave);
     }
 
     private async Task MonitorLifetimeAsync(CancellationTokenSource stop)

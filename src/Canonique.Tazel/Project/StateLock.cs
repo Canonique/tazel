@@ -26,12 +26,20 @@ public sealed class StateLock : IDisposable
 {
     private readonly FileStream _held;
     private readonly string _info;
+    private readonly string _wanted;
 
-    private StateLock(FileStream held, string info)
+    private StateLock(FileStream held, string info, string wanted)
     {
         _held = held;
         _info = info;
+        _wanted = wanted;
     }
+
+    /// <summary>What the daemon calls the builds that it runs ahead of a command; they make way for whoever wants the lock.</summary>
+    internal const string Ahead = "compile-on-save";
+
+    /// <summary>Whether another process waits for the lock.</summary>
+    internal bool IsWanted => File.Exists(_wanted);
 
     /// <summary>How long a waiting command sleeps between tries.</summary>
     public static TimeSpan Poll { get; } = TimeSpan.FromMilliseconds(100);
@@ -51,6 +59,7 @@ public sealed class StateLock : IDisposable
         var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..16];
         var path = Path.Combine(locks, $"state-{key}.lock");
         var info = Path.Combine(locks, $"state-{key}.info");
+        var wanted = Path.Combine(locks, $"state-{key}.wanted");
         var told = false;
         while (true)
         {
@@ -60,13 +69,16 @@ public sealed class StateLock : IDisposable
                 var held = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 File.WriteAllText(info, string.Create(CultureInfo.InvariantCulture,
                     $"pid {Environment.ProcessId}, tazel {command}, since {DateTimeOffset.UtcNow:yyyy-MM-dd HH:mm:ss} UTC\n"));
-                return new StateLock(held, info);
+                // One that still waits says so again.
+                File.Delete(wanted);
+                return new StateLock(held, info, wanted);
             }
             // Held elsewhere. A cancellation that came meanwhile is thrown at the top of the next turn, never as this
             // IOException.
             catch (IOException)
             {
-                if (!told)
+                File.WriteAllText(wanted, "");
+                if (!told && !Holder(info).Contains($"tazel {Ahead},", StringComparison.Ordinal))
                 {
                     told = true;
                     status($"another tazel ({Holder(info)}) is writing {Path.Combine(canonical, ModuleFiles.StateDirectory)}; " +

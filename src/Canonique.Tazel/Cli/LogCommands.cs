@@ -153,6 +153,11 @@ internal sealed class LogCommands(Reporter reporter, string workingDirectory, Ve
             reporter.Plain($"dotnet:  {status.DotnetVersion}");
             reporter.Plain($"memory:  {status.HeapBytes} bytes (limit {status.MaxHeapBytes} bytes)");
             reporter.Plain($"socket:  {config.SocketPath}");
+            if (status.OnSave is { } onSave)
+            {
+                reporter.Plain($"on save: {onSave}");
+            }
+
             return 0;
         }
 

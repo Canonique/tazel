@@ -98,6 +98,9 @@ public sealed record TazelOptions
     /// </summary>
     public bool StartDaemon { get; init; } = true;
 
+    /// <summary><c>CompileOnSave</c> of <c>[Daemon]</c> in the user's own <c>tazel_settings.txt</c>.</summary>
+    internal bool CompileOnSave { get; init; }
+
     /// <summary><c>[Customize]</c> of <c>tazel_settings.txt</c>: how Tazel prints when the command line does not say.</summary>
     internal Settings.CustomizeSettings Customize { get; init; } = new();
 }
@@ -392,7 +395,7 @@ public static class TazelOptionsFile
         }
 
         var s = ini.Settings;
-        var merged = legacy.Options with { Customize = s.Customize };
+        var merged = legacy.Options with { Customize = s.Customize, CompileOnSave = s.Daemon.CompileOnSave };
         var origins = new Dictionary<string, Configuration.Layer>(legacy.Origins, StringComparer.Ordinal);
         foreach (var (setting, option, copy) in Overlaid)
         {
