@@ -47,8 +47,9 @@ public sealed class ChangedWhileBuiltTests : IDisposable
     }
 
     // The same command line each time, as the action is another one else: the first run finds the file that makes it slow.
-    private const string Copy = "cat src.txt header.txt > out.txt; echo 'out.txt: src.txt header.txt' > out.d; " +
-        "if [ -f edit ]; then mv edit \"$(cat which)\"; rm which; fi";
+    // The edit puts an older file in the place of the other, which only the change time shows; macOS does not give that.
+    private static readonly string Copy = "cat src.txt header.txt > out.txt; echo 'out.txt: src.txt header.txt' > out.d; " +
+        $"if [ -f edit ]; then {(OperatingSystem.IsMacOS() ? "cat edit > \"$(cat which)\"; rm edit" : "mv edit \"$(cat which)\"")}; rm which; fi";
 
     [Theory]
     [InlineData("src.txt")]

@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Pipes;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -110,32 +109,25 @@ public sealed class DaemonProcessTests : IAsyncLifetime
     [Fact]
     public async Task TheDaemonHoldsNothingElseOfWhoeverStartsIt()
     {
-        // A shell may hand on more than the three streams: Git Bash does so on Windows, and 3>&1 does everywhere.
-        await using var pipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
-        Assert.Equal(0, (await RunAsync([], "dotnet", "daemon", "start")).Status);
-        pipe.DisposeLocalCopyOfClientHandle();
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
-        limit.CancelAfter(TimeSpan.FromSeconds(20));
-        Assert.Equal(0, await pipe.ReadAsync(new byte[1], limit.Token));
+        // A shell may hand on more than the three streams: Git Bash does so on Windows, and 3>&1 does everywhere. The output
+        // is read to its end, which comes when nobody has a copy of the pipe any more.
+        var line = $"dotnet \"{Path.Combine(AppContext.BaseDirectory, "tazel.dll")}\" dotnet daemon start 3>&1";
+        var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", $"/d /s /c \"{line}\"") : new ProcessStartInfo("/bin/sh", ["-c", line]);
+        var (output, status) = await RunAsync([], start);
+        Assert.True(status == 0, output);
         Assert.Contains("running: true", (await RunAsync([], "log", "daemon")).Output, StringComparison.Ordinal);
     }
 
-    private async Task<(string Output, int Status)> RunAsync(Dictionary<string, string> environment, params string[] arguments)
-    {
-        var start = new ProcessStartInfo("dotnet")
-        {
-            UseShellExecute = false,
-            WorkingDirectory = _directory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = true,
-        };
-        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "tazel.dll"));
-        foreach (var argument in arguments)
-        {
-            start.ArgumentList.Add(argument);
-        }
+    private Task<(string Output, int Status)> RunAsync(Dictionary<string, string> environment, params string[] arguments) =>
+        RunAsync(environment, new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "tazel.dll"), .. arguments]));
 
+    private async Task<(string Output, int Status)> RunAsync(Dictionary<string, string> environment, ProcessStartInfo start)
+    {
+        start.UseShellExecute = false;
+        start.WorkingDirectory = _directory;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        start.RedirectStandardInput = true;
         start.Environment["TAZEL_HOME"] = Path.Combine(_directory, "h");
         start.Environment.Remove("TAZEL_DAEMON");
         start.Environment.Remove("CI");
