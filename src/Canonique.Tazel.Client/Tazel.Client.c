@@ -236,6 +236,39 @@ FindBuild(const char* aIn_pDirectory, char* aOut_pBuild, size_t aSize)
 }
 
 /**
+ * @brief Takes the terminal that @c tazel @c prompt shows the output on, when standard output is a pipe to it.
+ *
+ * @c TAZEL_PROMPT_TERMINAL has its columns and rows, as @c 120x40.
+ *
+ * @param[in,out] aInOut_pTerminal What standard output is.
+ */
+static void
+FindTerminalOfPrompt(Tazel_Platform_tTerminal* aInOut_pTerminal)
+{
+        const char* pSize = Tazel_Platform_FindVariable("TAZEL_PROMPT_TERMINAL");
+
+        char* pEnd = NULL;
+
+        unsigned long columns = 0UL;
+        unsigned long rows    = 0UL;
+
+        if(pSize == NULL)
+                return;
+
+        columns = strtoul(pSize, &pEnd, 10);
+
+        if(*pEnd == 'x')
+                rows = strtoul(pEnd + 1, NULL, 10);
+
+        if(columns == 0UL || rows == 0UL || columns > UINT16_MAX || rows > UINT16_MAX)
+                return;
+
+        aInOut_pTerminal->isTerminal = true;
+        aInOut_pTerminal->columns    = (unsigned int) columns;
+        aInOut_pTerminal->rows       = (unsigned int) rows;
+}
+
+/**
  * @brief Makes the strings of a request to run a command.
  *
  * @param[in,out] aInOut_pText The text to append them to.
@@ -256,6 +289,7 @@ AppendRequest(Tazel_Text_tText* aInOut_pText, const char* aIn_pBuild, char* cons
                 return (false);
 
         Tazel_Platform_FindTerminal(&terminal);
+        FindTerminalOfPrompt(&terminal);
 
         while(aIn_ppWords[ count ] != NULL)
                 count++;

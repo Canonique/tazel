@@ -31,15 +31,34 @@ public sealed class PromptEditorTests : IDisposable
         _screen.Dispose();
     }
 
-    private PromptEditor Editor(IAnsiConsoleInput keys, int width = 80, int height = 24) =>
-        new(keys, _screen, () => (width, height), new PromptHistory(HistoryFile), _editing.Add);
+    // The entries that the keys send; the input ends behind them.
+    private async Task<IReadOnlyList<string>> TypeAllAsync(string keys, int width = 80, int height = 24)
+    {
+        var jobs = new Noted();
+        using var conversation = new PromptConversation(new Keyboard(keys), new PromptScreen(_screen), () => (width, height),
+            new PromptHistory(HistoryFile), _editing.Add, jobs, _module.Root) { HidesPath = true };
+        Assert.Equal(0, await conversation.RunAsync(new Version(1, 2, 3), Cancel));
+        return jobs.Entries;
+    }
 
-    private async Task<string?> TypeAsync(string keys) =>
-        await Editor(new Keyboard(keys)).NextAsync("> ", _module.Root, Cancel);
+    private async Task<string?> TypeAsync(string keys) => (await TypeAllAsync(keys)).SingleOrDefault();
+
+    /// <summary>Notes the entries, which all succeed at once.</summary>
+    private sealed class Noted : IPromptJobs
+    {
+        public List<string> Entries { get; } = [];
+
+        public Task<int> StartAsync(PromptJob job, int number, bool ownsTerminal, CancellationToken cancel)
+        {
+            Entries.Add(job.Text);
+            return Task.FromResult(0);
+        }
+
+        public void Interrupt(IReadOnlyCollection<PromptJob> jobs) => Assert.Empty(jobs);
+    }
 
     [Theory]
     [InlineData("build\r", "build")]
-    [InlineData("  \r", "  ")]
     [InlineData("biuld\e[D\e[D\e[D\u007f\e[Ci\e[3~\r", "buid")]
     [InlineData("uild\u0001b\u0005 x\r", "build x")]
     [InlineData("a\e[13;2ub\nc\e[27;2;13~d\r", "a\nb\nc\nd")]
@@ -63,8 +82,9 @@ public sealed class PromptEditorTests : IDisposable
     {
         Assert.Equal(expected, await TypeAsync(keys));
         Assert.Equal([true, false], _editing);
-        Assert.StartsWith(PromptKeys.On, _screen.ToString(), StringComparison.Ordinal);
-        Assert.EndsWith(PromptKeys.Off + "\r\n", _screen.ToString(), StringComparison.Ordinal);
+        Assert.Contains("> " + expected.Replace("\n", "\n... ", StringComparison.Ordinal) + "\n", _screen.ToString(), StringComparison.Ordinal);
+        Assert.Contains(PromptKeys.On, _screen.ToString(), StringComparison.Ordinal);
+        Assert.Contains(PromptKeys.Off, _screen.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -87,16 +107,13 @@ public sealed class PromptEditorTests : IDisposable
     [Fact]
     public async Task GoesThroughTheHistoryAndKeepsWhatWasBegun()
     {
-        var editor = Editor(new Keyboard("one\rtwo\nlines\rtwo\nlines\r\e[A\r dr\e[A\e[A\e[A\e[A\e[B\e[B\e[B\e[Baft\r\e[A\e[A\u0003\e[A\r"));
-        string?[] expected = ["one", "two\nlines", "two\nlines", "two\nlines", " draft", " draft"];
-        foreach (var entry in expected)
-        {
-            Assert.Equal(entry, await editor.NextAsync("> ", _module.Root, Cancel));
-        }
+        var sent = await TypeAllAsync("one\rtwo\nlines\rtwo\nlines\r\e[A\r dr\e[A\e[A\e[A\e[A\e[B\e[B\e[B\e[Baft\r\e[A\e[A\u0003\e[A\r");
+        string[] expected = ["one", "two\nlines", "two\nlines", "two\nlines", " draft", " draft"];
+        Assert.Equal(expected, sent);
 
         // The same entry twice is one; a new line is written as \n.
         Assert.Equal(["one", @"two\nlines", " draft"], await File.ReadAllLinesAsync(HistoryFile, Cancel));
-        Assert.Equal("two\nlines", await Editor(new Keyboard("\e[A\e[A\r")).NextAsync("> ", _module.Root, Cancel));
+        Assert.Equal("two\nlines", await TypeAsync("\e[A\e[A\r"));
     }
 
     [Fact]
@@ -229,62 +246,9 @@ public sealed class PromptEditorTests : IDisposable
     [Fact]
     public async Task ALongEntryShowsThePartAroundTheCursor()
     {
-        var editor = Editor(new Keyboard("a\nb\nc\nd\ne\e[A\r"), width: 20, height: 4);
-        Assert.Equal("a\nb\nc\nd\ne", await editor.NextAsync("> ", _module.Root, Cancel));
+        Assert.Equal(["a\nb\nc\nd\ne"], await TypeAllAsync("a\nb\nc\nd\ne\e[A\r", width: 20, height: 4));
         // Three rows fit, and the last key before Enter has gone one row up.
         Assert.Contains("\r\e[J... c\r\n... d\r\n... e", _screen.ToString(), StringComparison.Ordinal);
         Assert.Contains("\r\e[J... b\r\n... c\r\n... d", _screen.ToString(), StringComparison.Ordinal);
-    }
-
-    /// <summary>Gives the letters of a text as .NET gives those of a terminal: the sequences it knows are keys, the others letters.</summary>
-    private sealed class Keyboard(string text) : IAnsiConsoleInput
-    {
-        private static readonly (string Written, ConsoleKeyInfo Key)[] Known =
-        [
-            ("\e[A", new('\0', ConsoleKey.UpArrow, false, false, false)),
-            ("\e[B", new('\0', ConsoleKey.DownArrow, false, false, false)),
-            ("\e[C", new('\0', ConsoleKey.RightArrow, false, false, false)),
-            ("\e[D", new('\0', ConsoleKey.LeftArrow, false, false, false)),
-            ("\e[H", new('\0', ConsoleKey.Home, false, false, false)),
-            ("\e[F", new('\0', ConsoleKey.End, false, false, false)),
-            ("\e[3~", new('\0', ConsoleKey.Delete, false, false, false)),
-            ("\e\r", new('\r', ConsoleKey.Enter, false, true, false)),
-            ("\eb", new('b', ConsoleKey.B, false, true, false)),
-            ("\r", new('\r', ConsoleKey.Enter, false, false, false)),
-            ("\n", new('\n', ConsoleKey.Enter, false, false, true)),
-            ("\t", new('\t', ConsoleKey.Tab, false, false, false)),
-            ("\u007f", new('\u007f', ConsoleKey.Backspace, false, false, false)),
-            ("\u0001", new('\0', ConsoleKey.Home, false, false, false)),
-            ("\u0005", new('\0', ConsoleKey.End, false, false, false)),
-            ("\u0002", new('\u0002', ConsoleKey.B, false, false, true)),
-            ("\u0003", new('\u0003', ConsoleKey.C, false, false, true)),
-            ("\u0004", new('\u0004', ConsoleKey.D, false, false, true)),
-            ("@", new('@', ConsoleKey.Q, false, true, true)),
-        ];
-
-        private int _at;
-
-        public bool IsKeyAvailable() => _at < text.Length;
-
-        public ConsoleKeyInfo? ReadKey(bool intercept)
-        {
-            if (!IsKeyAvailable())
-            {
-                return null;
-            }
-
-            foreach (var (written, key) in Known)
-            {
-                if (string.CompareOrdinal(text, _at, written, 0, written.Length) == 0)
-                {
-                    _at += written.Length;
-                    return key;
-                }
-            }
-
-            return new ConsoleKeyInfo(text[_at++], ConsoleKey.None, false, false, false);
-        }
-
-        public Task<ConsoleKeyInfo?> ReadKeyAsync(bool intercept, CancellationToken cancellationToken) => Task.FromResult(ReadKey(intercept));
     }
 }

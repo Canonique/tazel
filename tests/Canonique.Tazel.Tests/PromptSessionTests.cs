@@ -9,6 +9,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Cli;
+using Canonique.Tazel.Daemon;
 using Canonique.Tazel.Output;
 using Canonique.Tazel.Prompt;
 using Xunit;
@@ -245,14 +246,59 @@ public sealed class PromptSessionTests : IDisposable
         var running = process.RunAsync(["exec", wait], PromptOutput.Plain, _module.Root, stop.Token);
         stop.CancelAfter(TimeSpan.FromMilliseconds(300));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+    }
 
+    [Fact]
+    public async Task WhatACommandWritesIsShownLineByLine()
+    {
+        var screen = new PromptScreen(_output);
+        var process = new PromptProcess(["dotnet", typeof(Program).Assembly.Location], isInteractive: false)
+        {
+            Shown = new PromptShown(() => screen.For(2), new DaemonTerminal(true, 50, 20), IsBeside: true),
+        };
+        // The pipe ends at a terminal, so no line is longer than that is wide.
+        Assert.Equal(2, await process.RunAsync(["biuld"], PromptOutput.Plain, _module.Root, Cancel));
+        Assert.Contains("E0100", _output.ToString(), StringComparison.Ordinal);
+        Assert.All(Plain(_output.ToString()), line => Assert.InRange(line.Length, 0, 50));
+
+        // A program that is left behind does not hold the prompt, and does not see the variable of the prompt.
+        _output.GetStringBuilder().Clear();
+        if (!OperatingSystem.IsWindows())
+        {
+            var watch = Stopwatch.StartNew();
+            Assert.Equal(0, await process.RunAsync(["exec", "sleep 30 & echo \"<$TAZEL_PROMPT_TERMINAL>\"; printf end"], PromptOutput.Plain, _module.Root, Cancel));
+            Assert.Equal("<>\nend\n", _output.ToString());
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(25), watch.Elapsed.ToString());
+        }
+
+        // What goes into a file is not for a terminal.
+        var both = PromptOutput.Open(PromptLanguage.Parse("x > said 2>&1")[0].Redirections, _module.Root);
+        Assert.Equal(2, await process.RunAsync(["biuld"], both, _module.Root, Cancel));
+        Assert.Contains(Plain(await File.ReadAllTextAsync(Path.Combine(_module.Root, "said"), Cancel)), line => line.Length > 50);
+
+        static string[] Plain(string text) => System.Text.RegularExpressions.Regex.Replace(text, "\e\\[[0-9;]*m", "").Split('\n');
+    }
+
+    [Fact]
+    public async Task CtrlCReachesACommandThatTheTerminalDoesNotReach()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "it reaches every program of the console there, this one included");
         using var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, _errors, When.Never, quiet: false, When.Never);
-        using var reader = new StringReader("version > three\n:quit");
-        var interrupted = new List<Action?>();
-        Assert.Equal(0, await PromptSession.RunAsync(reporter, new PromptLines(reader, null), _output, _module.Root, tazel, new Version(1, 0, 0),
-            isInteractive: false, hidesPath: false, interrupted.Add, Cancel));
-        Assert.True(File.Exists(Path.Combine(_module.Root, "three")));
-        Assert.True(interrupted is [not null, null]);
+        var screen = new PromptScreen(_output);
+        var jobs = new PromptJobs(["dotnet", typeof(Program).Assembly.Location], screen, () => new DaemonTerminal(true, 80, 24),
+            writer => new Reporter(MessageFormat.ScriptFriendlyStdio, writer, When.Never, quiet: false, When.Never));
+        const string entry = "exec 'echo begun; sleep 60' && version";
+        var job = new PromptJob(entry, PromptLanguage.Parse(entry), _module.Root);
+        var running = jobs.StartAsync(job, 1, ownsTerminal: false, Cancel);
+        while (!_output.ToString().Contains("begun", StringComparison.Ordinal))
+        {
+            await Task.Delay(50, Cancel);
+        }
+
+        job.Interrupt();
+        jobs.Interrupt([job]);
+        Assert.Equal(130, await running);
+        Assert.DoesNotContain(".NET", _output.ToString(), StringComparison.Ordinal);
     }
 
     private async Task<(string Output, string Errors, int Status)> PipeAsync(string input)
