@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- **On Windows, `tazel` ends when the daemon has died during a command.** Now and then it waited for ever, as Windows does not always end
+  a read on a Unix socket when the other side closes it. The daemon notices in the same way that a client has gone.
 - **`tazel prompt` takes the commands of Tazel one after another**, without the word `tazel`, with `;`, `&&`, `||`, the redirections of a shell
   and quotes that are the same on every platform. `:cd`, `:pwd`, `:help` and `:quit` are its own. It has
   lines of several rows, a history and completion with Tab, and reads commands from a pipe too.
