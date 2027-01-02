@@ -1,0 +1,13 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Tazel",
+  "description": "Build system and package manager for C, C++, Objective-C, Objective-C++ and Zig. Project files are C# scripts: MODULE.csx for a module and BUILD.csx for each package.",
+  "folders": ["docs"],
+  "excludeFiles": ["README.fr.md", "architecture.md", "development.md"],
+  "rules": [
+    "A module has one MODULE.csx at its root and a BUILD.csx in each package. Both are C# scripts, not Starlark.",
+    "A BUILD.csx that declares targets begins with: using Canonique.Tazel.Dsl.Build.Prelude;",
+    "Name targets by labels: //package:target, //:target in the package of the root, and //... for all targets.",
+    "Write settings into tazel_settings.txt. tazel_options.txt and tazel_envs.txt are older files that Tazel still reads."
+  ]
+}
