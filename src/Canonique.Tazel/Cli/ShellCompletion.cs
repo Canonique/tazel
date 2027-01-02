@@ -110,7 +110,7 @@ internal static class ShellCompletion
         ("log", "Inspect workspace, cache, runs, daemon, and registries"),
         ("doctor", "Check local tools, runtime, KVM/MicroVM, and daemon status"),
         ("dump", "Inspect the running daemon and Cadre Celeste state"),
-        ("ide", "Generate IDE integration files such as compile_commands.json"),
+        ("ide", "Tell IDEs and language servers about the module"),
         ("mod", "Resolve dependencies and inspect, diff, merge, export, or verify LOCK.sqlite3"),
         ("update", "Update project and system dependencies"),
         ("fetch", "Download and verify dependencies"),

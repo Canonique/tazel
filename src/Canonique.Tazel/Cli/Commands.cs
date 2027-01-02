@@ -73,6 +73,8 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             DoctorCommand => new DoctorCommands(reporter, TazelVersion).RunAsync(cancel),
             DumpCommand dump => new DumpCommands(reporter, workingDirectory).RunAsync(dump, cancel),
             IdeCompdbCommand compdb => new IdeCommands(reporter, workingDirectory, TazelVersion).CompdbAsync(compdb),
+            IdeWorkspaceCommand ide => new IdeCommands(reporter, workingDirectory, TazelVersion).WorkspaceAsync(ide),
+            IdeScriptOptionsCommand script => new IdeCommands(reporter, workingDirectory, TazelVersion).ScriptOptionsAsync(script, cancel),
             DaemonCommand daemon => DaemonAsync(daemon, cancel),
             CustomCommandLine custom => CustomAsync(custom, cancel),
             ExecCommand exec => ExecAsync(exec, cancel),

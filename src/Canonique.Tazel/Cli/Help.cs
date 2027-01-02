@@ -746,10 +746,17 @@ internal static class Help
 
             Reads the running .NET daemon's internal state and Cadre Celeste evaluation graph. Never starts a daemon.
             """),
-        ["ide"] = new("tazel ide compdb [labels] [-o <file>]: writes compile_commands.json.", """
+        ["ide"] = new("tazel ide workspace|compdb|script-options: what IDEs and language servers ask of a module.", """
+            tazel ide workspace [labels] [-o|--output <file>]
             tazel ide compdb [labels] [-o|--output <file>]
+            tazel ide script-options <file> [-o|--output <file>]
 
-            Plans the selected C, C++, Objective-C and Objective-C++ targets (default //...) and writes a deterministic
+            workspace prints the model of the module as one JSON document: the targets (default //...) with the places of
+            their declarations, files, compile commands and outputs, and the files to watch. It builds nothing.
+
+            script-options prints what a MODULE.csx or BUILD.csx is compiled with: references, imports and globals.
+
+            compdb plans the selected C, C++, Objective-C and Objective-C++ targets (default //...) and writes a deterministic
             compile_commands.json for clangd and other IDE tools.
             """),
     };

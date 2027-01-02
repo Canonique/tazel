@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:32f8d81d68de020b970352d40426074d9ec57fe3cde8365a893bfc68aaad0d17 -->
+<!-- translation-of: commands.md sha256:f7458378dc99a8936945acc1e3b57bda1866e4e31ac2db768c406f91fc240004 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -24,7 +24,9 @@
 | `tazel trace [--output <file>]` | le chemin critique du dernier build : la chaîne d'actions, chacune attendant la précédente, qui a décidé de sa durée, avec le temps de chaque action et la part du chemin dans cette durée ; `--output` écrit la chronologie (Chrome Trace Event JSON, une ligne par file d'actions parallèles) pour Perfetto ou `chrome://tracing` ; chaque build la garde dans `.tazel/logs/trace.json` |
 | `tazel doctor` | vérifie les compilateurs locaux, le runtime, git, KVM/MicroVM sous Linux et l'état du daemon, sans avoir besoin d'un module |
 | `tazel dump [--cadre-celeste=...] [-o text\|json]` | examine l'état du daemon .NET qui tourne et de Cadre Celeste, sans démarrer de daemon |
+| `tazel ide workspace [labels] [-o <file>]` | le modèle du module pour un IDE, dans un seul document JSON ([Tazel pour les IDE](ide_fr-FR.md)) |
 | `tazel ide compdb [labels] [-o <file>]` | écrit un `compile_commands.json` déterministe pour les cibles C/C++/ObjC (par défaut `//...`) |
+| `tazel ide script-options <file> [-o <file>]` | ce avec quoi un `MODULE.csx` ou un `BUILD.csx` est compilé, pour un serveur de langage |
 | `tazel fetch [<target-pattern>...]` | télécharge et vérifie les modules et les plugins dont le module dépend, sans rien construire ; avec des motifs, seulement les modules des registres dont ces cibles ont besoin |
 | `tazel vendor` | copie dans `vendor/` les modules des registres et leurs manifestes |
 | `tazel clean [--expunge] [--dry-run]` | supprime les sorties, les journaux des tests, le cache de zig et les fichiers de projet compilés ; `--expunge` déplace tout `.tazel` dans la corbeille (voir `tazel trash`) ; `--dry-run` liste ce qui serait supprimé ou déplacé, et ne change rien |

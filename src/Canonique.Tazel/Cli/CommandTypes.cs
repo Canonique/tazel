@@ -452,6 +452,13 @@ internal sealed record DumpCommand(
 internal sealed record IdeCompdbCommand(
     OutputOptions Output, IReadOnlyList<string> Labels, BuildFlags Flags, string? OutputPath) : Command(Output);
 
+/// <summary><c>tazel ide workspace</c>: prints the model of the module for an IDE.</summary>
+internal sealed record IdeWorkspaceCommand(
+    OutputOptions Output, IReadOnlyList<string> Labels, BuildFlags Flags, string? OutputPath) : Command(Output);
+
+/// <summary><c>tazel ide script-options</c>: prints what a project file is compiled with.</summary>
+internal sealed record IdeScriptOptionsCommand(OutputOptions Output, string File, string? OutputPath) : Command(Output);
+
 /// <summary>Subcommand of <c>tazel toolchain</c>.</summary>
 internal enum ToolchainAction
 {

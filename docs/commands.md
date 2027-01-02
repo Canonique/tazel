@@ -21,7 +21,9 @@
 | `tazel trace [--output <file>]` | the critical path of the last build: the chain of actions, each waiting for the one before it, that decided its wall time, with each action's time and the path's share of the wall time; `--output` writes the timeline (Chrome Trace Event JSON, one row per lane of parallel actions) for Perfetto or `chrome://tracing`; every build keeps it in `.tazel/logs/trace.json` |
 | `tazel doctor` | checks local compilers, runtime, git, Linux KVM/MicroVM, and daemon status without requiring a workspace |
 | `tazel dump [--cadre-celeste=...] [-o text\|json]` | inspects the running .NET daemon and Cadre Celeste state without starting a daemon |
+| `tazel ide workspace [labels] [-o <file>]` | the model of the module for an IDE, in one JSON document ([Tazel for IDEs](ide.md)) |
 | `tazel ide compdb [labels] [-o <file>]` | writes a deterministic `compile_commands.json` for C/C++/ObjC targets (default `//...`) |
+| `tazel ide script-options <file> [-o <file>]` | what a `MODULE.csx` or `BUILD.csx` is compiled with, for a language server |
 | `tazel fetch [<target-pattern>...]` | downloads and checks the modules and plugins the module depends on, without building; with patterns, only the modules of registries that those targets need |
 | `tazel vendor` | copies the modules of registries and their manifests into `vendor/` |
 | `tazel clean [--expunge] [--dry-run]` | removes the outputs, the test logs, zig's cache and the compiled project files; `--expunge` moves all of `.tazel` to the Trash (see `tazel trash`); `--dry-run` lists what would be removed or moved, and changes nothing |

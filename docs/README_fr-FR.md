@@ -1,4 +1,4 @@
-<!-- translation-of: README.md sha256:d451c80f9cbb609a8fab28b70fcd853029acde683fe6cd53fa5762fd1ad8f9e0 -->
+<!-- translation-of: README.md sha256:335070e29eef1c1027047e8ac3327895f530b6e470d576e0e6c085ad97494f70 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -17,6 +17,7 @@
 | [MicroVM](microvm_fr-FR.md) | le bac à sable : ce dans quoi s'exécute tazel custom, ce qu'il lui faut, et la construction de son image |
 | [Commandes](commands_fr-FR.md) | les commandes de `tazel`, leurs options, et `tazel_options.txt`, `tazel_custom.txt` et `tazel_envs.txt` |
 | [Messages pour les programmes](messages_fr-FR.md) | ce qu'affichent `--message-format=jsonl` et `xml`, pour les IDE et les systèmes de CI |
+| [Tazel pour les IDE](ide_fr-FR.md) | `tazel ide` : le modèle d'un module, les commandes de compilation et ce avec quoi les fichiers de projet sont compilés |
 | [Architecture](architecture_fr-FR.md) | les projets de la solution et le déroulement d'un build |
 | [Développement](development_fr-FR.md) | construire, tester, fuzzer et mesurer Tazel, et sa CI |
 | [Référence](reference/index_fr-FR.md) | les types C# des fichiers de projet, produite avec DocFX |
