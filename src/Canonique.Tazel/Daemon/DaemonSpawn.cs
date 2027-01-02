@@ -20,8 +20,8 @@ namespace Canonique.Tazel.Daemon;
 /// </summary>
 internal static partial class DaemonSpawn
 {
-    private const int SetDescriptorFlags = 2;
-    private const int CloseOnExec = 1;
+    // FIOCLEX, which marks a file to be closed in processes that are started, as Linux and as macOS and the BSDs have it.
+    private static readonly nuint CloseInOthers = OperatingSystem.IsLinux() ? 0x5451u : 0x20006601u;
     private const int FirstAfterTheStreams = 3;
     private const uint CreateNoWindow = 0x08000000;
     private const uint CreateUnicodeEnvironment = 0x00000400;
@@ -52,7 +52,7 @@ internal static partial class DaemonSpawn
             if (int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var file) && file >= FirstAfterTheStreams)
             {
                 // It may be closed by now, as the one that read the directory is.
-                _ = ControlFile(file, SetDescriptorFlags, CloseOnExec);
+                _ = ControlFile(file, CloseInOthers);
             }
         }
     }
@@ -94,8 +94,10 @@ internal static partial class DaemonSpawn
         return block.Append('\0').ToString().ToCharArray();
     }
 
-    [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
-    private static partial int ControlFile(int file, int command, int argument);
+    // Not fcntl: its last argument is a variadic one, which macOS on ARM reads from the stack while .NET puts it into a register.
+    // ioctl takes none for this request.
+    [LibraryImport("libc", EntryPoint = "ioctl", SetLastError = true)]
+    private static partial int ControlFile(int file, nuint request);
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateProcessW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
