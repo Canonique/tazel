@@ -170,11 +170,52 @@ public sealed class PromptConversationTests : IDisposable
     }
 
     [Fact]
+    public async Task ManyCanWaitAndACommentIsNothing()
+    {
+        string[] waiting = ["one", "two", "three", "four", "five", "six"];
+        var log = await PlayAsync(["# nothing\r", "build\r", .. waiting.Select(entry => entry + "\e[13;3u"), "\u0003", "=build=130", "\u0004"]);
+        Assert.Equal(["keys", "1 build", "stop build", "no keys"], log);
+        Assert.Contains("then: four\e[22m\r\n\e[2mand 2 more", _written.ToString(), StringComparison.Ordinal);
+        Assert.Contains("dropped: one; two; three; four; five; six", _written.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASignalWithoutACommandChangesNothing()
+    {
+        using var conversation = new PromptConversation(new Keyboard("\u0004"), new PromptScreen(_written), () => (80, 24),
+            new PromptHistory(Path.Combine(_module.Root, "history")), _ => { }, new Jobs(this), _module.Root);
+        conversation.Interrupt();
+        Assert.Equal(0, await conversation.RunAsync(new Version(1, 0, 0), TestContext.Current.CancellationToken));
+        // The path stands before the entry unless it is hidden.
+        Assert.Contains($"{_module.Root}> ", _written.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LinesOfEntriesThatRunTogetherHaveTheirNumber()
+    {
+        var screen = new PromptScreen(_written);
+        using (var writer = screen.For(3))
+        {
+            writer.Write("a");
+            writer.Write('b');
+            writer.Write("c\nbegun");
+            screen.IsShared = true;
+            writer.Write(" alone\nsecond\nlast");
+        }
+
+        Assert.Equal(System.Text.Encoding.UTF8, screen.For(1).Encoding);
+        Assert.Equal("abc\n\e[2m[3]\e[22m begun alone\n\e[2m[3]\e[22m second\n\e[2m[3]\e[22m last\n", _written.ToString());
+    }
+
+    private sealed record Stranger(OutputOptions Output) : Command(Output);
+
+    [Fact]
     public void EveryCommandTakesASide()
     {
         var table = (IReadOnlyDictionary<Type, PromptReach>)typeof(PromptClaims)
             .GetField("Reaches", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
         var commands = typeof(Command).Assembly.GetTypes().Where(type => type.IsSubclassOf(typeof(Command)) && !type.IsAbstract).ToHashSet();
+        Assert.Null(PromptClaims.ReachOf(new Stranger(CommandLine.Parse(["help"]).Output)));
         Assert.Empty(commands.Except(table.Keys).Select(type => type.Name));
         Assert.Empty(table.Keys.Except(commands).Select(type => type.Name));
     }

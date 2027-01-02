@@ -299,6 +299,12 @@ public sealed class PromptSessionTests : IDisposable
         jobs.Interrupt([job]);
         Assert.Equal(130, await running);
         Assert.DoesNotContain(".NET", _output.ToString(), StringComparison.Ordinal);
+
+        // One that has ended gets nothing, and one that owns the terminal writes there itself.
+        jobs.Interrupt([job]);
+        const string owner = "version > version.txt; :pwd 1>&2";
+        Assert.Equal(0, await jobs.StartAsync(new PromptJob(owner, PromptLanguage.Parse(owner), _module.Root), 1, ownsTerminal: true, Cancel));
+        Assert.StartsWith("tazel ", await File.ReadAllTextAsync(Path.Combine(_module.Root, "version.txt"), Cancel), StringComparison.Ordinal);
     }
 
     private async Task<(string Output, string Errors, int Status)> PipeAsync(string input)
