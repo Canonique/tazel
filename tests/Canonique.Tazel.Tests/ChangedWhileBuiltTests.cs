@@ -71,6 +71,16 @@ public sealed class ChangedWhileBuiltTests : IDisposable
     }
 
     [Fact]
+    public async Task AnActionThatWritesNoDepfileIsRecordedToo()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the commands are sh");
+        _module.Write("src.txt", "one\n");
+        const string command = "cat src.txt > out.txt";
+        Assert.Contains("Copying", await BuildAsync(command), StringComparison.Ordinal);
+        Assert.DoesNotContain("Copying", await BuildAsync(command), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AFileThatTheBuildMakesIsNoEdit()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the commands are sh");
