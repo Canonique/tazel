@@ -40,7 +40,8 @@ internal static partial class DaemonSpawn
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
         KeepOtherFiles();
-        return Process.Start(start) ?? throw new InvalidOperationException("failed to start Tazel daemon process");
+        // It gives null only for a document that the desktop opens.
+        return Process.Start(start)!;
     }
 
     // Every file but the three streams ends here when this process starts another one.
