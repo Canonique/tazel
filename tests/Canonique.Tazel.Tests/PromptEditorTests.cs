@@ -78,6 +78,10 @@ public sealed class PromptEditorTests : IDisposable
     [InlineData("abc\nd\e[Ax\e[By\r", "axbc\ndy")]
     [InlineData("a\nbcd\e[A\e[B\e[H1\r", "a\n1bcd")]
     [InlineData("@\\\u0002\r", "@\\")]
+    [InlineData("b\e[1;129Da\e[1;129B\e[1;129A\e[1;1Zc\r", "acb")]
+    [InlineData("a\nb\e[1;129Ac\e[1;129Bd\r", "ac\nbd")]
+    [InlineData("a\e[106ub\e[99uc\e[100ud\e[13;5u", "abcd")]
+    [InlineData("a\e[97;5u\e[;u\e[13u", "a")]
     public async Task TakesTheKeysOfATerminal(string keys, string expected)
     {
         Assert.Equal(expected, await TypeAsync(keys));
@@ -91,6 +95,10 @@ public sealed class PromptEditorTests : IDisposable
     [InlineData("\u0004")]
     [InlineData("\e[100;5u")]
     [InlineData("abc")]
+    [InlineData("a\e")]
+    [InlineData("a\e[")]
+    [InlineData("a\e[13;2")]
+    [InlineData("a\e[200~pasted without an end")]
     public async Task EndsWithCtrlDOrTheInput(string keys)
     {
         Assert.Null(await TypeAsync(keys));
@@ -199,6 +207,19 @@ public sealed class PromptEditorTests : IDisposable
         Assert.Equal(expected, completion.Text);
         Assert.Equal(expected.Length, completion.At);
         Assert.Empty(completion.Choices);
+    }
+
+    [Fact]
+    public void TabKnowsTheHomeAndTheChoicesOfAnEmptyWord()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var folders = Directory.Exists(home) ? Directory.GetDirectories(home).Select(Path.GetFileName).Where(name => name![0] != '.').ToList() : [];
+        var completion = PromptCompletion.Of(":cd ~/", 6, _module.Root);
+        Assert.Equal(folders.Count == 1 ? 0 : folders.Count, completion.Choices.Count);
+
+        _module.Write("one.txt", "").Write(".two", "");
+        Assert.Equal("fetch one.txt ", PromptCompletion.Of("fetch ", 6, _module.Root).Text);
+        Assert.Equal(":cd app/ more", PromptCompletion.Of(":cd app/ more", 13, _module.Root).Text);
     }
 
     [Fact]
