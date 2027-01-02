@@ -191,12 +191,12 @@ internal static class Processes
         return environment;
     }
 
-    // Clang asks the installer of Visual Studio where its headers and libraries are, and that keeps its list in ProgramData.
+    // Each system has its own of these. On Windows, Clang asks the installer of Visual Studio where its headers and libraries are, and that keeps its list in ProgramData.
     // Without it only a developer prompt would do, which has INCLUDE and LIB.
     private static readonly string[] PassedOn =
     [
         "PATH", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT", "SystemRoot", "WINDIR", "HOME", "DEVELOPER_DIR", "SDKROOT", "INCLUDE", "LIB", "LIBPATH",
-        .. OperatingSystem.IsWindows() ? (string[])["ProgramData", "SystemDrive"] : [],
+        "ProgramData", "SystemDrive",
     ];
 
     /// <summary>

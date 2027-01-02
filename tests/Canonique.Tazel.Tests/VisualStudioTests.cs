@@ -41,11 +41,12 @@ public sealed class VisualStudioTests
     }
 
     [Fact]
-    public void TheVariablesOfWindowsAreForWindowsAlone()
+    public void AGuestGetsNoneOfThem()
     {
         using var data = new EnvironmentVariable("ProgramData", "C:\\ProgramData");
-        Assert.Equal(OperatingSystem.IsWindows(), Processes.ForActions().ContainsKey("ProgramData"));
+        var environment = Processes.ForActions();
+        Assert.Equal("C:\\ProgramData", environment["ProgramData"]);
         // The guest of a MicroVM is a Linux of its own.
-        Assert.DoesNotContain("ProgramData", GuestCommandRunner.GuestEnvironment(Processes.ForActions()).Keys);
+        Assert.DoesNotContain("ProgramData", GuestCommandRunner.GuestEnvironment(environment).Keys);
     }
 }
