@@ -157,6 +157,9 @@ internal sealed class PromptEditor(
                 (_text, _at) = ("", 0);
                 history.Begin();
                 break;
+            default:
+                // A key that means nothing here.
+                break;
         }
     }
 
