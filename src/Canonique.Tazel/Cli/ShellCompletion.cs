@@ -149,6 +149,26 @@ internal static class ShellCompletion
         ("machine-readable", "Describe the command line for tools"),
     ];
 
+    /// <summary>The words that may follow a command that has such, as the scripts offer them.</summary>
+    internal static readonly Dictionary<string, string[]> Subcommands = new(StringComparer.Ordinal)
+    {
+        ["git"] = ["add"],
+        ["log"] = ["cache", "workspace", "what-ran", "what-failed", "what-up", "snoop", "daemon", "registries", "why"],
+        ["mod"] = ["graph", "deps", "explain", "tidy", "resolve", "diff", "merge", "export", "verify"],
+        ["cache"] = ["keygen", "validate", "repair"],
+        ["dotnet"] = ["get", "what-is", "daemon"],
+        ["settings"] = ["validate", "what-is", "get", "edit", "delete"],
+        ["options"] = ["validate", "get", "what-is", "update"],
+        ["custom-cmds"] = ["validate"],
+        ["envs"] = ["validate"],
+        ["tool"] = ["launch", "create-wrapper"],
+        ["ignore"] = ["validate", "why", "new", "add", "delete"],
+        ["toolchain"] = ["list", "which", "doctor", "fetch"],
+        ["ferme"] = ["serve", "worker", "token"],
+        ["plugin"] = ["trust", "untrust", "trusted", "push", "yank", "unyank"],
+        ["limited-time"] = ["C#"],
+    };
+
     /// <summary>Parses a shell name, case-sensitively.</summary>
     public static bool TryParse(string value, out ShellKind shell)
     {

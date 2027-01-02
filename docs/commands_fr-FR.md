@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:f7458378dc99a8936945acc1e3b57bda1866e4e31ac2db768c406f91fc240004 -->
+<!-- translation-of: commands.md sha256:218218b36f0c47f5bee19ff2a6f50123544adb36a3c04b481562fb370f5a8981 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -109,11 +109,24 @@ Copyright (c) 2026 Canonique
 | `:cd <path>`, `:pwd`, `:help`, `:quit` | les commandes propres à l'invite ; `~` est votre répertoire personnel |
 
 C'est pareil sur chaque plateforme. Un fichier qui ne peut pas être ouvert empêche sa commande de s'exécuter. Il n'y a ni `|`, ni `<`, ni `&` en
-arrière-plan, ni variables, ni motifs : `exec '…'` donne une ligne au shell de la plateforme. Une entrée continue à la ligne suivante tant
-qu'il manque quelque chose, comme la commande après `&&` ou un guillemet fermant.
+arrière-plan, ni variables, ni motifs : `exec '…'` donne une ligne au shell de la plateforme.
 
-Ctrl+C arrête la commande en cours et abandonne le reste de son entrée. `:quit` et Ctrl+D quittent l'invite. `--nopath` affiche `>` au lieu du
-répertoire.
+| Touche | Effet |
+| --- | --- |
+| Entrée | envoie l'entrée ; s'il manque quelque chose ou s'il y a une erreur, le dit en dessous et laisse l'entrée en place |
+| Maj+Entrée, Ctrl+J | commence une nouvelle ligne, qui sépare les commandes comme `;`, sauf après `&&` et `\|\|` et entre guillemets |
+| Gauche, Droite, Début, Fin | se déplacent dans l'entrée |
+| Haut, Bas | se déplacent entre ses lignes, et depuis la première et la dernière dans l'historique |
+| Tab | complète les commandes, les options, leurs valeurs et les chemins, et affiche les choix |
+| Ctrl+C | arrête la commande en cours et abandonne le reste de son entrée ; sinon, efface l'entrée |
+| Ctrl+D, `:quit` | quittent l'invite |
+
+Les terminaux qui ont le [protocole clavier de kitty](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) distinguent Maj+Entrée d'Entrée ; Ctrl+J
+fonctionne dans tous. Les lignes collées attendent Entrée dans l'entrée. `--nopath` affiche `>` au lieu du répertoire.
+
+L'historique est `$TAZEL_HOME/User/prompt_history`, avec au plus 1 000 entrées, que vous seul pouvez lire. Une entrée avec un en-tête d'un cache ou
+d'un exécuteur distant, ou avec quelque chose qui s'appelle un jeton, une clé ou un mot de passe en anglais, n'y est pas écrite. Les autres secrets
+ne se distinguent pas du texte.
 
 Chaque commande s'exécute dans son propre processus. Quand l'entrée standard n'est pas un terminal, `tazel prompt` lit ligne par ligne jusqu'à
 la première ligne qui échoue, et se termine avec son code de sortie ; les commandes ne reçoivent alors aucune entrée :

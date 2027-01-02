@@ -37,7 +37,7 @@ public sealed class PromptSessionTests : IDisposable
     {
         using var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, _errors, When.Never, quiet: false, When.Never);
         using var reader = new StringReader(input);
-        _session = new PromptSession(reporter, reader, _output, _module.Root, RunAsync) { HidesPath = hidesPath };
+        _session = new PromptSession(reporter, new PromptLines(reader, isShown ? _output : null), _output, _module.Root, RunAsync) { HidesPath = hidesPath };
         return await (isShown ? _session.ConverseAsync(new Version(1, 2, 3, 4), Cancel) : _session.ReadAsync(Cancel));
     }
 
@@ -108,11 +108,23 @@ public sealed class PromptSessionTests : IDisposable
     {
         using var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, _errors, When.Never, quiet: false, When.Never);
         using var reader = new InterruptingReader("build &&", "test", null);
-        _session = new PromptSession(reporter, reader, _output, _module.Root, RunAsync) { HidesPath = true };
+        _session = new PromptSession(reporter, new PromptLines(reader, _output), _output, _module.Root, RunAsync) { HidesPath = true };
         reader.BeforeSecond = _session.Interrupt;
         Assert.Equal(0, await _session.ConverseAsync(new Version(1, 0, 0), Cancel));
         Assert.Equal([".: test"], _ran);
         Assert.Contains("> ... \n> ", _output.ToString().ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CtrlCEndsCommandsFromAPipe()
+    {
+        using var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, _errors, When.Never, quiet: false, When.Never);
+        using var reader = new InterruptingReader("build", null);
+        _session = new PromptSession(reporter, new PromptLines(reader, null), _output, _module.Root, RunAsync);
+        reader.BeforeSecond = _session.Interrupt;
+        Assert.Equal(130, await _session.ReadAsync(Cancel));
+        Assert.Equal([".: build"], _ran);
+        Assert.Empty(_output.ToString());
     }
 
     [Theory]
@@ -237,7 +249,7 @@ public sealed class PromptSessionTests : IDisposable
         using var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, _errors, When.Never, quiet: false, When.Never);
         using var reader = new StringReader("version > three\n:quit");
         var interrupted = new List<Action?>();
-        Assert.Equal(0, await PromptSession.RunAsync(reporter, reader, _output, _module.Root, tazel, new Version(1, 0, 0),
+        Assert.Equal(0, await PromptSession.RunAsync(reporter, new PromptLines(reader, null), _output, _module.Root, tazel, new Version(1, 0, 0),
             isInteractive: false, hidesPath: false, interrupted.Add, Cancel));
         Assert.True(File.Exists(Path.Combine(_module.Root, "three")));
         Assert.True(interrupted is [not null, null]);

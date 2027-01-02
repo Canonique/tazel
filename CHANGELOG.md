@@ -7,7 +7,8 @@
 ## Unreleased
 
 - **`tazel prompt` takes the commands of Tazel one after another**, without the word `tazel`, with `;`, `&&`, `||`, the redirections of a shell
-  and quotes that are the same on every platform. `:cd`, `:pwd`, `:help` and `:quit` are its own. It reads commands from a pipe too.
+  and quotes that are the same on every platform. `:cd`, `:pwd`, `:help` and `:quit` are its own. It has
+  lines of several rows, a history and completion with Tab, and reads commands from a pipe too.
 - **`tazel test` ends with 3 when everything was built and a test failed**, as Bazel does, and with 1 when something was not built. Both were 1.
   `tazel coverage` does the same.
 - **Programs hear of tests while they run:** `test-plan` has their number, `test-started` comes when one begins, and `test` when it ends, not
