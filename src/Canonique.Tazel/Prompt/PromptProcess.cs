@@ -5,10 +5,18 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using Canonique.Tazel.Daemon;
 
 namespace Canonique.Tazel.Prompt;
+
+/// <summary>How the output of commands is shown while the editor has the terminal.</summary>
+/// <param name="Writer">Makes a writer for one stream, which passes on whole lines.</param>
+/// <param name="Terminal">The terminal they end up on, which the commands draw for.</param>
+/// <param name="IsBeside">Whether other commands run: the daemon does one at a time, so these do without it.</param>
+internal sealed record PromptShown(Func<TextWriter> Writer, DaemonTerminal Terminal, bool IsBeside);
 
 /// <summary>
 /// Runs a command of Tazel for the prompt, each in a process of its own: one that hangs or crashes leaves the prompt alone, and
@@ -18,6 +26,31 @@ namespace Canonique.Tazel.Prompt;
 /// <param name="isInteractive">Whether the commands may read from the terminal; else they get no input.</param>
 internal sealed class PromptProcess(IReadOnlyList<string> program, bool isInteractive)
 {
+    private static readonly TimeSpan LastWords = TimeSpan.FromSeconds(2);
+
+    // The command that runs now, for Ctrl+C.
+    private volatile Process? _process;
+
+    /// <summary>How the output is shown; null when the commands have the terminal, or there is none.</summary>
+    public PromptShown? Shown { get; init; }
+
+    /// <summary>Gives Ctrl+C to the command that runs.</summary>
+    [UnsupportedOSPlatform("windows")]
+    public void Interrupt()
+    {
+        try
+        {
+            if (_process is { HasExited: false } process)
+            {
+                PromptSignals.Interrupt(process.Id);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // It has just ended.
+        }
+    }
+
     /// <summary>This Tazel: the client in C beside it, or the way this process was started.</summary>
     public static IReadOnlyList<string> Itself(string processPath, string directory)
     {
@@ -34,8 +67,9 @@ internal sealed class PromptProcess(IReadOnlyList<string> program, bool isIntera
     {
         List<string> command = [.. program, .. words];
         // A shell gives both streams the same open file, which keeps the order of what is written; .NET cannot.
-        var isPiped = output != PromptOutput.Plain && OperatingSystem.IsWindows();
-        if (output != PromptOutput.Plain && !isPiped)
+        var isRedirected = output != PromptOutput.Plain;
+        var isPiped = Shown is not null || (isRedirected && OperatingSystem.IsWindows());
+        if (isRedirected && !OperatingSystem.IsWindows())
         {
             command = ["/bin/sh", "-c", Script(output), "tazel", output.Output.File ?? "", output.Errors.File ?? "", .. command];
         }
@@ -53,26 +87,39 @@ internal sealed class PromptProcess(IReadOnlyList<string> program, bool isIntera
             start.Environment["PWD"] = directory;
         }
 
+        if (Shown is { } shown)
+        {
+            if (output.Output.File is null)
+            {
+                start.Environment[DaemonTerminal.Variable] = shown.Terminal.ToString();
+            }
+
+            if (shown.IsBeside)
+            {
+                start.Environment["TAZEL_DAEMON"] = "off";
+            }
+        }
+
         using var process = Process.Start(start) ?? throw new InvalidOperationException($"{command[0]} did not start");
         if (!isInteractive)
         {
             process.StandardInput.Close();
         }
 
+        _process = process;
         try
         {
-            if (isPiped)
-            {
-                await CopyAsync(process, output, cancel).ConfigureAwait(false);
-            }
-
-            await process.WaitForExitAsync(cancel).ConfigureAwait(false);
+            await (isPiped ? CopyAsync(process, output, cancel) : process.WaitForExitAsync(cancel)).ConfigureAwait(false);
             return process.ExitCode;
         }
         catch (OperationCanceledException)
         {
             process.Kill(entireProcessTree: true);
             throw;
+        }
+        finally
+        {
+            _process = null;
         }
     }
 
@@ -87,28 +134,55 @@ internal sealed class PromptProcess(IReadOnlyList<string> program, bool isIntera
         (output.Output.File is null ? "" : " >>\"$o\"") +
         (output.Errors.File is null ? "" : output.Errors == output.Output ? " 2>&1" : " 2>>\"$e\"");
 
-    private static async Task CopyAsync(Process process, PromptOutput output, CancellationToken cancel)
+    // Until the command has ended, and its last words are there. A program that it left behind can hold the pipes for longer.
+    private async Task CopyAsync(Process process, PromptOutput output, CancellationToken cancel)
     {
-        var one = Open(output.Output);
-        await using (one.ConfigureAwait(false))
+        using var copies = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        using var gate = new SemaphoreSlim(1);
+        var one = WriterFor(output.Output);
+        var other = output.Errors == output.Output ? one : WriterFor(output.Errors);
+        try
         {
-            var other = output.Errors == output.Output ? one : Open(output.Errors);
-            await using (other.ConfigureAwait(false))
+            await Task.WhenAll(
+                PumpAsync(process.StandardOutput, one, gate, copies.Token), PumpAsync(process.StandardError, other, gate, copies.Token),
+                EndAsync(process, copies, cancel)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            // What the other program still writes is not of the command.
+        }
+        finally
+        {
+            foreach (var writer in new[] { one, other })
             {
-                using var gate = new SemaphoreSlim(1);
-                await Task.WhenAll(
-                    PumpAsync(process.StandardOutput.BaseStream, one, gate, cancel),
-                    PumpAsync(process.StandardError.BaseStream, other, gate, cancel)).ConfigureAwait(false);
+                if (writer != Console.Out && writer != Console.Error)
+                {
+                    await writer.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
-
-        static Stream Open(PromptSink sink) => sink.File is { } file ? new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)
-            : sink.IsErrors ? Console.OpenStandardError() : Console.OpenStandardOutput();
     }
 
-    private static async Task PumpAsync(Stream from, Stream to, SemaphoreSlim gate, CancellationToken cancel)
+    // On POSIX the shell leads into the files what goes there, and nothing comes through the pipe for them.
+    private TextWriter WriterFor(PromptSink sink)
     {
-        var buffer = new byte[16 * 1024];
+        if (sink.File is { } file)
+        {
+            return OperatingSystem.IsWindows() ? new StreamWriter(file, append: true) : TextWriter.Null;
+        }
+
+        return Shown is { } shown ? shown.Writer() : sink.IsErrors ? Console.Error : Console.Out;
+    }
+
+    private static async Task EndAsync(Process process, CancellationTokenSource copies, CancellationToken cancel)
+    {
+        await process.WaitForExitAsync(cancel).ConfigureAwait(false);
+        copies.CancelAfter(LastWords);
+    }
+
+    private static async Task PumpAsync(StreamReader from, TextWriter to, SemaphoreSlim gate, CancellationToken cancel)
+    {
+        var buffer = new char[8 * 1024];
         while (await from.ReadAsync(buffer, cancel).ConfigureAwait(false) is > 0 and var count)
         {
             await gate.WaitAsync(cancel).ConfigureAwait(false);

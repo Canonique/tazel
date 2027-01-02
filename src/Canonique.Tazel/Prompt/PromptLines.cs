@@ -13,11 +13,15 @@ namespace Canonique.Tazel.Prompt;
 /// </summary>
 /// <param name="input">Where the lines come from.</param>
 /// <param name="shown">The terminal, or null for a pipe, which nobody looks at.</param>
-internal sealed class PromptLines(TextReader input, TextWriter? shown) : IPromptEntries
+internal sealed class PromptLines(TextReader input, TextWriter? shown)
 {
     private volatile bool _isInterrupted;
     private string _sign = "";
 
+    /// <summary>Whether somebody looks at them.</summary>
+    public bool IsShown => shown is not null;
+
+    /// <summary>Ctrl+C came while no command ran.</summary>
     public void Interrupt()
     {
         _isInterrupted = true;
@@ -25,7 +29,8 @@ internal sealed class PromptLines(TextReader input, TextWriter? shown) : IPrompt
         Show(_sign);
     }
 
-    public async Task<string?> NextAsync(string sign, string directory, CancellationToken cancel)
+    /// <summary>The next entry, behind <paramref name="sign"/>, or null at the end of the input.</summary>
+    public async Task<string?> NextAsync(string sign, CancellationToken cancel)
     {
         _sign = sign;
         _isInterrupted = false;
