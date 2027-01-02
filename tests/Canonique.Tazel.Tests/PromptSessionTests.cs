@@ -276,7 +276,7 @@ public sealed class PromptSessionTests : IDisposable
         Assert.Equal(2, await process.RunAsync(["biuld"], both, _module.Root, Cancel));
         Assert.Contains(Plain(await File.ReadAllTextAsync(Path.Combine(_module.Root, "said"), Cancel)), line => line.Length > 50);
 
-        static string[] Plain(string text) => System.Text.RegularExpressions.Regex.Replace(text, "\e\\[[0-9;]*m", "").Split('\n');
+        static string[] Plain(string text) => System.Text.RegularExpressions.Regex.Replace(text, "\e\\[[0-9;]*m", "").ReplaceLineEndings("\n").Split('\n');
     }
 
     [Fact]

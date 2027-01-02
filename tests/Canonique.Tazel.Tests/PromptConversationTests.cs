@@ -182,11 +182,11 @@ public sealed class PromptConversationTests : IDisposable
     [Fact]
     public async Task ASignalWithoutACommandChangesNothing()
     {
-        using var conversation = new PromptConversation(new Keyboard("\u0004"), new PromptScreen(_written), () => (80, 24),
+        using var conversation = new PromptConversation(new Keyboard("\u0004"), new PromptScreen(_written), () => (400, 24),
             new PromptHistory(Path.Combine(_module.Root, "history")), _ => { }, new Jobs(this), _module.Root);
         conversation.Interrupt();
         Assert.Equal(0, await conversation.RunAsync(new Version(1, 0, 0), TestContext.Current.CancellationToken));
-        // The path stands before the entry unless it is hidden.
+        // The path stands before the entry unless it is hidden; the terminal is wide enough for that of any system.
         Assert.Contains($"{_module.Root}> ", _written.ToString(), StringComparison.Ordinal);
     }
 
