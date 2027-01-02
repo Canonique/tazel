@@ -676,7 +676,7 @@ internal sealed class EnvironmentVariable : IDisposable
     private readonly string _name;
     private readonly string? _old;
 
-    public EnvironmentVariable(string name, string value)
+    public EnvironmentVariable(string name, string? value)
     {
         _name = name;
         _old = Environment.GetEnvironmentVariable(name);

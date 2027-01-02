@@ -74,7 +74,8 @@ internal sealed class GuestCommandRunner(MicroVmInstance instance, Stream? termi
 
     // The variables of the host the guest replaces with its own.
     private static readonly string[] HostOnly =
-        ["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "SYSTEMROOT", "SystemRoot", "WINDIR", "DEVELOPER_DIR", "SDKROOT", "INCLUDE", "LIB", "LIBPATH"];
+        ["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "SYSTEMROOT", "SystemRoot", "WINDIR", "DEVELOPER_DIR", "SDKROOT", "INCLUDE", "LIB", "LIBPATH",
+            "ProgramData", "SystemDrive"];
 
     public bool Isolated => true;
 
