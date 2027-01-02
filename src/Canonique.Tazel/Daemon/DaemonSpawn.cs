@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -20,8 +21,6 @@ namespace Canonique.Tazel.Daemon;
 /// </summary>
 internal static partial class DaemonSpawn
 {
-    // FIOCLEX, which marks a file to be closed in processes that are started, as Linux and as macOS and the BSDs have it.
-    private static readonly nuint CloseInOthers = OperatingSystem.IsLinux() ? 0x5451u : 0x20006601u;
     private const int FirstAfterTheStreams = 3;
     private const uint CreateNoWindow = 0x08000000;
     private const uint CreateUnicodeEnvironment = 0x00000400;
@@ -44,6 +43,10 @@ internal static partial class DaemonSpawn
         return Process.Start(start)!;
     }
 
+    // FIOCLEX, which marks a file to be closed in processes that are started, as Linux and as macOS and the BSDs have it.
+    [ExcludeFromCodeCoverage(Justification = "Coverage is measured on Linux and Windows.")]
+    private static nuint CloseInOthers() => OperatingSystem.IsLinux() ? 0x5451u : 0x20006601u;
+
     // Every file but the three streams ends here when this process starts another one.
     private static void KeepOtherFiles()
     {
@@ -52,7 +55,7 @@ internal static partial class DaemonSpawn
             if (int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var file) && file >= FirstAfterTheStreams)
             {
                 // It may be closed by now, as the one that read the directory is.
-                _ = ControlFile(file, CloseInOthers);
+                _ = ControlFile(file, CloseInOthers());
             }
         }
     }
