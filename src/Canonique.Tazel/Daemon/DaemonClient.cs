@@ -254,18 +254,11 @@ internal static class DaemonClient
     private static Process SpawnDaemon(DaemonConfig config)
     {
         var start = BuildStartInfo(config);
-        start.UseShellExecute = false;
         // Not the directory of this command, which the daemon would keep from being removed on Windows.
         start.WorkingDirectory = config.DirectoryPath;
         start.CreateNoWindow = true;
-        // Pipes that end with this process, not its own streams: the .NET runtime keeps copies of what it was started
-        // with before any code of the daemon runs, and a reader of this command's output would wait for the daemon.
-        start.RedirectStandardInput = true;
-        start.RedirectStandardOutput = true;
-        start.RedirectStandardError = true;
         start.Environment["DOTNET_GCHeapHardLimit"] = config.MaxHeapBytes.ToString("X", CultureInfo.InvariantCulture);
-        DaemonDetach.KeepOwnStreams();
-        return Process.Start(start) ?? throw new InvalidOperationException("failed to start Tazel daemon process");
+        return DaemonSpawn.Start(start);
     }
 
     private static ProcessStartInfo BuildStartInfo(DaemonConfig config)

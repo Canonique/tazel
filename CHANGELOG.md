@@ -7,6 +7,10 @@
 ## Unreleased
 
 - A line with hundreds of spaces in a `tazel_registries.txt` is an error with its place again. Tazel ended with an unhandled exception.
+- **A program that reads the output of `tazel` no longer waits for the daemon.** The command that started the daemon could hand it more than its
+  own streams: from Git Bash on Windows, `tazel build | more` ended only with the daemon, and so did a shell with `3>&1` on Linux and macOS.
+- **On Windows, Tazel builds C and C++ in any terminal.** Clang found the headers and libraries of Visual Studio only in a developer
+  prompt, as Tazel did not hand it the variable that leads to them. The first build after the update compiles everything once there.
 - **A library of headers alone builds on macOS.** Tazel made an empty archive of it, which the `ar` of macOS refuses. No system gets such an
   archive any more, and a program that uses the library links one file less.
 - **The daemon can compile when a file is saved**, so the result is often there when `tazel build` is typed:

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -190,6 +191,14 @@ internal static class Processes
         return environment;
     }
 
+    // Each system has its own of these. On Windows, Clang asks the installer of Visual Studio where its headers and libraries are, and that keeps its list in ProgramData.
+    // Without it only a developer prompt would do, which has INCLUDE and LIB.
+    private static readonly string[] PassedOn =
+    [
+        "PATH", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT", "SystemRoot", "WINDIR", "HOME", "DEVELOPER_DIR", "SDKROOT", "INCLUDE", "LIB", "LIBPATH",
+        "ProgramData", "SystemDrive",
+    ];
+
     /// <summary>
     /// The small environment the actions of a build run with: the programs on PATH find their own files, and nothing
     /// else of the user's environment changes what they make.
@@ -197,8 +206,7 @@ internal static class Processes
     public static Dictionary<string, string> ForActions()
     {
         var environment = new Dictionary<string, string>(StringComparer.Ordinal) { ["LC_ALL"] = "C" };
-        foreach (var name in new[] { "PATH", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT", "SystemRoot", "WINDIR", "HOME",
-                     "DEVELOPER_DIR", "SDKROOT", "INCLUDE", "LIB", "LIBPATH" })
+        foreach (var name in PassedOn)
         {
             if (System.Environment.GetEnvironmentVariable(name) is { } value)
             {
