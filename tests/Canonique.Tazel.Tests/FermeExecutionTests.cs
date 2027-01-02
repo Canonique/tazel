@@ -322,7 +322,7 @@ public sealed class FermeExecutionTests : IAsyncDisposable
         await idle.SendAsync(new WorkerMessage { Running = new Running() });
         Assert.True(Tokens.Revoke("old"));
         // What every worker says while it has nothing to do; one that says nothing is let go too.
-        await idle.SendAsync(new WorkerMessage { Running = new Running() });
+        await UnlessItIsLetGoAsync(idle.SendAsync(new WorkerMessage { Running = new Running() }));
         Assert.Equal(StatusCode.Unauthenticated, await CodeAsync(idle.NextAsync()));
     }
 
@@ -336,7 +336,7 @@ public sealed class FermeExecutionTests : IAsyncDisposable
         var asked = client.ExecuteAsync(action, skipCacheLookup: false, Cancel);
         var lease = await revoked.LeaseAsync();
         Assert.True(Tokens.Revoke("old"));
-        await revoked.FinishAsync(lease, new Re.ActionResult { StdoutRaw = ByteString.CopyFromUtf8("evil") });
+        await UnlessItIsLetGoAsync(revoked.FinishAsync(lease, new Re.ActionResult { StdoutRaw = ByteString.CopyFromUtf8("evil") }));
         Assert.Equal(StatusCode.Unauthenticated, await CodeAsync(revoked.NextAsync()));
 
         var other = await WorkerAsync("other", 1);
@@ -594,6 +594,19 @@ public sealed class FermeExecutionTests : IAsyncDisposable
     {
         Assert.True(await stream.MoveNext(Cancel));
         return stream.Current;
+    }
+
+    // The server looks at the tokens by itself too. When it does so first, nothing can be sent any more.
+    private static async Task UnlessItIsLetGoAsync(Task sending)
+    {
+        try
+        {
+            await sending;
+        }
+        catch (RpcException)
+        {
+            // What the server says of it comes with the next message.
+        }
     }
 
     private static async Task<StatusCode> CodeAsync(Task call) => (await Assert.ThrowsAsync<RpcException>(() => call)).StatusCode;
