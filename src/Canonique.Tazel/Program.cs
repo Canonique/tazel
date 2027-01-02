@@ -25,6 +25,24 @@ internal static class Program
     /// <summary>Exit status of a command line Tazel cannot take.</summary>
     public const int UsageError = 2;
 
+    // Who gets Ctrl+C instead of the command that runs.
+    private static volatile Action? _interrupted;
+
+    /// <summary>
+    /// Hands Ctrl+C to <paramref name="interrupted"/> until the result is disposed: the prompt goes on after it, and the
+    /// commands it started get it from the terminal themselves.
+    /// </summary>
+    internal static IDisposable InterruptsGoTo(Action interrupted)
+    {
+        _interrupted = interrupted;
+        return new InterruptsAgain();
+    }
+
+    private sealed class InterruptsAgain : IDisposable
+    {
+        public void Dispose() => _interrupted = null;
+    }
+
     private static async Task<int> Main(string[] arguments)
     {
         var serves = arguments is ["--internal-daemon-serve", _];
@@ -36,7 +54,18 @@ internal static class Program
 
         using var cancel = new CancellationTokenSource();
         var presses = 0;
-        Console.CancelKeyPress += (_, press) => press.Cancel = Interrupt(cancel, ref presses);
+        Console.CancelKeyPress += (_, press) =>
+        {
+            if (_interrupted is { } other)
+            {
+                press.Cancel = true;
+                other();
+            }
+            else
+            {
+                press.Cancel = Interrupt(cancel, ref presses);
+            }
+        };
         if (serves)
         {
             var socketPath = arguments[1];
@@ -284,7 +313,7 @@ internal static class Program
     /// </summary>
     private static void ApplyDotnetSettings(Command command, string directory)
     {
-        if (command is HelpCommand or ExplainCommand or VersionCommand or LicenseCommand or ShellCompletionCommand or DotnetWhatIsCommand or DaemonCommand or DoctorCommand or DumpCommand or NewCommand or InitCommand or SettingsCommand or FermeSettingsCommand ||
+        if (command is HelpCommand or ExplainCommand or VersionCommand or LicenseCommand or ShellCompletionCommand or DotnetWhatIsCommand or DaemonCommand or DoctorCommand or PromptCommand or DumpCommand or NewCommand or InitCommand or SettingsCommand or FermeSettingsCommand ||
             command is LogCommand { Action: LogAction.Daemon or LogAction.Registries or LogAction.WhatUp or LogAction.Snoop })
         {
             return;

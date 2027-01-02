@@ -38,6 +38,7 @@
 | `tazel push [--registry <name>] [--allow-dirty] [--noverify] [--dry-run]` | puts the module into a registry that is a directory, once the archive builds and passes its tests by itself: [Pushing a module](#pushing-a-module) |
 | `tazel yank [--registry <name>] (--reason <text> \| --undo) <group>:<name>@<version>` | takes a version of a module back, or undoes that: [Taking a version back](#taking-a-version-back) |
 | `tazel custom <name> [arguments]` | runs a command of the `tazel_custom.txt` of the current directory |
+| `tazel prompt [--nopath]` | takes commands one after another, without the word `tazel`: [The prompt](#the-prompt) |
 | `tazel version [-V\|--verbose] [-o\|--output text\|json]`, `tazel help [command] [--short\|--long]` | print the version (optionally verbose or JSON), or what Tazel or one command does (medium by default, `--short` brief, `--long` full) |
 | `tazel explain <code> [--short\|--long]` | explains an error code (`--short` one-line summary, medium by default, `--long` full with examples and related codes) |
 | `tazel license [--output\|-o text\|md\|markdown\|rst]` | prints Tazel's MIT license, the Progmasoft Patent Grant 1.1, and the licenses of shipped libraries to stdout |
@@ -73,6 +74,47 @@ Plugin managers are supported directly from this repository:
   ```fish
   fisher install Canonique/tazel
   ```
+
+## The prompt
+
+`tazel prompt` takes the commands of Tazel one after another, without the word `tazel`, and keeps the directory that they run in:
+
+```text
+$ tazel prompt
+Tazel, version 0.9.0
+Copyright (c) 2026 Canonique
+
+/home/user/example> build //app:hello && test
+…
+
+/home/user/example> :cd app
+/home/user/example/app> query //... > targets.txt
+```
+
+| Written | Means |
+| --- | --- |
+| `a ; b` | `b` runs after `a` |
+| `a && b`, `a \|\| b` | `b` runs when the last command that ran succeeded, or when it failed |
+| `> file`, `>> file` | standard output goes into a new file, or to the end of a file |
+| `2> file`, `2>> file` | the same for standard error |
+| `&> file`, `&>> file` | the same for both |
+| `2>&1`, `1>&2` | one of them goes where the other goes at this point; redirections are read from the left |
+| `"…"`, `'…'`, `` `…` `` | spaces and operators in a word; there are no escapes, so a path of Windows needs none |
+| `# …` | a comment, at the start of a line or after a space |
+| `:cd <path>`, `:pwd`, `:help`, `:quit` | the prompt's own commands; `~` is your home |
+
+This is the same on every platform. A file that cannot be opened keeps its command from running. There is no `|`, `<` or `&` in the background,
+and there are no variables and patterns: `exec '…'` gives a line to the shell of the platform. An entry goes on in the next line while
+something is missing, such as the command after `&&` or a closing quote.
+
+Ctrl+C stops the command that runs and drops the rest of its entry. `:quit` and Ctrl+D leave. `--nopath` shows `>` instead of the directory.
+
+Each command runs in a process of its own. When standard input is no terminal, `tazel prompt` reads line by line until the first line that
+fails, and ends with its exit status; the commands get no input then:
+
+```sh
+printf 'build\ntest > test.log\n' | tazel prompt
+```
 
 ## Options
 

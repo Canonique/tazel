@@ -65,6 +65,7 @@ internal static partial class CommandMakers
             ? throw new CommandLineException("tazel custom needs the name of a command of tazel_custom.txt")
             : new CustomCommandLine(output, scanned.Positional),
         ["exec"] = MakeExec,
+        ["prompt"] = (scanned, output) => Bare(scanned, new PromptCommand(output, scanned.Has("nopath"))),
         ["version"] = MakeVersion,
         ["license"] = MakeLicense,
         ["shell-completion"] = MakeShellCompletion,

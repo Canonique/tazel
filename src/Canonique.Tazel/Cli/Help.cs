@@ -505,6 +505,19 @@ internal static class Help
             tazel_options.txt comes first and the command line after it. A setting not given is left to .NET. Nothing
             reaches what Tazel builds or starts, and --jobs is untouched.
             """),
+        ["prompt"] = new("tazel prompt [--nopath]: takes commands one after another, without the word tazel.", """
+            tazel prompt [--nopath]
+
+            Takes the commands of Tazel one after another, without the word tazel, and keeps the directory they run in.
+            Commands can stand between ;, && and ||, and lead their output into files with >, >>, 2>, 2>>, &>, &>>, 2>&1
+            and 1>&2, on every platform. Quotes ("…", '…' or `…`) keep spaces and operators in a word and have no escapes;
+            # begins a comment. There is no |, < and & in the background, and there are no variables: exec '…' gives a line
+            to a shell. The prompt's own commands are :cd <path>, :pwd, :help and :quit.
+
+            When standard input is no terminal, it reads line by line until the first line that fails and ends with its exit
+            status; the commands get no input then.
+              --nopath   show > instead of the directory
+            """),
         ["license"] = new("tazel license [--output|-o text|md|markdown|rst]: prints Tazel's license and shipped library notices.", """
             tazel license [--output|-o text|md|markdown|rst]
 

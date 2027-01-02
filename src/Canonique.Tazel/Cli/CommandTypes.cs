@@ -404,6 +404,9 @@ internal enum LogAction
 /// <summary><c>tazel log &lt;action&gt;</c>: read-only inspection of workspace, cache, runs, daemon, and registries.</summary>
 internal sealed record LogCommand(OutputOptions Output, LogAction Action, string? Argument = null) : Command(Output);
 
+/// <summary><c>tazel prompt</c>: takes the commands of Tazel one after another, without the word <c>tazel</c>.</summary>
+internal sealed record PromptCommand(OutputOptions Output, bool HidesPath) : Command(Output);
+
 /// <summary><c>tazel doctor</c>: read-only environment diagnostics with actionable hints.</summary>
 internal sealed record DoctorCommand(OutputOptions Output) : Command(Output);
 

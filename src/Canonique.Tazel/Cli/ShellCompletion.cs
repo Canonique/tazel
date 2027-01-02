@@ -124,6 +124,7 @@ internal static class ShellCompletion
         ("yank", "Take a version of a module back"),
         ("custom", "Run a custom command from tazel_custom.txt"),
         ("exec", "Run a command through the platform shell"),
+        ("prompt", "Take commands one after another, without the word tazel"),
         ("cache", "Manage remote cache keys and validate or repair caches"),
         ("explain", "Explain an error code"),
         ("version", "Print the Tazel version"),
