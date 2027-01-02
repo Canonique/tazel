@@ -31,7 +31,9 @@ public sealed class CompileOnSaveTests : IAsyncLifetime
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    private DaemonConfig Config => new(_directory, Path.Combine(_directory, "d.sock"), Path.Combine(_directory, "d.json"),
+    private DaemonConfig Config { get; set; }
+
+    public CompileOnSaveTests() => Config = new(_directory, Path.Combine(_directory, "d.sock"), Path.Combine(_directory, "d.json"),
         Environment.ProcessPath!, "this-build", DaemonMode.Auto, 0, DaemonConfig.DefaultMaxHeapBytes);
 
     public ValueTask InitializeAsync()
@@ -48,6 +50,7 @@ public sealed class CompileOnSaveTests : IAsyncLifetime
         _server?.Dispose();
         Directory.SetCurrentDirectory(_workingDirectory);
         Environment.SetEnvironmentVariable(TazelHome.Variable, null);
+        Environment.SetEnvironmentVariable("TAZEL_DAEMON_DIR", null);
         foreach (System.Collections.DictionaryEntry entry in _environment)
         {
             Environment.SetEnvironmentVariable((string)entry.Key, (string?)entry.Value);
@@ -104,6 +107,11 @@ public sealed class CompileOnSaveTests : IAsyncLifetime
         var head = HeadStart.Current!;
         var line = string.Join(' ', arguments);
         _log.Enqueue($"{(head.IsAhead ? "ahead" : "asked")} {line}");
+        if (head.IsAhead && arguments.Contains("broken"))
+        {
+            throw new InvalidOperationException("nobody hears of it");
+        }
+
         if (!head.IsAhead)
         {
             head.Watched = arguments[0] == "query" ? null : arguments.Contains("--nocache") ? "" : _module.Root;
@@ -161,6 +169,42 @@ public sealed class CompileOnSaveTests : IAsyncLifetime
         // The end of the daemon ends it too.
         await EndAsync();
         Assert.Equal("ends", _log.Last());
+    }
+
+    [Fact]
+    public async Task AFaultInABuildAheadEndsOnlyThat()
+    {
+        await StartAsync(NoteAsync);
+        await TazelAsync("build", "broken");
+        await UntilAsync(() => _server!.OnSave is not null, "the daemon watches");
+        _module.Write("a.txt", "two\n");
+        await UntilAsync(() => _log.Count == 2, "a build ahead");
+        await UntilAsync(() => _server!.ActiveCommand is null, "its end");
+        Assert.Equal(0, (await TazelAsync("build", "//one")).Status);
+    }
+
+    [Fact]
+    public async Task TheStatusSaysWhatIsWatched()
+    {
+        Environment.SetEnvironmentVariable("TAZEL_DAEMON_DIR", _directory);
+        Config = DaemonConfig.FromEnvironment() with { Mode = DaemonMode.Auto };
+        await StartAsync(NoteAsync);
+        await TazelAsync("build", "//one");
+        await UntilAsync(() => _server!.OnSave is not null, "the daemon watches");
+        var (status, output) = await _module.TazelAsync(".", "--color", "never", "log", "daemon");
+        Assert.Equal(0, status);
+        Assert.Contains($"on save: builds again in {_module.Root}", output.ReplaceLineEndings(""), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AWatcherThatHasEndedSaysNothing()
+    {
+        var said = 0;
+        var watcher = new SaveWatcher(_module.Root, TimeSpan.FromMilliseconds(1), () => said++);
+        watcher.Dispose();
+        watcher.Restart();
+        await Task.Delay(100, Cancel);
+        Assert.Equal(0, said);
     }
 
     [Fact]
@@ -237,8 +281,9 @@ public sealed class CompileOnSaveTests : IAsyncLifetime
         Assert.False(PowerSource.IsLinuxOnBattery(Path.Combine(_directory, "none")));
         Assert.True(PowerSource.SaysBattery("Now drawing from 'Battery Power'\n"));
         Assert.False(PowerSource.SaysBattery("Now drawing from 'AC Power'\n"));
-        // Whatever it says of this machine, it says something.
+        // Whatever it says of this machine, it says something. One that does not answer has a cable.
         _ = PowerSource.IsBattery();
+        Assert.False(PowerSource.Or(false, () => throw new IOException("no answer")));
     }
 
     [Fact]

@@ -50,11 +50,6 @@ internal sealed partial class Commands
     private async Task<int> BuildAheadAsync(
         HeadStart head, IReadOnlyList<string> labels, BuildFlags flags, BuildKind kind, CancellationToken cancel)
     {
-        if (ModuleFiles.RootOf(workingDirectory) is not { } root)
-        {
-            return 1;
-        }
-
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancel, head.Asked);
         var held = await TakeStateAsync(StateLock.Ahead, waiting.Token).ConfigureAwait(false);
@@ -65,7 +60,7 @@ internal sealed partial class Commands
         }
         finally
         {
-            if (held is not null && !head.Programs.Keep(root, held))
+            if (held is not null && !head.Programs.Keep(ModuleFiles.RootOf(workingDirectory)!, held))
             {
                 held.Dispose();
             }

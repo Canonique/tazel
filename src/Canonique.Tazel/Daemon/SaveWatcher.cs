@@ -14,6 +14,7 @@ namespace Canonique.Tazel.Daemon;
 /// </summary>
 internal sealed class SaveWatcher : IDisposable
 {
+    private static readonly char[] Separators = ['/', '\\'];
     private readonly FileSystemWatcher _files;
     private readonly Timer _pause;
     private readonly TimeSpan _quiet;
@@ -37,15 +38,7 @@ internal sealed class SaveWatcher : IDisposable
         _files.Renamed += (_, change) => Notice(change.FullPath);
         // Too many at once: some of them were surely files of the module.
         _files.Error += (_, _) => Restart();
-        try
-        {
-            _files.EnableRaisingEvents = true;
-        }
-        catch
-        {
-            Dispose();
-            throw;
-        }
+        _files.EnableRaisingEvents = true;
     }
 
     public string Root { get; }
@@ -80,7 +73,6 @@ internal sealed class SaveWatcher : IDisposable
     /// <summary>Whether <paramref name="path"/>, relative to the root, is not one that Tazel or Git writes.</summary>
     internal static bool IsOfTheUser(string path)
     {
-        var first = path.Split(['/', '\\'])[0];
-        return first is not (ModuleFiles.StateDirectory or ".git" or ".");
+        return path.Split(Separators)[0] is not (ModuleFiles.StateDirectory or ".git" or ".");
     }
 }

@@ -15,18 +15,20 @@ internal static partial class PowerSource
 {
     private const string LinuxSupplies = "/sys/class/power_supply";
 
-    public static bool IsBattery()
+    public static bool IsBattery() => Or(false, () => OperatingSystem.IsWindows() ? IsWindowsOnBattery()
+        : OperatingSystem.IsMacOS() ? SaysBattery(AskMac())
+        : IsLinuxOnBattery(LinuxSupplies));
+
+    /// <summary>What <paramref name="ask"/> says, or <paramref name="silent"/> when the system does not answer.</summary>
+    internal static bool Or(bool silent, Func<bool> ask)
     {
         try
         {
-            return OperatingSystem.IsWindows() ? IsWindowsOnBattery()
-                : OperatingSystem.IsMacOS() ? SaysBattery(AskMac())
-                : IsLinuxOnBattery(LinuxSupplies);
+            return ask();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
-            // A machine that does not say has a cable.
-            return false;
+            return silent;
         }
     }
 
@@ -46,6 +48,7 @@ internal static partial class PowerSource
         return File.Exists(file) ? File.ReadAllText(file).Trim() : null;
     }
 
+    [System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage(Justification = "Coverage is measured on Linux and Windows.")]
     private static string AskMac()
     {
         using var process = Process.Start(new ProcessStartInfo("/usr/bin/pmset", ["-g", "batt"]) { RedirectStandardOutput = true, UseShellExecute = false });
