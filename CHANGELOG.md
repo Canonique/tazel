@@ -6,6 +6,7 @@
 
 ## Unreleased
 
+- A line with hundreds of spaces in a `tazel_registries.txt` is an error with its place again. Tazel ended with an unhandled exception.
 - **A library of headers alone builds on macOS.** Tazel made an empty archive of it, which the `ar` of macOS refuses. No system gets such an
   archive any more, and a program that uses the library links one file less.
 - **The daemon can compile when a file is saved**, so the result is often there when `tazel build` is typed:
