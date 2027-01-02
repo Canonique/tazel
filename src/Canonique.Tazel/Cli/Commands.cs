@@ -21,6 +21,7 @@ using Canonique.Tazel.Dsl.Custom.Parser;
 using Canonique.Tazel.Dsl.Options;
 using Canonique.Tazel.Output;
 using Canonique.Tazel.Project;
+using Canonique.Tazel.Prompt;
 using Canonique.Tazel.Reapi;
 
 namespace Canonique.Tazel.Cli;
@@ -77,6 +78,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             DaemonCommand daemon => DaemonAsync(daemon, cancel),
             CustomCommandLine custom => CustomAsync(custom, cancel),
             ExecCommand exec => ExecAsync(exec, cancel),
+            PromptCommand prompt => PromptAsync(prompt, cancel),
             CacheCheckCommand check => check.Repair
                 ? WithStateLockAsync("cache repair", () => CacheCheckAsync(check, cancel), cancel)
                 : CacheCheckAsync(check, cancel),
@@ -96,6 +98,18 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             CleanCommand clean => Task.FromResult(CleanLocked(clean, cancel)),
             _ => Task.FromResult(RunAtOnce(command)),
         };
+    }
+
+    private async Task<int> PromptAsync(PromptCommand command, CancellationToken cancel)
+    {
+        if (command.Output.Format is MessageFormat.Jsonl or MessageFormat.Xml)
+        {
+            throw new CommandLineException("tazel prompt has no messages of its own; give --message-format to the commands in it");
+        }
+
+        var tazel = PromptProcess.Itself(Environment.ProcessPath ?? "", AppContext.BaseDirectory);
+        return await PromptSession.RunAsync(reporter, Console.In, Console.Out, workingDirectory, tazel, TazelVersion,
+            isInteractive: !Console.IsInputRedirected, command.HidesPath, Program.InterruptsGoTo, cancel).ConfigureAwait(false);
     }
 
     /// <summary>The commands that only print or remove, and need nothing to wait for.</summary>

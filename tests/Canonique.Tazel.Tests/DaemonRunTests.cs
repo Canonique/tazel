@@ -441,6 +441,14 @@ public sealed class DaemonRunTests : IAsyncLifetime
         Assert.True(cancel.IsCancellationRequested);
         Assert.True(Program.Interrupt(cancel, ref presses));
         Assert.False(Program.Interrupt(cancel, ref presses));
+
+        // While tazel prompt has it, no press ends the process.
+        var prompted = 0;
+        Program.InterruptsGoTo(() => prompted++);
+        Assert.True(Program.Interrupt(cancel, ref presses));
+        Program.InterruptsGoTo(null);
+        Assert.False(Program.Interrupt(cancel, ref presses));
+        Assert.Equal(1, prompted);
     }
 
     [Fact]

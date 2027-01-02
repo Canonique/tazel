@@ -25,6 +25,15 @@ internal static class Program
     /// <summary>Exit status of a command line Tazel cannot take.</summary>
     public const int UsageError = 2;
 
+    // Who gets Ctrl+C instead of the command that runs.
+    private static volatile Action? _interrupted;
+
+    /// <summary>
+    /// Hands Ctrl+C to <paramref name="interrupted"/>, or back to the command that runs when it is null: the prompt goes on
+    /// after it, and the commands it started get it from the terminal themselves.
+    /// </summary>
+    internal static void InterruptsGoTo(Action? interrupted) => _interrupted = interrupted;
+
     private static async Task<int> Main(string[] arguments)
     {
         var serves = arguments is ["--internal-daemon-serve", _];
@@ -62,6 +71,12 @@ internal static class Program
     /// </summary>
     internal static bool Interrupt(CancellationTokenSource cancel, ref int presses)
     {
+        if (_interrupted is { } other)
+        {
+            other();
+            return true;
+        }
+
         // Counted first: what the cancellation calls may hang as well, and the next press comes on another thread.
         if (Interlocked.Increment(ref presses) >= 3)
         {
@@ -284,7 +299,7 @@ internal static class Program
     /// </summary>
     private static void ApplyDotnetSettings(Command command, string directory)
     {
-        if (command is HelpCommand or ExplainCommand or VersionCommand or LicenseCommand or ShellCompletionCommand or DotnetWhatIsCommand or DaemonCommand or DoctorCommand or DumpCommand or NewCommand or InitCommand or SettingsCommand or FermeSettingsCommand ||
+        if (command is HelpCommand or ExplainCommand or VersionCommand or LicenseCommand or ShellCompletionCommand or DotnetWhatIsCommand or DaemonCommand or DoctorCommand or PromptCommand or DumpCommand or NewCommand or InitCommand or SettingsCommand or FermeSettingsCommand ||
             command is LogCommand { Action: LogAction.Daemon or LogAction.Registries or LogAction.WhatUp or LogAction.Snoop })
         {
             return;

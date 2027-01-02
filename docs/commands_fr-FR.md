@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:d825ca8270113c1db63046d2bca7e5dca8fd2044d0cb4339febb727f83ed8c0f -->
+<!-- translation-of: commands.md sha256:f7458378dc99a8936945acc1e3b57bda1866e4e31ac2db768c406f91fc240004 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -43,6 +43,7 @@
 | `tazel push [--registry <name>] [--allow-dirty] [--noverify] [--dry-run]` | met le module dans un registre qui est un répertoire, une fois que l'archive se construit et réussit ses tests à elle seule : [Publier un module](#publier-un-module) |
 | `tazel yank [--registry <name>] (--reason <text> \| --undo) <group>:<name>@<version>` | retire une version d'un module, ou annule ce retrait : [Retirer une version](#retirer-une-version) |
 | `tazel custom <name> [arguments]` | lance une commande du `tazel_custom.txt` du répertoire courant |
+| `tazel prompt [--nopath]` | prend des commandes l'une après l'autre, sans le mot `tazel` : [L'invite](#linvite) |
 | `tazel version [-V\|--verbose] [-o\|--output text\|json]`, `tazel help [command] [--short\|--long]` | affichent la version (au besoin détaillée ou en JSON), ou ce que fait Tazel ou une commande (longueur moyenne par défaut, `--short` bref, `--long` complet) |
 | `tazel explain <code> [--short\|--long]` | explique un code d'erreur (`--short` en une ligne, moyen par défaut, `--long` complet avec des exemples et les codes voisins) |
 | `tazel license [--output\|-o text\|md\|markdown\|rst]` | affiche sur la sortie standard la licence MIT de Tazel, le Progmasoft Patent Grant 1.1 et les licences des bibliothèques livrées |
@@ -78,6 +79,48 @@ Des gestionnaires de plugins peuvent se servir directement dans ce dépôt :
   ```fish
   fisher install Canonique/tazel
   ```
+
+## L'invite
+
+`tazel prompt` prend les commandes de Tazel l'une après l'autre, sans le mot `tazel`, et garde le répertoire où elles s'exécutent :
+
+```text
+$ tazel prompt
+Tazel, version 0.9.0
+Copyright (c) 2026 Canonique
+
+/home/user/example> build //app:hello && test
+…
+
+/home/user/example> :cd app
+/home/user/example/app> query //... > targets.txt
+```
+
+| Écrit | Signifie |
+| --- | --- |
+| `a ; b` | `b` s'exécute après `a` |
+| `a && b`, `a \|\| b` | `b` s'exécute quand la dernière commande exécutée a réussi, ou quand elle a échoué |
+| `> file`, `>> file` | la sortie standard va dans un nouveau fichier, ou à la fin d'un fichier |
+| `2> file`, `2>> file` | de même pour l'erreur standard |
+| `&> file`, `&>> file` | de même pour les deux |
+| `2>&1`, `1>&2` | l'une va là où va l'autre à cet endroit ; les redirections se lisent depuis la gauche |
+| `"…"`, `'…'`, `` `…` `` | des espaces et des opérateurs dans un mot ; il n'y a pas d'échappement, un chemin de Windows n'en a donc pas besoin |
+| `# …` | un commentaire, au début d'une ligne ou après une espace |
+| `:cd <path>`, `:pwd`, `:help`, `:quit` | les commandes propres à l'invite ; `~` est votre répertoire personnel |
+
+C'est pareil sur chaque plateforme. Un fichier qui ne peut pas être ouvert empêche sa commande de s'exécuter. Il n'y a ni `|`, ni `<`, ni `&` en
+arrière-plan, ni variables, ni motifs : `exec '…'` donne une ligne au shell de la plateforme. Une entrée continue à la ligne suivante tant
+qu'il manque quelque chose, comme la commande après `&&` ou un guillemet fermant.
+
+Ctrl+C arrête la commande en cours et abandonne le reste de son entrée. `:quit` et Ctrl+D quittent l'invite. `--nopath` affiche `>` au lieu du
+répertoire.
+
+Chaque commande s'exécute dans son propre processus. Quand l'entrée standard n'est pas un terminal, `tazel prompt` lit ligne par ligne jusqu'à
+la première ligne qui échoue, et se termine avec son code de sortie ; les commandes ne reçoivent alors aucune entrée :
+
+```sh
+printf 'build\ntest > test.log\n' | tazel prompt
+```
 
 ## Options
 

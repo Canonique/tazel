@@ -24,7 +24,7 @@ internal static class CommandLine
 {
     /// <summary>The commands, as <c>tazel help</c> lists them.</summary>
     public static IReadOnlyList<string> Commands { get; } =
-        ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "mod", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "push", "yank", "custom", "exec",
+        ["build", "run", "test", "coverage", "dist", "query", "cquery", "aquery", "new", "init", "git", "log", "doctor", "dump", "ide", "mod", "update", "fetch", "vendor", "clean", "trash", "trace", "package", "push", "yank", "custom", "exec", "prompt",
             "cache", "explain", "version", "help", "license", "shell-completion", "dotnet", "limited-time", "settings", "options", "custom-cmds", "envs", "tool", "ignore", "registries", "toolchain", "ferme", "plugin", "login", "logout", "doc", "machine-readable"];
 
     private static readonly string[] Building = ["build", "run", "test", "coverage", "dist", "cquery", "aquery", "ide"];
@@ -55,6 +55,7 @@ internal static class CommandLine
         new("sign", OptionKind.Value, null, "dist"),
         new("remote", OptionKind.Flag, null, "cache"),
         new("dry-run", OptionKind.Flag, null, "clean", "trash", "push"),
+        new("nopath", OptionKind.Flag, null, "prompt"),
         new("allow-programs", OptionKind.Flag, null, "plugin"),
         new("api", OptionKind.Value, null, "login", "logout", "plugin"),
         new("registry", OptionKind.Value, null, "login", "logout", "push", "yank"),
