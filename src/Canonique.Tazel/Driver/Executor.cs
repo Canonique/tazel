@@ -33,6 +33,7 @@ internal sealed class Executor(
     private int _failed;
     private int _graphGreen;
     private int _ranRemotely;
+    private readonly HeadStart? _head = HeadStart.Current;
     private SemaphoreSlim? _slots;
     private Lazy<HashSet<string>> _ownOutputs = new([]);
 
@@ -79,7 +80,12 @@ internal sealed class Executor(
         var all = Closure(goals);
         var total = all.Count;
         _ownOutputs = new(() => all.SelectMany(action => action.Outputs.Select(action.Full)).ToHashSet(StringComparer.Ordinal));
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        if (_head is not null)
+        {
+            await _head.Programs.KeepOnlyAsync(all).ConfigureAwait(false);
+        }
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel, _head?.Asked ?? CancellationToken.None);
         using var slots = new SemaphoreSlim(Math.Max(1, jobs));
         using var remoteSlots = new SemaphoreSlim(Math.Max(1, remoteJobs));
         _slots = slots;
@@ -164,6 +170,11 @@ internal sealed class Executor(
     /// <summary>Runs <paramref name="action"/>, found not current, or takes its outputs from the remote cache.</summary>
     private async Task<bool> RunStaleAsync(BuildAction action, int total, CancellationTokenSource stop, bool forced, bool remotely)
     {
+        if (await TakeOverAsync(action, forced, stop.Token).ConfigureAwait(false) is var (taken, since))
+        {
+            return !taken.Canceled && await FinishAsync(action, total, stop, taken, since, shareable: true, ranRemotely: false).ConfigureAwait(false);
+        }
+
         foreach (var output in action.Outputs)
         {
             var full = action.Full(output);
@@ -226,8 +237,58 @@ internal sealed class Executor(
         }
 
         var ranRemotely = result is not null;
-        result ??= remotely ? await RunWithLocalSlotAsync(action, forced, stop.Token).ConfigureAwait(false)
-            : await RunAsync(action, forced, stop.Token).ConfigureAwait(false);
+        result ??= remotely ? await RunWithLocalSlotAsync(action, forced, begun, stop.Token).ConfigureAwait(false)
+            : await RunAsync(action, forced, begun, stop.Token).ConfigureAwait(false);
+        return await FinishAsync(action, total, stop, result, begun, shareable, ranRemotely).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The result of the program that was begun for <paramref name="action"/> ahead of this build, when it is that of the files as
+    /// they are now; null when the action has to run.
+    /// </summary>
+    private async Task<(ProcessResult Result, DateTime Begun)?> TakeOverAsync(BuildAction action, bool forced, CancellationToken cancel)
+    {
+        if (_head?.Programs.Find(action) is not { } program)
+        {
+            return null;
+        }
+
+        if (!forced && ChangedSince(program.Begun, action, []) is null)
+        {
+            var result = await ResultAsync(action, program, cancel).ConfigureAwait(false);
+            // Which headers a failed compilation has read is not known, and one of them may have been corrected since.
+            if (result.Canceled || (result.ExitCode == 0 && ChangedSince(program.Begun, action) is null))
+            {
+                return (result, program.Begun);
+            }
+        }
+
+        _head.Programs.Remove(action, program);
+        await program.EndAsync().ConfigureAwait(false);
+        return null;
+    }
+
+    /// <summary>How <paramref name="program"/> ends. When a command has come for which this build runs ahead, it is left to that.</summary>
+    private async Task<ProcessResult> ResultAsync(BuildAction action, BegunProgram program, CancellationToken cancel)
+    {
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        await Task.WhenAny([program.Result, Task.Delay(Timeout.Infinite, ended.Token)]).ConfigureAwait(false);
+        await ended.CancelAsync().ConfigureAwait(false);
+        if (program.Result.IsCompleted || !_head!.Asked.IsCancellationRequested)
+        {
+            _head!.Programs.Remove(action, program);
+            await (program.Result.IsCompleted ? Task.CompletedTask : program.EndAsync()).ConfigureAwait(false);
+            return await program.Result.ConfigureAwait(false);
+        }
+
+        return new ProcessResult(-1, "", Canceled: true);
+    }
+
+    /// <summary>Looks at how <paramref name="action"/> ended, and records it when it made what it should.</summary>
+    private async Task<bool> FinishAsync(
+        BuildAction action, int total, CancellationTokenSource stop, ProcessResult result, DateTime begun, bool shareable, bool ranRemotely)
+    {
+        var writes = policy != CachePolicy.NoCache;
         if (action.LogFile is { } log && !result.Canceled)
         {
             await WriteLogAsync(action, action.Full(log), result).ConfigureAwait(false);
@@ -280,9 +341,11 @@ internal sealed class Executor(
     }
 
     /// <summary>A file that <paramref name="action"/> read and that somebody else wrote after <paramref name="begun"/>; null for none.</summary>
-    private string? ChangedSince(DateTime begun, BuildAction action) =>
+    private string? ChangedSince(DateTime begun, BuildAction action) => ChangedSince(begun, action, Depfiles.InputsOf(action));
+
+    private string? ChangedSince(DateTime begun, BuildAction action, IReadOnlyList<string> discovered) =>
         // One that this build made just before has the same time when the clock of the files is a coarse one.
-        action.Inputs.Concat(Depfiles.InputsOf(action)).FirstOrDefault(file =>
+        action.Inputs.Concat(discovered).FirstOrDefault(file =>
             FileStamps.Of(action.Full(file)) is var (_, touched) && touched >= begun && !_ownOutputs.Value.Contains(action.Full(file)));
 
     // Waits for what action needs of the machine, and keeps for tazel log what-ran how long it took.
@@ -299,12 +362,12 @@ internal sealed class Executor(
     }
 
     /// <summary>Runs here an action that held a remote slot, once a local one is free.</summary>
-    private async Task<ProcessResult> RunWithLocalSlotAsync(BuildAction action, bool forced, CancellationToken cancel)
+    private async Task<ProcessResult> RunWithLocalSlotAsync(BuildAction action, bool forced, DateTime begun, CancellationToken cancel)
     {
         await WaitedAsync(action, _slots!.WaitAsync(CancellationToken.None)).ConfigureAwait(false);
         try
         {
-            return await RunAsync(action, forced, cancel).ConfigureAwait(false);
+            return await RunAsync(action, forced, begun, cancel).ConfigureAwait(false);
         }
         finally
         {
@@ -326,7 +389,7 @@ internal sealed class Executor(
 
     // The action's work or command; a forced compilation with a cache of the compiler's own gets a fresh one, which
     // is removed after.
-    private async Task<ProcessResult> RunAsync(BuildAction action, bool forced, CancellationToken cancel)
+    private async Task<ProcessResult> RunAsync(BuildAction action, bool forced, DateTime begun, CancellationToken cancel)
     {
         if (action.Work is { } work)
         {
@@ -341,7 +404,7 @@ internal sealed class Executor(
 
         try
         {
-            return await RunProgramAsync(action, forced, cancel).ConfigureAwait(false);
+            return await RunProgramAsync(action, forced, begun, cancel).ConfigureAwait(false);
         }
         finally
         {
@@ -349,8 +412,14 @@ internal sealed class Executor(
         }
     }
 
-    private async Task<ProcessResult> RunProgramAsync(BuildAction action, bool forced, CancellationToken cancel)
+    private async Task<ProcessResult> RunProgramAsync(BuildAction action, bool forced, DateTime begun, CancellationToken cancel)
     {
+        if (_head is { IsAhead: true })
+        {
+            var program = _head.Programs.Begin(action, begun, stop => Processes.RunAsync(action.Command, action.Directory, action.Environment, null, stop));
+            return await ResultAsync(action, program, cancel).ConfigureAwait(false);
+        }
+
         if (!forced || action.WithCompilerCache is not { } withCache || scratch is null)
         {
             return await Processes.RunAsync(action.Command, action.Directory, action.Environment, null, cancel).ConfigureAwait(false);

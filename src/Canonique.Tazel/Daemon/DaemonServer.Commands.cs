@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace Canonique.Tazel.Daemon;
+using Canonique.Tazel.Driver;
 using Canonique.Tazel.Runtime;
 
 /// <summary>Runs one command line in this process and returns its exit status.</summary>
@@ -70,7 +71,7 @@ internal sealed partial class DaemonServer
         try
         {
             var module = Project.ModuleFiles.RootOf(request.Directory) ?? request.Directory;
-            if (!await _turn.WaitAsync(0, CancellationToken.None).ConfigureAwait(false))
+            if (!await TakeTurnAsync().ConfigureAwait(false))
             {
                 // Without a daemon only commands that write the same .tazel/ wait for each other. The others go on in their
                 // own process, so that nobody waits for the tests of another project.
@@ -189,6 +190,8 @@ internal sealed partial class DaemonServer
 
         var prevCallback = AcceptedCallback.Value;
         AcceptedCallback.Value = EmitAcceptedOnce;
+        var head = new HeadStart(_begun, CancellationToken.None);
+        HeadStart.Current = head;
         try
         {
             // It is about the output of the client, and not about what the command starts.
@@ -207,6 +210,8 @@ internal sealed partial class DaemonServer
         }
         catch (DaemonDeclinedException)
         {
+            // The client does it in its own process, which cannot take over what was begun here.
+            await _begun.ClearAsync().ConfigureAwait(false);
             if (!accepted)
             {
                 Send(client, gate, DaemonFrameKind.Declined, []);
@@ -225,10 +230,17 @@ internal sealed partial class DaemonServer
         finally
         {
             AcceptedCallback.Value = prevCallback;
-            Dsl.Options.TazelOptionsFile.Skipped = Dsl.Options.SkippedOptions.None;
-            // So that the daemon does not keep a directory from being removed.
-            Directory.SetCurrentDirectory(config.DirectoryPath);
+            HeadStart.Current = null;
+            LeaveCommand();
+            await AfterCommandAsync(request, head.Watched).ConfigureAwait(false);
         }
+    }
+
+    private void LeaveCommand()
+    {
+        Dsl.Options.TazelOptionsFile.Skipped = Dsl.Options.SkippedOptions.None;
+        // So that the daemon does not keep a directory from being removed.
+        Directory.SetCurrentDirectory(config.DirectoryPath);
     }
 
     /// <summary>

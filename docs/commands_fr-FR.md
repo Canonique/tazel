@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:d76e062774b7b36f7c4c95a7a2a1e68395983f77032ee3e8d4062cbd072d912b -->
+<!-- translation-of: commands.md sha256:9344687a0d8fce4b9cf2d5ad9d1969e9ddaaf1a826ce8f3fa2372e4aa5c67df8 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -421,6 +421,7 @@ GCSettings.LatencyMode=Interactive
 
 [Daemon]                # couche utilisateur uniquement
 AutoStart=True
+CompileOnSave=False
 IdleMinutes=180
 MaxHeap=2G
 
@@ -562,6 +563,20 @@ tazel dotnet what-is CLI
 
   Quand il ne démarre pas, la commande dit pourquoi et s'exécute sans lui, et aucun n'est démarré avant le lendemain. `tazel doctor` et
   `tazel log daemon` disent où il en est. Un daemon d'une autre version de Tazel est remplacé, et celui dont le Tazel est supprimé se termine.
+
+  **Compiler à l'enregistrement :** avec `CompileOnSave=True` dans `[Daemon]`, le daemon compile quand un fichier est enregistré ; le résultat est
+  donc souvent déjà là quand vous tapez `tazel build`. Il construit ce que le dernier `build` ou `test` a construit, avec les mêmes options, 300 ms
+  après le dernier enregistrement.
+
+  ```text
+  tazel settings edit Daemon --properties=CompileOnSave=True --user
+  ```
+
+  - Une commande ne l'attend pas. Elle reprend les compilateurs déjà lancés pour elle, et arrête ceux dont elle n'a pas besoin.
+  - Il n'affiche rien et ne lance aucun test. Ce qui échoue est essayé de nouveau par la commande suivante, qui montre les erreurs.
+  - Il a la moitié des tâches simultanées d'une construction normale, et ne fait rien sur batterie.
+  - Il commence après le premier `build` ou `test`, mais pas après un avec `--nocache` ou `--recompile`. `tazel log daemon` dit ce qui est
+    surveillé.
 
   | Variable | Défaut | |
   | --- | --- | --- |

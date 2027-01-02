@@ -98,7 +98,8 @@ internal sealed record DaemonReply(
     long UptimeSeconds,
     string? ActiveCommand,
     string? Message,
-    string? Build = null);
+    string? Build = null,
+    string? OnSave = null);
 
 internal sealed record DaemonMetadata(
     int Pid,
