@@ -141,7 +141,7 @@ internal sealed partial class DaemonServer(DaemonConfig config, Version tazelVer
                 using var clientTimeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 clientTimeout.CancelAfter(ClientTimeout);
                 var cancel = clientTimeout.Token;
-                var stream = new NetworkStream(client, ownsSocket: false);
+                var stream = new DaemonStream(client);
                 await using (stream.ConfigureAwait(false))
                 {
                     var (line, rest) = await DaemonProtocol.ReadLineAsync(stream, cancel).ConfigureAwait(false);
