@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+// SPDX-FileCopyrightText: 2027 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Driver;
 using Canonique.Tazel.Dsl.Build.Prelude;
@@ -15,7 +19,7 @@ using Canonique.Tazel.Project;
 
 namespace Canonique.Tazel.Cli;
 
-/// <summary>Implements <c>tazel ide compdb</c>: generates deterministic <c>compile_commands.json</c> for C/C++/ObjC tools.</summary>
+/// <summary>Implements <c>tazel ide</c>: what IDEs and language servers ask of a module.</summary>
 internal sealed class IdeCommands(Reporter reporter, string workingDirectory, Version tazelVersion)
 {
     private static readonly HashSet<string> SourceExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -25,45 +29,116 @@ internal sealed class IdeCommands(Reporter reporter, string workingDirectory, Ve
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    /// <summary>Plans the selected targets and writes <c>compile_commands.json</c>.</summary>
-    public async Task<int> CompdbAsync(IdeCompdbCommand command)
+    // Absent fields are left out, and text stays as it is: the documents are read as JSON, never placed in HTML.
+    private static readonly JsonSerializerOptions DocumentOptions = new(JsonSerializerDefaults.Web)
     {
-        var mode = command.Flags.Mode ?? BuildMode.Debug;
-        var platform = await PlatformChoice.ResolveAsync(command.Flags, null, workingDirectory, mode, tazelVersion)
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    /// <summary>Prints or writes the model of the module, without building anything.</summary>
+    public async Task<int> WorkspaceAsync(IdeWorkspaceCommand command)
+    {
+        var (workspace, selected, selector, planner) = await PrepareAsync(command.Flags, command.Labels, looksOnly: true).ConfigureAwait(false);
+        return await WriteAsync(IdeWorkspace.Of(workspace, selected, selector, planner, workingDirectory), command.OutputPath).ConfigureAwait(false);
+    }
+
+    /// <summary>Prints or writes what a project file is compiled with.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "ExecutionScope owns and disposes the PluginHostSession returned by SessionAsync.")]
+    public async Task<int> ScriptOptionsAsync(IdeScriptOptionsCommand command, CancellationToken cancel)
+    {
+        var file = Path.GetFullPath(command.File, workingDirectory);
+        var isModule = Path.GetFileName(file) == ModuleFiles.ModuleFile;
+        if (!isModule && Path.GetFileName(file) != ModuleFiles.BuildFile)
+        {
+            throw new CommandLineException($"tazel ide script-options takes a {ModuleFiles.ModuleFile} or a {ModuleFiles.BuildFile}, not '{command.File}'");
+        }
+
+        var (references, imports) = ScriptHost.CompiledWith;
+        if (!isModule)
+        {
+            var directory = Path.GetDirectoryName(file)!;
+            var module = await Workspace.LoadMainModuleAsync(directory, tazelVersion).ConfigureAwait(false);
+            var plugins = PluginPackages.Prepare(module.Root, module);
+            if (plugins.Count > 0)
+            {
+                var context = new BuildContext(BuildMode.Debug, Host.Platform, new BuildSettingsRegistry([]));
+                var worker = await ExecutionScope.Current.SessionAsync(plugins, module.Root, context, reporter.Status, cancel).ConfigureAwait(false);
+                references = [.. references, .. worker.References];
+                imports = [.. imports, .. worker.Imports];
+            }
+        }
+
+        return await WriteAsync(new IdeScriptOptions(IdeWorkspace.CurrentVersion, file, "csharp-script/latest",
+            (isModule ? typeof(Dsl.Module.Prelude.ModuleGlobals) : typeof(BuildGlobals)).FullName!, imports, references), command.OutputPath).ConfigureAwait(false);
+    }
+
+    private async Task<int> WriteAsync<T>(T document, string? outputPath)
+    {
+        var json = JsonSerializer.Serialize(document, DocumentOptions);
+        if (string.IsNullOrWhiteSpace(outputPath))
+        {
+            reporter.Json(json);
+            return 0;
+        }
+
+        var destination = Destination(outputPath);
+        await File.WriteAllTextAsync(destination, json + Environment.NewLine).ConfigureAwait(false);
+        reporter.Success($"wrote {destination}");
+        return 0;
+    }
+
+    // The file to write, whose directory is made: an IDE names one of its own, which may not be there yet.
+    private string Destination(string outputPath)
+    {
+        var destination = Path.GetFullPath(outputPath, workingDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        return destination;
+    }
+
+    private async Task<(Workspace Workspace, IReadOnlyList<ProjectTarget> Selected, Selector Selector, Planner Planner)> PrepareAsync(
+        BuildFlags flags, IReadOnlyList<string> labels, bool looksOnly)
+    {
+        var mode = flags.Mode ?? BuildMode.Debug;
+        var platform = await PlatformChoice.ResolveAsync(flags, null, workingDirectory, mode, tazelVersion)
             .ConfigureAwait(false);
-        var settingsRegistry = new BuildSettingsRegistry(command.Flags.BuildSettings);
+        var settingsRegistry = new BuildSettingsRegistry(flags.BuildSettings);
         var workspace = await Workspace.LoadAsync(
             workingDirectory, new BuildContext(mode, platform, settingsRegistry), tazelVersion, reporter.Status).ConfigureAwait(false);
-        var selector = new Selector(workspace, platform);
-        var patterns = command.Labels.Count == 0 ? (IReadOnlyList<string>)["//..."] : command.Labels;
-        var selected = selector.Select(patterns, workingDirectory, _ => true, "a target");
+        var selector = new Selector(workspace, platform) { LooksOnly = looksOnly };
+        var patterns = labels.Count == 0 ? (IReadOnlyList<string>)["//..."] : labels;
+        // A module that somebody has just begun has no package yet, which is an empty model and no error.
+        var selected = looksOnly && labels.Count == 0 && workspace.Packages.Count == 0
+            ? []
+            : selector.Select(patterns, workingDirectory, _ => true, "a target");
 
         var buildOptions = new BuildOptions
         {
             Mode = mode,
             Platform = platform,
-            FeaturesOn = command.Flags.FeaturesOn,
-            FeaturesOff = command.Flags.FeaturesOff,
-            CompilerOptions = command.Flags.CompilerOptions,
-            CCompilerOptions = command.Flags.CCompilerOptions,
-            CppCompilerOptions = command.Flags.CppCompilerOptions,
-            LinkerOptions = command.Flags.LinkerOptions,
-            ZigCompilerOptions = command.Flags.ZigCompilerOptions,
+            FeaturesOn = flags.FeaturesOn,
+            FeaturesOff = flags.FeaturesOff,
+            CompilerOptions = flags.CompilerOptions,
+            CCompilerOptions = flags.CCompilerOptions,
+            CppCompilerOptions = flags.CppCompilerOptions,
+            LinkerOptions = flags.LinkerOptions,
+            ZigCompilerOptions = flags.ZigCompilerOptions,
             BuildSettings = workspace.NonDefaultBuildSettings,
-            SourceDigests = Commands.SourceDigestsOf(command.Flags, workingDirectory, platform),
+            SourceDigests = Commands.SourceDigestsOf(flags, workingDirectory, platform),
         };
-        var planner = new Planner(workspace, buildOptions, new ToolchainChooser(workspace, platform));
+        return (workspace, selected, selector, new Planner(workspace, buildOptions, new ToolchainChooser(workspace, platform)));
+    }
+
+    /// <summary>Plans the selected targets and writes <c>compile_commands.json</c>.</summary>
+    public async Task<int> CompdbAsync(IdeCompdbCommand command)
+    {
+        var (workspace, selected, selector, planner) = await PrepareAsync(command.Flags, command.Labels, looksOnly: false).ConfigureAwait(false);
         var entries = CollectEntries(workspace.Main.Root, selected, selector, planner);
 
         var destination = string.IsNullOrWhiteSpace(command.OutputPath)
             ? Path.Combine(workspace.Main.Root, "compile_commands.json")
-            : Path.GetFullPath(command.OutputPath, workingDirectory);
-        var parent = Path.GetDirectoryName(destination);
-        if (!string.IsNullOrWhiteSpace(parent) && !Directory.Exists(parent))
-        {
-            throw new ProjectException($"output directory '{parent}' does not exist");
-        }
-
+            : Destination(command.OutputPath);
         await File.WriteAllTextAsync(destination, JsonSerializer.Serialize(entries, JsonOptions) + Environment.NewLine)
             .ConfigureAwait(false);
         reporter.Success($"wrote {entries.Count} compile command{(entries.Count == 1 ? "" : "s")} to {destination}");

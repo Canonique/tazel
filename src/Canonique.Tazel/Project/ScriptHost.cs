@@ -55,6 +55,11 @@ internal static class ScriptHost
     /// <summary>The options every project file is compiled with.</summary>
     internal static ScriptOptions BaseOptions => BaseOptionsValue.Value;
 
+    /// <summary>The assemblies and namespaces every project file is compiled with, for <c>tazel ide script-options</c>.</summary>
+    internal static (IReadOnlyList<string> References, IReadOnlyList<string> Imports) CompiledWith =>
+        ([.. BaseOptions.MetadataReferences.OfType<PortableExecutableReference>().Select(reference => reference.FilePath).OfType<string>()
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)], BaseOptions.Imports);
+
     /// <summary>
     /// Compiles and runs <paramref name="code"/> with <paramref name="globals"/>; <paramref name="shownPath"/> names
     /// the file in messages. The compiled file is kept in the state directory of <paramref name="mainRoot"/>, the root

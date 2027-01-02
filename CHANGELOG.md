@@ -10,6 +10,11 @@
   `tazel coverage` does the same.
 - **Programs hear of tests while they run:** `test-plan` has their number, `test-started` comes when one begins, and `test` when it ends, not
   after all of them. `test` has the JUnit XML files that the framework wrote, with the cases.
+- **`tazel ide workspace` gives an IDE the model of a module in one JSON document:** its targets with the place of their declaration, files,
+  include directories, defines, compile commands, toolchain and the files they make, and what to watch. It builds nothing, and a target
+  that cannot be planned does not spoil the rest. `tazel ide script-options <file>` says what a project file is compiled with, for a language
+  server. Both documents have a version of their own, `0.1` for now. See `docs/ide.md`.
+- `tazel ide compdb -o <file>` makes the directory of the file. It was an error when it was not there.
 - **`#load` and `#r` in a project file are an error.** With a full path they worked, and a change of the other file went unseen: Tazel
   kept the result of the old one. Write the code in the project file, or make a plugin of it.
 - **Programs get each problem of a compiler, assembler or linker with its place:** a `diagnostic` message with the file, line, column, severity,

@@ -16,6 +16,7 @@
 | [MicroVM](microvm.md) | the sandbox: what tazel custom runs in, what it needs, and building its image |
 | [Commands](commands.md) | the commands of `tazel`, their options, and `tazel_options.txt`, `tazel_custom.txt` and `tazel_envs.txt` |
 | [Messages for Programs](messages.md) | what `--message-format=jsonl` and `xml` print, for IDEs and CI systems |
+| [Tazel for IDEs](ide.md) | `tazel ide`: the model of a module, compile commands and what project files are compiled with |
 | [Architecture](architecture.md) | the projects of the solution and how a build runs |
 | [Development](development.md) | building, testing, fuzzing and benchmarking Tazel, and its CI |
 | [Reference](reference/index.md) | the C# types of the project files, made with DocFX |
