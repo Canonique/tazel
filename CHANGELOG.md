@@ -6,6 +6,10 @@
 
 ## Unreleased
 
+- **The daemon can compile when a file is saved**, so the result is often there when `tazel build` is typed:
+  `tazel settings edit Daemon --properties=CompileOnSave=True --user`. It repeats what the last `build` or `test` built, without output and without
+  running tests, with half of the jobs, and not on battery. A command that is typed meanwhile takes over the compilers that run
+  for it and does not wait for anything else. It is off unless it is turned on.
 - **A file that is saved while it is compiled is compiled again by the next build.** Tazel recorded the new text with the object of the old one,
   so the edit was missing from the program until the next change of the file, and a remote cache could get that object too. This
   holds for headers and for every other action as well, and the build says which file it was.

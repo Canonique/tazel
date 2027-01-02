@@ -413,6 +413,7 @@ GCSettings.LatencyMode=Interactive
 
 [Daemon]                # user layer only
 AutoStart=True
+CompileOnSave=False
 IdleMinutes=180
 MaxHeap=2G
 
@@ -551,6 +552,18 @@ tazel dotnet what-is CLI
 
   When it does not start, the command says why and runs without it, and none is started until a day later. `tazel doctor` and
   `tazel log daemon` tell how it is. A daemon of another version of Tazel is replaced, and one whose Tazel is removed ends.
+
+  **Compile on save:** with `CompileOnSave=True` in `[Daemon]`, the daemon compiles when a file is saved, so the result is often there
+  when you type `tazel build`. It builds what the last `build` or `test` built, with the same options, 300 ms after the last save.
+
+  ```text
+  tazel settings edit Daemon --properties=CompileOnSave=True --user
+  ```
+
+  - A command does not wait for it. It takes over the compilers that already run for it, and ends those it does not need.
+  - It prints nothing and runs no tests. What fails is tried again by the next command, which shows the errors.
+  - It has half of the jobs of a normal build, and does nothing on battery.
+  - It starts after the first `build` or `test`, and not after one with `--nocache` or `--recompile`. `tazel log daemon` says what is watched.
 
   | Variable | Default | |
   | --- | --- | --- |
