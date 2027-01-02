@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+## 0.8.8 - 2027-01-02
+
 - **A file that is saved while it is compiled is compiled again by the next build.** Tazel recorded the new text with the object of the old one,
   so the edit was missing from the program until the next change of the file, and a remote cache could get that object too. This
   holds for headers and for every other action as well, and the build says which file it was.
