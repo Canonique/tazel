@@ -82,7 +82,7 @@ internal sealed class PromptConversation(
 
                 Draw();
                 _key ??= ReadKeyAsync(cancel);
-                await Task.WhenAny([_key, .. _running.Select(one => one.Ended)]).ConfigureAwait(false);
+                await Task.WhenAny(_running.Select(one => (Task)one.Ended).Prepend(_key)).ConfigureAwait(false);
                 await SettleAsync().ConfigureAwait(false);
                 if (_key.IsCompleted)
                 {
