@@ -1,4 +1,4 @@
-<!-- translation-of: plugins.md sha256:e7909f6c0608c4e37e8cbf990ff7a4847bd3a14272984a5919f540a69b885193 -->
+<!-- translation-of: plugins.md sha256:b31bf5810a609bf2415ec3f0a5f16fb2fb9f5619c654fe4864602f023a896b34 -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -20,7 +20,7 @@ dotnet pack -c Release -o out
 ```
 
 ```xml
-<Project Sdk="Canonique.Tazel.PluginSdk/0.8.7">
+<Project Sdk="Canonique.Tazel.PluginSdk/0.8.8">
   <PropertyGroup>
     <TazelPluginGroup>com.example.tools</TazelPluginGroup>
     <TazelPluginName>greeter</TazelPluginName>
