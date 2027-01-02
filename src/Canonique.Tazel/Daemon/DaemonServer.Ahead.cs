@@ -131,7 +131,7 @@ internal sealed partial class DaemonServer
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "Nobody asked for this build. The command that does finds the same fault and reports it.")]
-    private async Task BuildAheadAsync()
+    internal async Task BuildAheadAsync()
     {
         if (IsOnBattery())
         {
@@ -202,7 +202,11 @@ internal sealed partial class DaemonServer
             ahead = _ahead;
         }
 
-        await (ahead?.Ended.Task ?? Task.CompletedTask).ConfigureAwait(false);
+        if (ahead is not null)
+        {
+            await ahead.Ended.Task.ConfigureAwait(false);
+        }
+
         await _begun.ClearAsync().ConfigureAwait(false);
     }
 }

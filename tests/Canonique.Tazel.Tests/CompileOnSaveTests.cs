@@ -197,6 +197,15 @@ public sealed class CompileOnSaveTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task APauseThatEndsAfterTheWatchIsNoBuild()
+    {
+        await StartAsync(NoteAsync);
+        await _server!.BuildAheadAsync();
+        Assert.Empty(_log);
+        Assert.Equal(0, (await TazelAsync("build", "//one")).Status);
+    }
+
+    [Fact]
     public async Task AWatcherThatHasEndedSaysNothing()
     {
         var said = 0;

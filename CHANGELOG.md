@@ -10,11 +10,6 @@
   `tazel settings edit Daemon --properties=CompileOnSave=True --user`. It repeats what the last `build` or `test` built, without output and without
   running tests, with half of the jobs, and not on battery. A command that is typed meanwhile takes over the compilers that run
   for it and does not wait for anything else. It is off unless it is turned on.
-- **On Windows, `tazel` ends when the daemon has died during a command.** Now and then it waited for ever, as Windows does not always end
-  a read on a Unix socket when the other side closes it. The daemon notices in the same way that a client has gone.
-- **A file that is saved while it is compiled is compiled again by the next build.** Tazel recorded the new text with the object of the old one,
-  so the edit was missing from the program until the next change of the file, and a remote cache could get that object too. This
-  holds for headers and for every other action as well, and the build says which file it was.
 - **`tazel prompt` takes the commands of Tazel one after another**, without the word `tazel`, with `;`, `&&`, `||`, the redirections of a shell
   and quotes that are the same on every platform. `:cd`, `:pwd`, `:help` and `:quit` are its own. It has
   lines of several rows, a history and completion with Tab, and reads commands from a pipe too. The editor stays there while a command
@@ -121,6 +116,15 @@
   - `sudo tazel` and `nice tazel` do not use the daemon, which has another user or priority.
   - `--io-priority` no longer holds for the commands after it in the daemon.
   - The same version of Tazel installed again gets a new daemon. The old one declined every command until it was idle for three hours.
+
+## 0.8.8 - 2027-01-02
+
+- **A file that is saved while it is compiled is compiled again by the next build.** Tazel recorded the new text with the object of the old one,
+  so the edit was missing from the program until the next change of the file, and a remote cache could get that object too. This
+  holds for headers and for every other action as well, and the build says which file it was.
+  Run `tazel build --recompile` once if you think that a module is affected: it replaces what an older Tazel recorded.
+- **On Windows, `tazel` ends when the daemon has died during a command.** Now and then it waited for ever, as Windows does not always end
+  a read on a Unix socket when the other side closes it. The daemon notices in the same way that a client has gone.
 
 ## 0.8.7 - 2027-01-01
 
