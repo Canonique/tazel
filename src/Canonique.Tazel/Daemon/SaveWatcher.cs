@@ -43,18 +43,8 @@ internal sealed class SaveWatcher : IDisposable
 
     public string Root { get; }
 
-    /// <summary>Begins the pause again, as if a file had been saved now.</summary>
-    public void Restart()
-    {
-        try
-        {
-            _pause.Change(_quiet, Timeout.InfiniteTimeSpan);
-        }
-        catch (ObjectDisposedException)
-        {
-            // An event that came while it ended.
-        }
-    }
+    /// <summary>Begins the pause again, as if a file had been saved now. After the end of the watcher it does nothing.</summary>
+    public void Restart() => _pause.Change(_quiet, Timeout.InfiniteTimeSpan);
 
     public void Dispose()
     {

@@ -193,7 +193,7 @@ internal sealed partial class DaemonServer
     /// <summary>Ends what nobody asked for, when the daemon ends.</summary>
     private async Task EndAheadAsync()
     {
-        await _noneAhead.CancelAsync().ConfigureAwait(false);
+        // Without a watcher no other one begins.
         AheadRun? ahead;
         lock (_aheadGate)
         {
@@ -202,6 +202,7 @@ internal sealed partial class DaemonServer
             ahead = _ahead;
         }
 
+        await _noneAhead.CancelAsync().ConfigureAwait(false);
         if (ahead is not null)
         {
             await ahead.Ended.Task.ConfigureAwait(false);
