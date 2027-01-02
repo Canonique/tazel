@@ -110,16 +110,22 @@ and there are no variables and patterns: `exec '…'` gives a line to the shell 
 
 | Key | Does |
 | --- | --- |
-| Enter | sends the entry; when something is missing or wrong, it says so below and leaves the entry there |
+| Enter | sends the entry, also beside commands that run; when it is incomplete, wrong or in conflict with them, it says so below and leaves the entry there |
 | Shift+Enter, Ctrl+J | begins a new line, which separates commands as `;` does, except after `&&` and `\|\|` and in quotes |
 | Left, Right, Home, End | move in the entry |
 | Up, Down | move between its lines, and from the first and the last one through the history |
 | Tab | completes commands, options, their values and paths, and shows the choices |
-| Ctrl+C | stops the command that runs and drops the rest of its entry; otherwise clears the entry |
+| Alt+Enter | sends the entry for when all that was sent before is done; Up in an empty entry takes the last one that waits back |
+| Ctrl+C | stops everything that runs, and drops what waits; otherwise clears the entry |
 | Ctrl+D, `:quit` | leave |
 
 Terminals with the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) tell Shift+Enter from Enter; Ctrl+J works in every
 one. Pasted lines wait in the entry until Enter. `--nopath` shows `>` instead of the directory.
+
+The editor stays below the messages while commands run, and as soon as two entries run, each line has the number of its entry. Two entries conflict
+when both write the state of one module (`build`, `test`, `fetch`, `clean`), when both write one file, when one changes what belongs to the
+installation (`trash empty`, `plugin`, `settings`) and the other does more than read, or when one needs the terminal for itself (`run`, `exec`, `custom`,
+`new`, `login`). Nothing can be sent while such a command has the terminal. Commands that only read, such as `help` and `query`, conflict with nothing.
 
 The history is `$TAZEL_HOME/User/prompt_history`, with at most 1,000 entries, which only you can read. An entry with a header of a remote cache or
 executor, or with something that is called a token, a key or a password, is not written there. Other secrets cannot be told from text.
