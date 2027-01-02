@@ -63,6 +63,7 @@ public sealed class PromptEditorTests : IDisposable
     [InlineData("a\nb\e[1;129Ac\e[1;129Bd\r", "ac\nbd")]
     [InlineData("a\e[106ub\e[99uc\e[100ud\e[13;5u", "abcd")]
     [InlineData("a\e[97;5u\e[;u\e[13u", "a")]
+    [InlineData("a\u001fb\r", "a\nb")]
     public async Task TakesTheKeysOfATerminal(string keys, string expected)
     {
         Assert.Equal(expected, await TypeAsync(keys));
@@ -128,6 +129,12 @@ public sealed class PromptEditorTests : IDisposable
         await File.WriteAllLinesAsync(HistoryFile, Enumerable.Range(0, PromptHistory.Limit + 5).Select(number => $"build {number}"), Cancel);
         Assert.Equal("build 5", Back(new PromptHistory(HistoryFile), PromptHistory.Limit + 3));
         Assert.Equal(PromptHistory.Limit, (await File.ReadAllLinesAsync(HistoryFile, Cancel)).Length);
+
+        // Another program can have the file for itself.
+        await using (new FileStream(HistoryFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Null(new PromptHistory(HistoryFile).Older(""));
+        }
 
         // A directory in the place of the file, or a file in the place of its directory, costs the history and nothing else.
         new PromptHistory(_module.Root).Add("build");
@@ -248,6 +255,17 @@ public sealed class PromptEditorTests : IDisposable
     }
 
     [Fact]
+    public async Task ATerminalCanBeNarrowAndTheSignEmpty()
+    {
+        var editor = Editor(new Keyboard("漢\e[H\r"), width: 1);
+        // Ctrl+C is a key here, so the signal changes nothing.
+        editor.Interrupt();
+        Assert.Equal("漢", await editor.NextAsync("", _module.Root, Cancel));
+        Assert.Contains("\r\e[J漢\r", _screen.ToString(), StringComparison.Ordinal);
+        Assert.Equal(["漢", "字"], PromptEditor.Layout("", "漢字", 0, 1).Rows);
+    }
+
+    [Fact]
     public async Task ALongEntryShowsThePartAroundTheCursor()
     {
         var editor = Editor(new Keyboard("a\nb\nc\nd\ne\e[A\r"), width: 20, height: 4);
@@ -277,6 +295,7 @@ public sealed class PromptEditorTests : IDisposable
             ("\u007f", new('\u007f', ConsoleKey.Backspace, false, false, false)),
             ("\u0001", new('\0', ConsoleKey.Home, false, false, false)),
             ("\u0005", new('\0', ConsoleKey.End, false, false, false)),
+            ("\u001f", new('\n', ConsoleKey.J, false, false, true)),
             ("\u0002", new('\u0002', ConsoleKey.B, false, false, true)),
             ("\u0003", new('\u0003', ConsoleKey.C, false, false, true)),
             ("\u0004", new('\u0004', ConsoleKey.D, false, false, true)),
