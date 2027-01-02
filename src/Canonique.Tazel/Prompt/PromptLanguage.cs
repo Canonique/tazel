@@ -189,21 +189,12 @@ internal sealed class PromptLanguage
 
     private void Redirection(bool both)
     {
-        var (output, errors) = (true, both);
-        // A number right before it says which output is meant; another word ends here.
-        if (!both && _inWord && !_isQuoted && _word.ToString() is var number && number.All(char.IsAsciiDigit))
+        if (both)
         {
-            (output, errors) = number switch
-            {
-                "1" => (true, false),
-                "2" => (false, true),
-                _ => throw new PromptException($"{number}> leads nowhere: 1 is standard output and 2 is standard error"),
-            };
-            _word.Clear();
-            _inWord = false;
+            EndWord();
         }
 
-        EndWord();
+        var (output, errors) = both ? (true, true) : Redirected();
         if (_open is not null)
         {
             throw new PromptException($"{_operator} needs the name of a file, and > stands there");
@@ -232,6 +223,26 @@ internal sealed class PromptLanguage
 
         _at += 2;
         _redirections.Add(new PromptRedirection(output, errors, to is '1' ? PromptTarget.Output : PromptTarget.Errors));
+    }
+
+    // Which output a > is about: a number right before it says so, and any other word ends there.
+    private (bool Output, bool Errors) Redirected()
+    {
+        if (!_inWord || _isQuoted || !_word.ToString().All(char.IsAsciiDigit))
+        {
+            EndWord();
+            return (true, false);
+        }
+
+        var number = _word.ToString();
+        _word.Clear();
+        _inWord = false;
+        return number switch
+        {
+            "1" => (true, false),
+            "2" => (false, true),
+            _ => throw new PromptException($"{number}> leads nowhere: 1 is standard output and 2 is standard error"),
+        };
     }
 
     private static bool EndsWord(char letter) => char.IsWhiteSpace(letter) || letter is ';' or '&' or '|' or '<' or '>';

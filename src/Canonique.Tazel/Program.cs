@@ -29,19 +29,10 @@ internal static class Program
     private static volatile Action? _interrupted;
 
     /// <summary>
-    /// Hands Ctrl+C to <paramref name="interrupted"/> until the result is disposed: the prompt goes on after it, and the
-    /// commands it started get it from the terminal themselves.
+    /// Hands Ctrl+C to <paramref name="interrupted"/>, or back to the command that runs when it is null: the prompt goes on
+    /// after it, and the commands it started get it from the terminal themselves.
     /// </summary>
-    internal static IDisposable InterruptsGoTo(Action interrupted)
-    {
-        _interrupted = interrupted;
-        return new InterruptsAgain();
-    }
-
-    private sealed class InterruptsAgain : IDisposable
-    {
-        public void Dispose() => _interrupted = null;
-    }
+    internal static void InterruptsGoTo(Action? interrupted) => _interrupted = interrupted;
 
     private static async Task<int> Main(string[] arguments)
     {
@@ -54,18 +45,7 @@ internal static class Program
 
         using var cancel = new CancellationTokenSource();
         var presses = 0;
-        Console.CancelKeyPress += (_, press) =>
-        {
-            if (_interrupted is { } other)
-            {
-                press.Cancel = true;
-                other();
-            }
-            else
-            {
-                press.Cancel = Interrupt(cancel, ref presses);
-            }
-        };
+        Console.CancelKeyPress += (_, press) => press.Cancel = Interrupt(cancel, ref presses);
         if (serves)
         {
             var socketPath = arguments[1];
@@ -91,6 +71,12 @@ internal static class Program
     /// </summary>
     internal static bool Interrupt(CancellationTokenSource cancel, ref int presses)
     {
+        if (_interrupted is { } other)
+        {
+            other();
+            return true;
+        }
+
         // Counted first: what the cancellation calls may hang as well, and the next press comes on another thread.
         if (Interlocked.Increment(ref presses) >= 3)
         {

@@ -217,6 +217,32 @@ public sealed class PromptSessionTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ACommandWritesIntoItsFilesAndStopsWithThePrompt()
+    {
+        string[] tazel = ["dotnet", typeof(Program).Assembly.Location];
+        var process = new PromptProcess(tazel, isInteractive: false);
+        Assert.Equal(0, await process.RunAsync(["version"], PromptOutput.Open(PromptLanguage.Parse("x &> both")[0].Redirections, _module.Root), _module.Root, Cancel));
+        Assert.StartsWith("tazel ", await File.ReadAllTextAsync(Path.Combine(_module.Root, "both"), Cancel), StringComparison.Ordinal);
+        Assert.Equal(0, await process.RunAsync(["version"], PromptOutput.Open(PromptLanguage.Parse("x > one 2> two")[0].Redirections, _module.Root), _module.Root, Cancel));
+        Assert.StartsWith("tazel ", await File.ReadAllTextAsync(Path.Combine(_module.Root, "one"), Cancel), StringComparison.Ordinal);
+        Assert.Empty(await File.ReadAllTextAsync(Path.Combine(_module.Root, "two"), Cancel));
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        var wait = OperatingSystem.IsWindows() ? "ping -n 60 127.0.0.1 > nul" : "sleep 60";
+        var running = process.RunAsync(["exec", wait], PromptOutput.Plain, _module.Root, stop.Token);
+        stop.CancelAfter(TimeSpan.FromMilliseconds(300));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+
+        using var reporter = new Reporter(MessageFormat.ScriptFriendlyStdio, _errors, When.Never, quiet: false, When.Never);
+        using var reader = new StringReader("version > three\n:quit");
+        var interrupted = new List<Action?>();
+        Assert.Equal(0, await PromptSession.RunAsync(reporter, reader, _output, _module.Root, tazel, new Version(1, 0, 0),
+            isInteractive: false, hidesPath: false, interrupted.Add, Cancel));
+        Assert.True(File.Exists(Path.Combine(_module.Root, "three")));
+        Assert.True(interrupted is [not null, null]);
+    }
+
     private async Task<(string Output, string Errors, int Status)> PipeAsync(string input)
     {
         using var process = Process.Start(new ProcessStartInfo("dotnet", [typeof(Program).Assembly.Location, "prompt"])

@@ -107,11 +107,9 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             throw new CommandLineException("tazel prompt has no messages of its own; give --message-format to the commands in it");
         }
 
-        var isInteractive = !Console.IsInputRedirected;
-        var process = new PromptProcess(PromptProcess.Itself(Environment.ProcessPath ?? "", AppContext.BaseDirectory), isInteractive);
-        var session = new PromptSession(reporter, Console.In, Console.Out, workingDirectory, process.RunAsync) { HidesPath = command.HidesPath };
-        using var interrupts = Program.InterruptsGoTo(session.Interrupt);
-        return await (isInteractive ? session.ConverseAsync(TazelVersion, cancel) : session.ReadAsync(cancel)).ConfigureAwait(false);
+        var tazel = PromptProcess.Itself(Environment.ProcessPath ?? "", AppContext.BaseDirectory);
+        return await PromptSession.RunAsync(reporter, Console.In, Console.Out, workingDirectory, tazel, TazelVersion,
+            isInteractive: !Console.IsInputRedirected, command.HidesPath, Program.InterruptsGoTo, cancel).ConfigureAwait(false);
     }
 
     /// <summary>The commands that only print or remove, and need nothing to wait for.</summary>

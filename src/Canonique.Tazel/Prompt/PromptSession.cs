@@ -49,6 +49,34 @@ internal sealed class PromptSession(Reporter reporter, TextReader input, TextWri
 
     private string Sign => HidesPath ? "> " : $"{Directory}> ";
 
+    /// <summary>Runs the commands of <paramref name="input"/> with <paramref name="tazel"/> until they end.</summary>
+    /// <param name="reporter">Says what is wrong with an entry.</param>
+    /// <param name="input">Where the entries come from.</param>
+    /// <param name="output">Where the prompt and the answers of its own commands go.</param>
+    /// <param name="directory">The directory it begins in.</param>
+    /// <param name="tazel">The program of Tazel, with the arguments before those of a command.</param>
+    /// <param name="version">The version that it greets with.</param>
+    /// <param name="isInteractive">Whether a person writes the entries.</param>
+    /// <param name="hidesPath">Whether the prompt shows <c>></c> instead of the directory.</param>
+    /// <param name="interruptsGoTo">Takes who gets Ctrl+C, and null at the end.</param>
+    /// <param name="cancel">Ends it.</param>
+    public static async Task<int> RunAsync(
+        Reporter reporter, TextReader input, TextWriter output, string directory, IReadOnlyList<string> tazel, Version version,
+        bool isInteractive, bool hidesPath, Action<Action?> interruptsGoTo, CancellationToken cancel)
+    {
+        ArgumentNullException.ThrowIfNull(interruptsGoTo);
+        var session = new PromptSession(reporter, input, output, directory, new PromptProcess(tazel, isInteractive).RunAsync) { HidesPath = hidesPath };
+        interruptsGoTo(session.Interrupt);
+        try
+        {
+            return await (isInteractive ? session.ConverseAsync(version, cancel) : session.ReadAsync(cancel)).ConfigureAwait(false);
+        }
+        finally
+        {
+            interruptsGoTo(null);
+        }
+    }
+
     /// <summary>
     /// Ctrl+C. The command that runs gets it from the terminal itself; here it keeps the rest of the entry from running, or
     /// begins a new line.
