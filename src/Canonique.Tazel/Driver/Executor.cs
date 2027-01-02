@@ -274,21 +274,16 @@ internal sealed class Executor(
     {
         var file = action.Full(action.Outputs[0]);
         File.WriteAllBytes(file, []);
-        var now = FileStamps.Of(file)?.Touched ?? DateTime.UtcNow;
+        var now = File.GetLastWriteTimeUtc(file);
         File.Delete(file);
         return now;
     }
 
     /// <summary>A file that <paramref name="action"/> read and that somebody else wrote after <paramref name="begun"/>; null for none.</summary>
-    private string? ChangedSince(DateTime begun, BuildAction action)
-    {
-        var discovered = action.Depfile is { } depfile && File.Exists(action.Full(depfile))
-            ? Depfiles.Inputs(File.ReadAllText(action.Full(depfile)))
-            : [];
+    private string? ChangedSince(DateTime begun, BuildAction action) =>
         // One that this build made just before has the same time when the clock of the files is a coarse one.
-        return action.Inputs.Concat(discovered).FirstOrDefault(file =>
+        action.Inputs.Concat(Depfiles.InputsOf(action)).FirstOrDefault(file =>
             FileStamps.Of(action.Full(file)) is var (_, touched) && touched >= begun && !_ownOutputs.Value.Contains(action.Full(file)));
-    }
 
     // Waits for what action needs of the machine, and keeps for tazel log what-ran how long it took.
     private async Task WaitedAsync(BuildAction action, Task free)
