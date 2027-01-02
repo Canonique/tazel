@@ -538,6 +538,18 @@ public sealed class RegistriesTests
     }
 
     [Theory]
+    [InlineData("7. ", ' ', "")]
+    [InlineData("7. ", '\f', "x\"")]
+    [InlineData("7. a", ' ', "'")]
+    public void ALongRunOfSpacesIsReadInTime(string before, char space, string after)
+    {
+        // The fuzzer found 600 of them, which took more than a second.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Throws<CustomCommandsException>(() => TazelRegistriesFile.Parse($"{before}{new string(space, 5000)}{after}\n"));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), watch.Elapsed.ToString());
+    }
+
+    [Theory]
     [InlineData("1. portal-modules\n2. corp\n  \"https://c.example\"\n", "portal-registry", "corp")]
     [InlineData("1. corp\n  \"https://c.example\"\n", "corp", "portal-registry")]
     [InlineData("99999999999. late\n  \"https://l.example\"\n1. corp\n  \"https://c.example\"\n2. portal-modules\n", "corp", "portal-registry", "late")]

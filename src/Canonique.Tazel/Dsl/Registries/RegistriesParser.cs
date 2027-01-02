@@ -431,7 +431,8 @@ internal sealed partial class RegistriesParser
     [GeneratedRegex(@"<#.*?(#>|\z)", RegexOptions.ExplicitCapture | RegexOptions.Singleline, matchTimeoutMilliseconds: 1000)]
     private static partial Regex OldComment();
 
-    [GeneratedRegex(@"^(?<number>\d+)\s*\.\s*(?<quote>[""'`]?)(?<name>[^""'`#]+?)\k<quote>\s*(#.*)?$", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
+    // A name begins and ends with something to see, so a long run of spaces can be split in one way only.
+    [GeneratedRegex(@"^(?<number>\d+)\s*\.\s*(?<quote>[""'`]?)(?<name>[^\s""'`#]([^""'`#]*[^\s""'`#])?)\k<quote>\s*(#.*)?$", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex OldName();
 
     [GeneratedRegex(@"^\s+(?<quote>[""'`])(?<address>.+?)\k<quote>", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
