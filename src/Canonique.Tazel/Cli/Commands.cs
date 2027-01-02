@@ -448,7 +448,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
     private async Task<int> ThenCollectTrash(Task<int> command)
     {
         var status = await command.ConfigureAwait(false);
-        if (status != 0)
+        if (status != 0 || HeadStart.Current is { IsAhead: true })
         {
             return status;
         }
@@ -645,49 +645,6 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         BuildOptions Options, Planner Planner, ToolchainChooser Chooser, Executor Executor, bool Succeeded,
         List<(ProjectTarget Target, TargetProducts Products)> Planned);
 
-    private async Task<int> BuildAsync(
-        IReadOnlyList<string> labels, BuildFlags flags, BuildKind kind, RunCommand? run,
-        CancellationToken cancel)
-    {
-        RefuseWithoutSandbox();
-        // Set before anything starts, so every compiler, linker and test inherits it.
-        if (flags.IoPriority != IoPriorityLevel.Normal && IoPriority.Apply(flags.IoPriority) is { } notSet)
-        {
-            reporter.Warning($"--io-priority={flags.IoPriority.ToString().ToLowerInvariant()} is not set: {notSet}");
-        }
-
-        var held = LockState(kind.ToString().ToLowerInvariant(), cancel);
-        try
-        {
-            return await LockedBuildAsync(labels, flags, kind, run, () => { held?.Dispose(); held = null; }, cancel)
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            held?.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// The module's state lock, held while a command writes <c>.tazel/</c>; null outside a module, where the command
-    /// fails on its own.
-    /// </summary>
-    private Project.StateLock? LockState(string command, CancellationToken cancel) =>
-        ModuleFiles.RootOf(workingDirectory) is { } root ? Project.StateLock.Acquire(root, command, reporter.Status, cancel) : null;
-
-    // clean holds the state lock unless it only lists; Ctrl+C stops the wait for it as for the other commands.
-    private int CleanLocked(CleanCommand clean, CancellationToken cancel)
-    {
-        using var held = clean.DryRun ? null : LockState("clean", cancel);
-        return Clean(clean.Expunge, clean.DryRun);
-    }
-
-    private async Task<int> WithStateLockAsync(string command, Func<Task<int>> work, CancellationToken cancel)
-    {
-        using var held = LockState(command, cancel);
-        return await work().ConfigureAwait(false);
-    }
-
     private async Task<int> LockedBuildAsync(
         IReadOnlyList<string> labels, BuildFlags flags, BuildKind kind, RunCommand? run,
         Action release, CancellationToken cancel)
@@ -707,6 +664,12 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
 
         var (options, _) = TazelOptionsFile.Effective(workingDirectory);
+        if (HeadStart.Current is { } head)
+        {
+            var repeats = options.CompileOnSave && flags is { NoCache: false, Recompile: false };
+            head.Watched = repeats ? ModuleFiles.RootOf(workingDirectory) : "";
+        }
+
         var matrix = await PlatformChoice.ResolveMatrixAsync(flags, options.Platform, workingDirectory, TazelVersion)
             .ConfigureAwait(false);
         if (matrix.Count > 1)
@@ -734,6 +697,11 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
 
         CheckResources(selected, buildOptions);
         var built = await RunBuildAsync(workspace, buildOptions, flags, selected, kind, cancel).ConfigureAwait(false);
+        if (HeadStart.Current is { IsAhead: true })
+        {
+            return built.Succeeded ? 0 : 1;
+        }
+
         return kind switch
         {
             BuildKind.Test or BuildKind.Coverage => await FinishTestsAsync(built, kind, cancel).ConfigureAwait(false),
@@ -874,7 +842,7 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
         }
 
         ThrowIfStopped(succeeded, cancel);
-        if (kind is BuildKind.Test or BuildKind.Coverage)
+        if (kind is BuildKind.Test or BuildKind.Coverage && HeadStart.Current is not { IsAhead: true })
         {
             return await FinishMatrixTestsAsync(slices, executor, kind, cancel).ConfigureAwait(false);
         }
@@ -1026,8 +994,8 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
             Mode = mode,
             Platform = platform,
             // --jobs still caps the number of actions; each local action takes one CPU until targets declare more.
-            Jobs = (int)Math.Min(flags.Jobs ?? execution?.Jobs ?? Environment.ProcessorCount,
-                resources.FirstOrDefault(limit => limit.Name == "CPU")?.Amount ?? long.MaxValue),
+            Jobs = HeadStart.JobsOf((int)Math.Min(flags.Jobs ?? execution?.Jobs ?? Environment.ProcessorCount,
+                resources.FirstOrDefault(limit => limit.Name == "CPU")?.Amount ?? long.MaxValue)),
             Resources = resources,
             KeepGoing = flags.KeepGoing || (execution?.KeepGoing ?? false),
             FeaturesOn = flags.FeaturesOn,
@@ -1201,9 +1169,16 @@ internal sealed partial class Commands(Reporter reporter, string workingDirector
 
     private void WriteReasons(string state, RebuildReasonLog reasons, BuildTimeline timeline)
     {
+        var head = HeadStart.Current;
+        if (head is { IsAhead: true })
+        {
+            head.Programs.KeepReasons(reasons.All);
+            return;
+        }
+
         try
         {
-            RebuildReasons.Write(state, reasons.All);
+            RebuildReasons.Write(state, head?.Programs.Explain(reasons.All) ?? reasons.All);
             BuildTrace.Write(state, timeline.Spans(), timeline.Started);
         }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException)

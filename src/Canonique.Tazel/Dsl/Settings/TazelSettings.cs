@@ -57,6 +57,9 @@ internal sealed record DaemonSettings
     /// <summary>Whether <c>build</c>, <c>test</c>, and <c>query</c> start the daemon automatically; default <c>True</c>.</summary>
     public bool AutoStart { get; init; } = true;
 
+    /// <summary>Whether the daemon builds again what the last command built when a file is saved; default <c>False</c>.</summary>
+    public bool CompileOnSave { get; init; }
+
     /// <summary>Minutes of inactivity before the daemon exits (0 disables idle exit); default 180.</summary>
     public int IdleMinutes { get; init; } = Daemon.DaemonConfig.DefaultIdleMinutes;
 
@@ -395,6 +398,7 @@ internal static class TazelSettingsFile
         ("Customize.Verbose", (state, s) => state.Verbose = s.Customize.Verbose),
         ("Customize.Quiet", (state, s) => state.Quiet = s.Customize.Quiet),
         ("Daemon.AutoStart", (state, s) => state.DaemonAutoStart = s.Daemon.AutoStart),
+        ("Daemon.CompileOnSave", (state, s) => state.DaemonCompileOnSave = s.Daemon.CompileOnSave),
         ("Daemon.IdleMinutes", (state, s) => state.DaemonIdleMinutes = s.Daemon.IdleMinutes),
         ("Daemon.MaxHeap", (state, s) => state.DaemonMaxHeapBytes = s.Daemon.MaxHeapBytes),
         ("Daemon.Directory", (state, s) => state.DaemonDirectory = s.Daemon.Directory),
@@ -787,7 +791,7 @@ internal static class TazelSettingsFile
 
     private static void ParseDaemon(IniSection section, string fileName, string baseDir, MutableState state, HashSet<string> presentKeys)
     {
-        string[] allowed = ["AutoStart", "IdleMinutes", "MaxHeap", "Directory"];
+        string[] allowed = ["AutoStart", "CompileOnSave", "IdleMinutes", "MaxHeap", "Directory"];
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in section.Entries)
         {
@@ -797,6 +801,10 @@ internal static class TazelSettingsFile
                 case "AutoStart":
                     state.DaemonAutoStart = ParseBool(entry, fileName, "Daemon.AutoStart");
                     presentKeys.Add("Daemon.AutoStart");
+                    break;
+                case "CompileOnSave":
+                    state.DaemonCompileOnSave = ParseBool(entry, fileName, "Daemon.CompileOnSave");
+                    presentKeys.Add("Daemon.CompileOnSave");
                     break;
                 case "IdleMinutes":
                     state.DaemonIdleMinutes = ParseInt(entry, fileName, "Daemon.IdleMinutes", 0, MaxIdleMinutes);
@@ -967,6 +975,7 @@ internal static class TazelSettingsFile
         public bool Quiet;
         public Dictionary<string, DotnetSetting> DotnetSettings { get; } = new(StringComparer.Ordinal);
         public bool DaemonAutoStart = true;
+        public bool DaemonCompileOnSave;
         public int DaemonIdleMinutes = Daemon.DaemonConfig.DefaultIdleMinutes;
         public long? DaemonMaxHeapBytes;
         public string? DaemonDirectory;
@@ -996,6 +1005,7 @@ internal static class TazelSettingsFile
             Daemon = new DaemonSettings
             {
                 AutoStart = DaemonAutoStart,
+                CompileOnSave = DaemonCompileOnSave,
                 IdleMinutes = DaemonIdleMinutes,
                 MaxHeapBytes = DaemonMaxHeapBytes,
                 Directory = DaemonDirectory,
