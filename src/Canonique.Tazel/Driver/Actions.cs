@@ -357,9 +357,7 @@ internal sealed class ActionCache(Digests digests, ActionStore store, bool enabl
             digests.Forget(action.Full(output));
         }
 
-        var discovered = action.Depfile is { } depfile && File.Exists(action.Full(depfile))
-            ? Depfiles.Inputs(File.ReadAllText(action.Full(depfile)))
-            : [];
+        var discovered = Depfiles.InputsOf(action);
         // An output wins over an input of the same path, and a declared input over a discovered one.
         var files = new SortedDictionary<string, RecordedRole>(StringComparer.Ordinal);
         foreach (var (paths, role) in new[]
@@ -402,6 +400,10 @@ internal sealed class ActionCache(Digests digests, ActionStore store, bool enabl
 /// <summary>Make-style dependency files, as compilers write them with <c>-MD -MF</c>.</summary>
 internal static class Depfiles
 {
+    /// <summary>The inputs that <paramref name="action"/> found by itself the last time it ran; none when it wrote no depfile.</summary>
+    public static IReadOnlyList<string> InputsOf(BuildAction action) =>
+        action.Depfile is { } depfile && File.Exists(action.Full(depfile)) ? Inputs(File.ReadAllText(action.Full(depfile))) : [];
+
     /// <summary>
     /// The depfile <paramref name="text"/> with each input as <paramref name="map"/> gives it, and without those it gives
     /// null for; its target stays.
