@@ -34,6 +34,7 @@ public sealed class IdeWorkspaceTests
             CC.Test("hello_" + "test", new() { Sources = ["main.c"], Depends = ["//lib:greet"] });
             CC.Executable("broken", new() { Sources = ["missing.c"] });
             """)
+        .Write("docs/deep/BUILD.csx", "")
         .Write("app/main.c", "#include <greet.h>\nint main(void) { return greet() - 1; }\n");
 
     private static void SkipWithoutCompiler() =>
@@ -83,9 +84,13 @@ public sealed class IdeWorkspaceTests
         Assert.Empty(Texts(targets["//app:broken"], "sources"));
 
         var watch = Texts(document, "watch");
-        foreach (var file in new[] { "MODULE.csx", "app/BUILD.csx", "lib/BUILD.csx", "app/.tazelignore", "tazel_settings.txt", "app/tazel_settings.txt" })
+        foreach (var file in new[]
         {
-            Assert.Contains(Path.Combine(module.Root, file), watch);
+            "MODULE.csx", "app/BUILD.csx", "lib/BUILD.csx", "docs/deep/BUILD.csx", "app/.tazelignore", "tazel_settings.txt",
+            "app/tazel_settings.txt",
+        })
+        {
+            Assert.Contains(Path.GetFullPath(Path.Combine(module.Root, file)), watch);
         }
 
         static (string, int, int) Place(JsonElement target) =>

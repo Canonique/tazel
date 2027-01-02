@@ -173,7 +173,8 @@ internal sealed record IdeWorkspace(
                 .Select(kind => ConfigurationLayers.FileOf(kind, name, workingDirectory)));
         }
 
-        return [.. files];
+        // The path of a package has forward slashes on Windows too; an IDE compares these with the paths it is told.
+        return [.. files.Select(Path.GetFullPath).Distinct(StringComparer.Ordinal)];
     }
 
     // Each directory down to a package can have a .tazelignore.
