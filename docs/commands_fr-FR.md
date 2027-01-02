@@ -1,4 +1,4 @@
-<!-- translation-of: commands.md sha256:218218b36f0c47f5bee19ff2a6f50123544adb36a3c04b481562fb370f5a8981 -->
+<!-- translation-of: commands.md sha256:639b5966e7fc8dc87de5c7e80ea252a12e060cf105f919e92fcbf2be7f3c027f -->
 <!-- SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com> -->
 <!-- SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co> -->
 <!-- SPDX-License-Identifier: CC-BY-4.0 AND 0BSD -->
@@ -113,16 +113,23 @@ arrière-plan, ni variables, ni motifs : `exec '…'` donne une ligne au shell d
 
 | Touche | Effet |
 | --- | --- |
-| Entrée | envoie l'entrée ; s'il manque quelque chose ou s'il y a une erreur, le dit en dessous et laisse l'entrée en place |
+| Entrée | envoie l'entrée, aussi à côté de commandes en cours ; si elle est incomplète, erronée ou en conflit avec elles, le dit en dessous et laisse l'entrée en place |
 | Maj+Entrée, Ctrl+J | commence une nouvelle ligne, qui sépare les commandes comme `;`, sauf après `&&` et `\|\|` et entre guillemets |
 | Gauche, Droite, Début, Fin | se déplacent dans l'entrée |
 | Haut, Bas | se déplacent entre ses lignes, et depuis la première et la dernière dans l'historique |
 | Tab | complète les commandes, les options, leurs valeurs et les chemins, et affiche les choix |
-| Ctrl+C | arrête la commande en cours et abandonne le reste de son entrée ; sinon, efface l'entrée |
+| Alt+Entrée | envoie l'entrée pour le moment où tout ce qui a été envoyé avant sera terminé ; Haut dans une entrée vide reprend la dernière qui attend |
+| Ctrl+C | arrête tout ce qui s'exécute et abandonne ce qui attend ; sinon, efface l'entrée |
 | Ctrl+D, `:quit` | quittent l'invite |
 
 Les terminaux qui ont le [protocole clavier de kitty](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) distinguent Maj+Entrée d'Entrée ; Ctrl+J
 fonctionne dans tous. Les lignes collées attendent Entrée dans l'entrée. `--nopath` affiche `>` au lieu du répertoire.
+
+L'éditeur reste sous les messages pendant que des commandes s'exécutent, et dès que deux entrées s'exécutent, chaque ligne porte le numéro de la
+sienne. Deux entrées sont en conflit quand elles écrivent toutes deux l'état d'un même module (`build`, `test`, `fetch`, `clean`), quand elles
+écrivent le même fichier, quand l'une change ce qui appartient à l'installation (`trash empty`, `plugin`, `settings`) et que l'autre fait plus que
+lire, ou quand l'une a besoin du terminal pour elle seule (`run`, `exec`, `custom`, `new`, `login`). Rien ne peut être envoyé pendant qu'une telle
+commande a le terminal. Les commandes qui ne font que lire, comme `help` et `query`, ne sont en conflit avec rien.
 
 L'historique est `$TAZEL_HOME/User/prompt_history`, avec au plus 1 000 entrées, que vous seul pouvez lire. Une entrée avec un en-tête d'un cache ou
 d'un exécuteur distant, ou avec quelque chose qui s'appelle un jeton, une clé ou un mot de passe en anglais, n'y est pas écrite. Les autres secrets

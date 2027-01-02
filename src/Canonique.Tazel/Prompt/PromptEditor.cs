@@ -4,113 +4,40 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-using Spectre.Console;
 using Spectre.Console.Rendering;
 
 namespace Canonique.Tazel.Prompt;
 
-/// <summary>Where the entries of the prompt come from.</summary>
-internal interface IPromptEntries
-{
-    /// <summary>The next entry, or null at the end of the input.</summary>
-    /// <param name="sign">What stands before it.</param>
-    /// <param name="directory">The directory it will run in.</param>
-    /// <param name="cancel">Ends the wait.</param>
-    Task<string?> NextAsync(string sign, string directory, CancellationToken cancel);
-
-    /// <summary>Ctrl+C came while no command ran.</summary>
-    void Interrupt();
-}
-
-/// <summary>
-/// The line editor of the prompt. It draws the entry below what is there, over as many rows as it needs, and a note under it;
-/// each key draws it again from its first row.
-/// </summary>
-/// <param name="input">Where the keys come from.</param>
-/// <param name="output">The terminal.</param>
-/// <param name="size">Its width and height now.</param>
+/// <summary>The entry that is being written: its text, its cursor, and a note under it until the next key.</summary>
 /// <param name="history">The entries that were sent before.</param>
-/// <param name="editing">Is told when it begins and ends to take the keys, Ctrl+C among them.</param>
-internal sealed class PromptEditor(
-    IAnsiConsoleInput input, TextWriter output, Func<(int Width, int Height)> size, PromptHistory history, Action<bool> editing) : IPromptEntries
+internal sealed class PromptEditor(PromptHistory history)
 {
     private const string NextLine = "... ";
 
-    private readonly PromptKeys _keys = new(input);
-    private string _sign = "";
-    private string _directory = "";
     private string _text = "";
     private int _at;
-
-    // What stands under the entry until the next key, and the row of the cursor below the first that is drawn.
     private IReadOnlyList<string> _note = [];
-    private int _row;
+    private bool _isInColumns;
 
-    public void Interrupt()
-    {
-        // It gets Ctrl+C as a key.
-    }
+    public string Text => _text;
 
-    public async Task<string?> NextAsync(string sign, string directory, CancellationToken cancel)
+    /// <summary>Puts <paramref name="text"/> in the place of what is there.</summary>
+    public void Begin(string text)
     {
-        (_sign, _directory, _text, _at, _note, _row) = (sign, directory, "", 0, [], 0);
+        (_text, _at) = (text, text.Length);
+        Note("");
         history.Begin();
-        editing(true);
-        await output.WriteAsync(PromptKeys.On).ConfigureAwait(false);
-        try
-        {
-            while (true)
-            {
-                Draw();
-                var key = await _keys.ReadAsync(cancel).ConfigureAwait(false);
-                _note = [];
-                if (key is null || (key.Value.Kind == PromptKeyKind.EndOfInput && _text.Length == 0))
-                {
-                    return null;
-                }
-
-                if (key.Value.Kind is PromptKeyKind.Send or PromptKeyKind.SendLater && IsWhole())
-                {
-                    history.Add(_text);
-                    return _text;
-                }
-
-                Take(key.Value);
-            }
-        }
-        finally
-        {
-            // What was sent stays above the messages of its command.
-            _at = _text.Length;
-            Draw();
-            await output.WriteAsync(PromptKeys.Off + "\r\n").ConfigureAwait(false);
-            await output.FlushAsync(CancellationToken.None).ConfigureAwait(false);
-            editing(false);
-        }
     }
 
-    // An entry that cannot run stays in the editor, with what is wrong under it.
-    private bool IsWhole()
-    {
-        try
-        {
-            PromptLanguage.Parse(_text);
-            return true;
-        }
-        catch (PromptException error)
-        {
-            _note = [error.Message];
-            return false;
-        }
-    }
+    /// <summary>Says something under the entry until the next key.</summary>
+    public void Note(string text) => (_note, _isInColumns) = (text.Length == 0 ? [] : [text], false);
 
-    private void Take(PromptKey key)
+    /// <summary>Takes a key that is about the text; <paramref name="directory"/> is where paths are completed.</summary>
+    public void Take(PromptKey key, string directory)
     {
+        Note("");
         switch (key.Kind)
         {
             case PromptKeyKind.Text:
@@ -150,12 +77,12 @@ internal sealed class PromptEditor(
                 Remove(_at, After(_at));
                 break;
             case PromptKeyKind.Tab:
-                Complete();
+                Complete(directory);
                 break;
             case PromptKeyKind.Interrupt:
-                _note = _text.Length == 0 ? [":quit or Ctrl+D leaves"] : [];
-                (_text, _at) = ("", 0);
-                history.Begin();
+                var isEmpty = _text.Length == 0;
+                Begin("");
+                Note(isEmpty ? ":quit or Ctrl+D leaves" : "");
                 break;
             default:
                 // A key that means nothing here.
@@ -183,11 +110,11 @@ internal sealed class PromptEditor(
         }
     }
 
-    private void Complete()
+    private void Complete(string directory)
     {
-        var completion = PromptCompletion.Of(_text, _at, _directory);
+        var completion = PromptCompletion.Of(_text, _at, directory);
         // The choices are there to read when the key could add nothing.
-        _note = completion.Text == _text ? Columns(completion.Choices) : [];
+        (_note, _isInColumns) = (completion.Text == _text ? completion.Choices : [], true);
         (_text, _at) = (completion.Text, completion.At);
     }
 
@@ -213,13 +140,13 @@ internal sealed class PromptEditor(
 
     private static int WidthOf(string text) => new Segment(text).CellCount();
 
-    private List<string> Columns(IReadOnlyList<string> choices)
+    // At most six rows of choices, in columns.
+    private static List<string> Columns(IReadOnlyList<string> choices, int width)
     {
         const int most = 6;
-        var width = Math.Max(1, size().Width - 1);
         var cell = choices.Count == 0 ? 1 : Math.Min(choices.Max(WidthOf) + 2, width);
         var rows = choices.Chunk(Math.Max(1, width / cell)).Select(row => string.Concat(row.Select(one => one.PadRight(cell))).TrimEnd()).ToList();
-        return rows.Count <= most ? rows : [.. rows.Take(most - 1), $"… and {rows.Skip(most - 1).Count()} rows more"];
+        return rows.Count <= most ? rows : [.. rows.Take(most - 1), $"… and {rows.Count - most + 1} rows more"];
     }
 
     /// <summary>The entry in rows of at most <paramref name="width"/> cells, and where its cursor is in them.</summary>
@@ -290,45 +217,20 @@ internal sealed class PromptEditor(
         }
     }
 
-    private void Draw()
+    /// <summary>What to draw in a terminal of this size: <paramref name="above"/>, the entry behind <paramref name="sign"/>, and the note.</summary>
+    public PromptView View(string sign, IReadOnlyList<string> above, int width, int height)
     {
-        var (width, height) = size();
+        ArgumentNullException.ThrowIfNull(above);
         // The last cell stays free, as terminals differ in where the cursor is behind it.
         var usable = Math.Max(width - 1, NextLine.Length + 2);
-        var (rows, row, column) = Layout(_sign, _text, _at, usable);
-        var note = _note.Select(line => WidthOf(line) <= usable ? line : string.Concat(line.Take(usable - 1)) + "…").ToList();
+        var (rows, row, column) = Layout(sign, _text, _at, usable);
+        var note = _isInColumns ? Columns(_note, usable) : [.. _note.SelectMany(line => Layout("", line, 0, usable).Rows)];
 
         // Rows that have left the screen cannot be drawn again, so a long entry shows the part around the cursor.
-        var most = Math.Max(1, height - 1 - note.Count);
+        var most = Math.Max(1, height - 1 - note.Count - above.Count);
         var first = Math.Clamp(row - most + 1, 0, Math.Max(0, rows.Count - 1));
-        var shown = rows.Skip(first).Take(most).ToList();
-        row -= first;
+        return new PromptView([.. above.Select(Faint), .. rows.Skip(first).Take(most), .. note.Select(Faint)], above.Count + row - first, column);
 
-        var drawn = new StringBuilder();
-        Up(_row);
-        drawn.Append("\r\e[J").AppendJoin("\r\n", shown);
-        foreach (var line in note)
-        {
-            drawn.Append("\r\n\e[2m").Append(line).Append("\e[22m");
-        }
-
-        Up(shown.Count + note.Count - 1 - row);
-        drawn.Append('\r');
-        if (column > 0)
-        {
-            drawn.Append(CultureInfo.InvariantCulture, $"\e[{column}C");
-        }
-
-        output.Write(drawn.ToString());
-        output.Flush();
-        _row = row;
-
-        void Up(int count)
-        {
-            if (count > 0)
-            {
-                drawn.Append(CultureInfo.InvariantCulture, $"\e[{count}A");
-            }
-        }
+        string Faint(string line) => $"\e[2m{(WidthOf(line) <= usable ? line : string.Concat(line.Take(usable - 1)) + "…")}\e[22m";
     }
 }

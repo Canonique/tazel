@@ -61,8 +61,15 @@ internal static class Program
         }
 
         var directory = Directory.GetCurrentDirectory();
-        return await RunInDaemonAsync(arguments, directory, cancel.Token).ConfigureAwait(false) ??
-            await RunAsync(arguments, directory, null, cancel.Token).ConfigureAwait(false);
+        if (await RunInDaemonAsync(arguments, directory, cancel.Token).ConfigureAwait(false) is { } status)
+        {
+            return status;
+        }
+
+        var terminal = Daemon.DaemonTerminal.OfPrompt();
+        // It is about the output of this command, and not about what the command starts.
+        Environment.SetEnvironmentVariable(Daemon.DaemonTerminal.Variable, null);
+        return await RunAsync(arguments, directory, terminal is null ? null : Console.Out, cancel.Token, shownOn: terminal).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -139,7 +146,8 @@ internal static class Program
 
     /// <summary>Runs one command line in <paramref name="directory"/>; tests give <paramref name="output"/>.</summary>
     public static async Task<int> RunAsync(
-        string[] arguments, string directory, TextWriter? output, CancellationToken cancel, Daemon.DaemonTerminal? client = null)
+        string[] arguments, string directory, TextWriter? output, CancellationToken cancel, Daemon.DaemonTerminal? client = null,
+        Daemon.DaemonTerminal? shownOn = null)
     {
         Command command;
         try
@@ -150,7 +158,7 @@ internal static class Program
         {
             var earlyFormat = CommandLine.FormatOf(arguments);
             var earlyLanguage = MessageLanguages.ResolveEffective(CommandLine.LanguageOf(arguments), null, earlyFormat);
-            using var early = new Reporter(earlyFormat, output, When.Auto, quiet: false, When.Never, earlyLanguage, client);
+            using var early = new Reporter(earlyFormat, output, When.Auto, quiet: false, When.Never, earlyLanguage, client ?? shownOn);
             early.Error(ErrorCodes.CommandLine, error.Message, HelpFor(arguments), Jokes.ForCommandLine(error.Message));
             return UsageError;
         }
@@ -166,7 +174,7 @@ internal static class Program
         var configured = TryReadOptions(directory);
         var effectiveLanguage = MessageLanguages.ResolveEffective(command.Output.Language, configured.MessageLanguage, command.Output.Format);
         using var reporter = new Reporter(command.Output.Format, output, command.Output.Color ?? configured.Customize.Color,
-            command.Output.Quiet || configured.Customize.Quiet, command.Output.Progress ?? configured.Customize.Progress, effectiveLanguage, client);
+            command.Output.Quiet || configured.Customize.Quiet, command.Output.Progress ?? configured.Customize.Progress, effectiveLanguage, client ?? shownOn);
         if (command is VersionCommand version && configured.Customize.Verbose)
         {
             command = version with { Verbose = true };

@@ -297,6 +297,27 @@ public sealed class NativeClientTests : IClassFixture<NativeClient>, IAsyncLifet
         Assert.Equal(("a=1\nb", ""), (value, empty));
     }
 
+    [Theory]
+    [InlineData("120x40", true, 120, 40)]
+    [InlineData("120", false, 80, 24)]
+    [InlineData("0x40", false, 80, 24)]
+    [InlineData("120x99999", false, 80, 24)]
+    [InlineData("wide", false, 80, 24)]
+    public async Task ThePromptTellsItWhatTerminalThePipeEndsAt(string told, bool isTerminal, int width, int height)
+    {
+        DaemonTerminal? terminal = null;
+        string? left = "";
+        await ServeAsync((_, _, _, size, _) =>
+        {
+            (terminal, left) = (size, Environment.GetEnvironmentVariable(DaemonTerminal.Variable));
+            return Task.FromResult(0);
+        });
+        Assert.Equal(0, (await RunAsync(["build"], new() { [DaemonTerminal.Variable] = told })).Status);
+        Assert.Equal(new DaemonTerminal(isTerminal, width, height), terminal);
+        // What the command starts does not write to that terminal.
+        Assert.Null(left);
+    }
+
     [Fact]
     public async Task ItIsFoundThroughASymbolicLink()
     {

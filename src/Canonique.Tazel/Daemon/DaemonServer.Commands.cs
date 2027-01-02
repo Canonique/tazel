@@ -191,6 +191,8 @@ internal sealed partial class DaemonServer
         AcceptedCallback.Value = EmitAcceptedOnce;
         try
         {
+            // It is about the output of the client, and not about what the command starts.
+            request.Environment.Remove(DaemonTerminal.Variable);
             Become(request.Directory, request.Environment);
             var frames = new DaemonFrameStream(client, DaemonFrameKind.Output, gate, EmitAcceptedOnce);
             var output = new StreamWriter(frames, new UTF8Encoding(false)) { AutoFlush = true, NewLine = Environment.NewLine };

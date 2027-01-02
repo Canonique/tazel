@@ -3,79 +3,40 @@
 
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using Canonique.Tazel.Cli;
 using Canonique.Tazel.Output;
 
 namespace Canonique.Tazel.Prompt;
 
-/// <summary>Runs the words of a command of Tazel in a directory, and returns its exit status.</summary>
-internal delegate Task<int> PromptRun(IReadOnlyList<string> words, PromptOutput output, string directory, CancellationToken cancel);
-
-/// <summary><c>tazel prompt</c>: reads entries, runs their commands, and keeps the directory that they run in.</summary>
+/// <summary>
+/// <c>tazel prompt</c> without the editor: reads entries from a pipe, or from a terminal that cannot move its cursor, and runs
+/// one after another.
+/// </summary>
 /// <param name="reporter">Says what is wrong with an entry.</param>
 /// <param name="entries">Where the entries come from.</param>
 /// <param name="output">Where the prompt and the answers of its own commands go.</param>
 /// <param name="directory">The directory it begins in.</param>
 /// <param name="run">Runs a command of Tazel.</param>
-internal sealed class PromptSession(Reporter reporter, IPromptEntries entries, TextWriter output, string directory, PromptRun run)
+internal sealed class PromptSession(Reporter reporter, PromptLines entries, TextWriter output, string directory, PromptRun run)
 {
-    private const int Interrupted = 130;
-
-    private const string Help = """
-        An entry is a command of Tazel without the word tazel, such as build //app:hello; help lists them.
-          ;  &&  ||                     between commands: && goes on after a success, || after a failure
-          >  >>  2>  2>>  &>  &>>       lead standard output, standard error or both into a file
-          2>&1  1>&2                    lead one of them to where the other goes
-          "…"  '…'  `…`                 keep spaces and operators in a word; there are no escapes
-          # …                           is a comment, to the end of the line
-          :cd <path>                    goes to another directory; ~ is your home
-          :pwd                          prints the directory
-          :help                         prints this
-          :quit                         leaves, as Ctrl+D does
-        """;
-
+    private volatile PromptJob? _running;
     private volatile bool _isInterrupted;
-    private volatile bool _isRunning;
-    private volatile bool _isConversing;
     private bool _isOver;
-
-    public string Directory { get; private set; } = Path.GetFullPath(directory);
+    private string _directory = Path.GetFullPath(directory);
 
     /// <summary>Whether the prompt shows <c>></c> instead of the directory.</summary>
     public bool HidesPath { get; init; }
 
-    private string Sign => HidesPath ? "> " : $"{Directory}> ";
+    /// <summary>What stands before an entry in <paramref name="directory"/>.</summary>
+    public static string SignOf(string directory, bool hidesPath) => hidesPath ? "> " : $"{directory}> ";
 
-    /// <summary>Runs the commands of <paramref name="entries"/> with <paramref name="tazel"/> until they end.</summary>
-    /// <param name="reporter">Says what is wrong with an entry.</param>
-    /// <param name="entries">Where the entries come from.</param>
-    /// <param name="output">Where the prompt and the answers of its own commands go.</param>
-    /// <param name="directory">The directory it begins in.</param>
-    /// <param name="tazel">The program of Tazel, with the arguments before those of a command.</param>
-    /// <param name="version">The version that it greets with.</param>
-    /// <param name="isInteractive">Whether a person writes the entries.</param>
-    /// <param name="hidesPath">Whether the prompt shows <c>></c> instead of the directory.</param>
-    /// <param name="interruptsGoTo">Takes who gets Ctrl+C, and null at the end.</param>
-    /// <param name="cancel">Ends it.</param>
-    public static async Task<int> RunAsync(
-        Reporter reporter, IPromptEntries entries, TextWriter output, string directory, IReadOnlyList<string> tazel, Version version,
-        bool isInteractive, bool hidesPath, Action<Action?> interruptsGoTo, CancellationToken cancel)
+    /// <summary>What a prompt at a terminal begins with.</summary>
+    public static string Greeting(Version version)
     {
-        ArgumentNullException.ThrowIfNull(interruptsGoTo);
-        var session = new PromptSession(reporter, entries, output, directory, new PromptProcess(tazel, isInteractive).RunAsync) { HidesPath = hidesPath };
-        interruptsGoTo(session.Interrupt);
-        try
-        {
-            return await (isInteractive ? session.ConverseAsync(version, cancel) : session.ReadAsync(cancel)).ConfigureAwait(false);
-        }
-        finally
-        {
-            interruptsGoTo(null);
-        }
+        ArgumentNullException.ThrowIfNull(version);
+        return $"Tazel, version {version.ToString(3)}{Environment.NewLine}Copyright (c) 2026 Canonique{Environment.NewLine}";
     }
 
     /// <summary>
@@ -84,32 +45,25 @@ internal sealed class PromptSession(Reporter reporter, IPromptEntries entries, T
     /// </summary>
     public void Interrupt()
     {
-        if (_isConversing && !_isRunning)
+        if (_running is { } job)
+        {
+            job.Interrupt();
+        }
+        else if (entries.IsShown)
         {
             entries.Interrupt();
+            return;
         }
-        else
-        {
-            _isInterrupted = true;
-        }
+
+        _isInterrupted = true;
     }
 
     /// <summary>For a person at a terminal: until <c>:quit</c> or the end of the input, whatever fails in between.</summary>
     public async Task<int> ConverseAsync(Version version, CancellationToken cancel)
     {
-        ArgumentNullException.ThrowIfNull(version);
-        _isConversing = true;
-        await output.WriteLineAsync($"Tazel, version {version.ToString(3)}").ConfigureAwait(false);
-        await output.WriteLineAsync("Copyright (c) 2026 Canonique").ConfigureAwait(false);
-        await output.WriteLineAsync().ConfigureAwait(false);
-        while (!_isOver)
+        await output.WriteLineAsync(Greeting(version)).ConfigureAwait(false);
+        while (!_isOver && await entries.NextAsync(SignOf(_directory, HidesPath), cancel).ConfigureAwait(false) is { } entry)
         {
-            _isInterrupted = false;
-            if (await entries.NextAsync(Sign, Directory, cancel).ConfigureAwait(false) is not { } entry)
-            {
-                break;
-            }
-
             await RunAsync(entry, isShown: true, cancel).ConfigureAwait(false);
         }
 
@@ -120,16 +74,15 @@ internal sealed class PromptSession(Reporter reporter, IPromptEntries entries, T
     public async Task<int> ReadAsync(CancellationToken cancel)
     {
         var status = 0;
-        while (status == 0 && !_isOver && await entries.NextAsync(Sign, Directory, cancel).ConfigureAwait(false) is { } entry)
+        while (status == 0 && !_isOver && !_isInterrupted && await entries.NextAsync("", cancel).ConfigureAwait(false) is { } entry)
         {
             status = await RunAsync(entry, isShown: false, cancel).ConfigureAwait(false);
         }
 
-        return _isInterrupted ? Interrupted : status;
+        return _isInterrupted ? PromptWorker.Interrupted : status;
     }
 
-    /// <summary>Runs an entry, and returns the status of the last command of it that ran.</summary>
-    internal async Task<int> RunAsync(string entry, bool isShown, CancellationToken cancel)
+    private async Task<int> RunAsync(string entry, bool isShown, CancellationToken cancel)
     {
         IReadOnlyList<PromptCommandLine> commands;
         try
@@ -138,165 +91,21 @@ internal sealed class PromptSession(Reporter reporter, IPromptEntries entries, T
         }
         catch (PromptException error)
         {
-            return Refuse(error.Message);
+            reporter.Error(ErrorCodes.CommandLine, error.Message, ":help says what the prompt takes", "The prompt is prompt; the command was not.");
+            return Program.UsageError;
         }
 
-        var status = 0;
-        foreach (var command in commands)
-        {
-            if (_isInterrupted)
-            {
-                return Interrupted;
-            }
-
-            if (command.Link != PromptLink.Always && (status == 0) != (command.Link == PromptLink.IfSucceeded))
-            {
-                continue;
-            }
-
-            _isRunning = true;
-            try
-            {
-                status = await RunAsync(command, isShown, cancel).ConfigureAwait(false);
-            }
-            finally
-            {
-                _isRunning = false;
-            }
-
-            if (_isOver)
-            {
-                break;
-            }
-        }
-
-        return _isInterrupted ? Interrupted : status;
-    }
-
-    private async Task<int> RunAsync(PromptCommandLine command, bool isShown, CancellationToken cancel)
-    {
-        PromptOutput leads;
+        var job = new PromptJob(entry, commands, _directory);
+        _running = job;
         try
         {
-            leads = PromptOutput.Open(command.Redirections, Directory);
+            return await new PromptWorker(reporter, output, run, () => isShown).RunAsync(job, cancel).ConfigureAwait(false);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        finally
         {
-            return Refuse($"{command.Words[0]} did not run, as its output has no place to go: {error.Message}", status: 1);
+            _running = null;
+            _directory = job.Directory;
+            _isOver = job.Leaves;
         }
-
-        int status;
-        if (command.IsOwn)
-        {
-            status = Own(command.Words, out var answer);
-            if (answer is null)
-            {
-                return status;
-            }
-
-            await AnswerAsync(answer, leads.Output, cancel).ConfigureAwait(false);
-        }
-        else if (Refusal(command.Words) is { } refusal)
-        {
-            return Refuse(refusal);
-        }
-        else
-        {
-            try
-            {
-                status = await run(command.Words, leads, Directory, cancel).ConfigureAwait(false);
-            }
-            catch (Exception error) when (error is Win32Exception or IOException or InvalidOperationException)
-            {
-                return Refuse($"{command.Words[0]} could not be started: {error.Message}", status: 1);
-            }
-        }
-
-        if (isShown && leads.IsSeen)
-        {
-            await output.WriteLineAsync().ConfigureAwait(false);
-        }
-
-        return status;
-    }
-
-    private static string? Refusal(IReadOnlyList<string> words)
-    {
-        if (words[0] is "tazel")
-        {
-            return "commands stand here without the word tazel";
-        }
-
-        try
-        {
-            return CommandLine.Parse([.. words]) is PromptCommand ? "this is the prompt already" : null;
-        }
-        catch (CommandLineException)
-        {
-            // The command says it itself, with what helps.
-            return null;
-        }
-    }
-
-    // One of the prompt's own commands; the answer is null when it has none.
-    private int Own(IReadOnlyList<string> words, out string? answer)
-    {
-        answer = null;
-        switch (words)
-        {
-            case [":cd", var path]:
-                return Go(path);
-            case [":cd", ..]:
-                return Refuse(":cd takes one directory, such as :cd app or :cd ~");
-            case [":pwd"]:
-                answer = Directory;
-                return 0;
-            case [":help"]:
-                answer = Help;
-                return 0;
-            case [":quit"]:
-                _isOver = true;
-                return 0;
-            case [":pwd" or ":help" or ":quit", ..]:
-                return Refuse($"{words[0]} takes nothing after it");
-            default:
-                return Refuse($"the prompt has no {words[0]}; its own commands are :cd, :pwd, :help and :quit");
-        }
-    }
-
-    private int Go(string path)
-    {
-        var isInHome = path.StartsWith('~') && (path.Length == 1 || path[1] == '/' || path[1] == Path.DirectorySeparatorChar);
-        var to = isInHome ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[1..]) : path;
-        if (to.Length > 0)
-        {
-            to = Path.TrimEndingDirectorySeparator(Path.GetFullPath(to, Directory));
-        }
-
-        if (!System.IO.Directory.Exists(to))
-        {
-            return Refuse(File.Exists(to) ? $"{path} is no directory" : $"there is no directory {path}", status: 1);
-        }
-
-        Directory = to;
-        return 0;
-    }
-
-    private async Task AnswerAsync(string answer, PromptSink sink, CancellationToken cancel)
-    {
-        if (sink.File is { } file)
-        {
-            await File.AppendAllTextAsync(file, answer + Environment.NewLine, cancel).ConfigureAwait(false);
-        }
-        else
-        {
-            await (sink.IsErrors ? Console.Error : output).WriteLineAsync(answer).ConfigureAwait(false);
-        }
-    }
-
-    private int Refuse(string message, int status = Program.UsageError)
-    {
-        reporter.Error(ErrorCodes.CommandLine, message, ":help says what the prompt takes", "The prompt is prompt; the command was not.");
-        return status;
     }
 }
