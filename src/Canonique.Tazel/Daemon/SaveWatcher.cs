@@ -80,7 +80,7 @@ internal sealed class SaveWatcher : IDisposable
     /// <summary>Whether <paramref name="path"/>, relative to the root, is not one that Tazel or Git writes.</summary>
     internal static bool IsOfTheUser(string path)
     {
-        var first = path.Split('/', '\\')[0];
+        var first = path.Split(['/', '\\'])[0];
         return first is not (ModuleFiles.StateDirectory or ".git" or ".");
     }
 }
