@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- **A library of headers alone builds on macOS.** Tazel made an empty archive of it, which the `ar` of macOS refuses. No system gets such an
+  archive any more, and a program that uses the library links one file less.
 - **The daemon can compile when a file is saved**, so the result is often there when `tazel build` is typed:
   `tazel settings edit Daemon --properties=CompileOnSave=True --user`. It repeats what the last `build` or `test` built, without output and without
   running tests, with half of the jobs, and not on battery. A command that is typed meanwhile takes over the compilers that run

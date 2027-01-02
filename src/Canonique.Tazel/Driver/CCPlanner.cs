@@ -78,7 +78,11 @@ internal sealed partial class Planner
         var directory = Layout.PackageOut(target);
         if (target.Kind == TargetKind.StaticLibrary)
         {
-            PlanArchive(target, toolchain, context.Features, products, directory, objects, compiles);
+            // One of headers alone has no code to archive, and the ar of macOS makes no empty archive.
+            if (objects.Count > 0)
+            {
+                PlanArchive(target, toolchain, context.Features, products, directory, objects, compiles);
+            }
         }
         else
         {
