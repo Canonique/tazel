@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- **A library of headers alone builds on macOS.** Tazel made an empty archive of it, which the `ar` of macOS refuses. No system gets such an
+  archive any more, and a program that uses the library links one file less.
 - **`tazel prompt` takes the commands of Tazel one after another**, without the word `tazel`, with `;`, `&&`, `||`, the redirections of a shell
   and quotes that are the same on every platform. `:cd`, `:pwd`, `:help` and `:quit` are its own. It has
   lines of several rows, a history and completion with Tab, and reads commands from a pipe too. The editor stays there while a command
