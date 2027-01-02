@@ -9,6 +9,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Canonique.Tazel.Output;
+using Canonique.Tazel.Project;
 
 namespace Canonique.Tazel.Driver;
 
@@ -33,6 +34,7 @@ internal sealed class Executor(
     private int _graphGreen;
     private int _ranRemotely;
     private SemaphoreSlim? _slots;
+    private Lazy<HashSet<string>> _ownOutputs = new([]);
 
     /// <summary>How many actions ran on the remote executor.</summary>
     public int RanRemotely => _ranRemotely;
@@ -76,6 +78,7 @@ internal sealed class Executor(
     {
         var all = Closure(goals);
         var total = all.Count;
+        _ownOutputs = new(() => all.SelectMany(action => action.Outputs.Select(action.Full)).ToHashSet(StringComparer.Ordinal));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         using var slots = new SemaphoreSlim(Math.Max(1, jobs));
         using var remoteSlots = new SemaphoreSlim(Math.Max(1, remoteJobs));
@@ -200,6 +203,7 @@ internal sealed class Executor(
             return false;
         }
 
+        var begun = TimeOfFiles(action);
         ProcessResult? result = null;
         var shareable = true;
         if (remotely)
@@ -234,6 +238,13 @@ internal sealed class Executor(
             return false;
         }
 
+        // What it wrote may be of the file as it was before, and nobody knows: a record would say that it is of the new one.
+        if (writes && ChangedSince(begun, action) is { } changed)
+        {
+            writes = false;
+            reporter.Warning($"{changed} changed during \"{action.Description}\", so the next build does that again");
+        }
+
         if (writes)
         {
             cache.Record(action);
@@ -253,6 +264,30 @@ internal sealed class Executor(
             result.Output, record: false);
         await RecordInGraphAsync(action, writes, CancellationToken.None).ConfigureAwait(false);
         return true;
+    }
+
+    /// <summary>
+    /// The present time as the file system of <paramref name="action"/> gives it to files. It can be behind the clock by a tick of
+    /// the kernel, and by more on a server, so only it can be compared with the times of files.
+    /// </summary>
+    private static DateTime TimeOfFiles(BuildAction action)
+    {
+        var file = action.Full(action.Outputs[0]);
+        File.WriteAllBytes(file, []);
+        var now = FileStamps.Of(file)?.Touched ?? DateTime.UtcNow;
+        File.Delete(file);
+        return now;
+    }
+
+    /// <summary>A file that <paramref name="action"/> read and that somebody else wrote after <paramref name="begun"/>; null for none.</summary>
+    private string? ChangedSince(DateTime begun, BuildAction action)
+    {
+        var discovered = action.Depfile is { } depfile && File.Exists(action.Full(depfile))
+            ? Depfiles.Inputs(File.ReadAllText(action.Full(depfile)))
+            : [];
+        // One that this build made just before has the same time when the clock of the files is a coarse one.
+        return action.Inputs.Concat(discovered).FirstOrDefault(file =>
+            FileStamps.Of(action.Full(file)) is var (_, touched) && touched >= begun && !_ownOutputs.Value.Contains(action.Full(file)));
     }
 
     // Waits for what action needs of the machine, and keeps for tazel log what-ran how long it took.

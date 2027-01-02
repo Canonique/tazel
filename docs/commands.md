@@ -264,7 +264,8 @@ The fields of each kind:
 Each action is a command started directly, without a shell, in the root of the module, with a small environment:
 `PATH`, the temporary directory, `HOME`, the SDK variables of macOS and Windows, and `LC_ALL=C`. Each action has a
 record in `.tazel/state.sqlite3`; it runs again only when its command line, its environment, an input or an output
-changed by content. The headers a compilation read come from its depfile.
+changed by content. The headers a compilation read come from its depfile. When a file is saved while an action reads it, the
+build says so and keeps no record of that action, so the next build runs it again.
 
 The programs count as well: the compiler, the archiver, and the linker that a compiler starts. Another version under the same
 path, as a package manager installs it, compiles and links again. A program is told from another version of itself by its file
