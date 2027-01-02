@@ -77,7 +77,7 @@ internal static class DaemonRunner
             return null;
         }
 
-        var stream = new NetworkStream(socket, ownsSocket: false);
+        var stream = new DaemonStream(socket);
         await using (stream.ConfigureAwait(false))
         {
             var request = new DaemonRunRequest(config.Build, arguments, directory, OwnEnvironment(), DaemonTerminal.Current());
