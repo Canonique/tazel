@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- **A program that reads the output of `tazel` no longer waits for the daemon.** The command that started the daemon could hand it more than its
+  own streams: from Git Bash on Windows, `tazel build | more` ended only with the daemon, and so did a shell with `3>&1` on Linux and macOS.
 - **A library of headers alone builds on macOS.** Tazel made an empty archive of it, which the `ar` of macOS refuses. No system gets such an
   archive any more, and a program that uses the library links one file less.
 - **The daemon can compile when a file is saved**, so the result is often there when `tazel build` is typed:

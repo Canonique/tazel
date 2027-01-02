@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -104,6 +105,19 @@ public sealed class DaemonProcessTests : IAsyncLifetime
         var (output, status) = await RunAsync(noIdle, "query", "//...");
         Assert.Equal(0, status);
         Assert.Contains("goes on until it is ended", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheDaemonHoldsNothingElseOfWhoeverStartsIt()
+    {
+        // A shell may hand on more than the three streams: Git Bash does so on Windows, and 3>&1 does everywhere.
+        await using var pipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
+        Assert.Equal(0, (await RunAsync([], "dotnet", "daemon", "start")).Status);
+        pipe.DisposeLocalCopyOfClientHandle();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        Assert.Equal(0, await pipe.ReadAsync(new byte[1], limit.Token));
+        Assert.Contains("running: true", (await RunAsync([], "log", "daemon")).Output, StringComparison.Ordinal);
     }
 
     private async Task<(string Output, int Status)> RunAsync(Dictionary<string, string> environment, params string[] arguments)
