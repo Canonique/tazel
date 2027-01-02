@@ -9,6 +9,9 @@
 - **A file that is saved while it is compiled is compiled again by the next build.** Tazel recorded the new text with the object of the old one,
   so the edit was missing from the program until the next change of the file, and a remote cache could get that object too. This
   holds for headers and for every other action as well, and the build says which file it was.
+- **On Windows, `tazel` ends when the daemon has died during a command.** Now and then it waited for ever, as Windows does not always end
+  a read on a Unix socket when the other side closes it. The daemon notices in the same way that a client has gone.
+
 ## 0.8.7 - 2027-01-01
 
 - **Security: `tazel ferme token revoke` stops a worker that is connected.** It went on getting leases and bringing results for as long
