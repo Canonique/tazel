@@ -28,6 +28,7 @@ internal sealed class Keyboard(string text) : IAnsiConsoleInput
         ("\u007f", new('\u007f', ConsoleKey.Backspace, false, false, false)),
         ("\u0001", new('\0', ConsoleKey.Home, false, false, false)),
         ("\u0005", new('\0', ConsoleKey.End, false, false, false)),
+        ("\u001f", new('\n', ConsoleKey.J, false, false, true)),
         ("\u0002", new('\u0002', ConsoleKey.B, false, false, true)),
         ("\u0003", new('\u0003', ConsoleKey.C, false, false, true)),
         ("\u0004", new('\u0004', ConsoleKey.D, false, false, true)),

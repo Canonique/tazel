@@ -82,6 +82,7 @@ public sealed class PromptEditorTests : IDisposable
     [InlineData("a\nb\e[1;129Ac\e[1;129Bd\r", "ac\nbd")]
     [InlineData("a\e[106ub\e[99uc\e[100ud\e[13;5u", "abcd")]
     [InlineData("a\e[97;5u\e[;u\e[13u", "a")]
+    [InlineData("a\u001fb\r", "a\nb")]
     public async Task TakesTheKeysOfATerminal(string keys, string expected)
     {
         Assert.Equal(expected, await TypeAsync(keys));
@@ -145,6 +146,12 @@ public sealed class PromptEditorTests : IDisposable
         await File.WriteAllLinesAsync(HistoryFile, Enumerable.Range(0, PromptHistory.Limit + 5).Select(number => $"build {number}"), Cancel);
         Assert.Equal("build 5", Back(new PromptHistory(HistoryFile), PromptHistory.Limit + 3));
         Assert.Equal(PromptHistory.Limit, (await File.ReadAllLinesAsync(HistoryFile, Cancel)).Length);
+
+        // Another program can have the file for itself.
+        await using (new FileStream(HistoryFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Null(new PromptHistory(HistoryFile).Older(""));
+        }
 
         // A directory in the place of the file, or a file in the place of its directory, costs the history and nothing else.
         new PromptHistory(_module.Root).Add("build");
@@ -262,6 +269,13 @@ public sealed class PromptEditorTests : IDisposable
         Assert.Equal((0, 6), (row, column));
         (_, row, column) = PromptEditor.Layout("> ", "", 0, 7);
         Assert.Equal((0, 2), (row, column));
+    }
+
+    [Fact]
+    public async Task ATerminalCanBeNarrow()
+    {
+        Assert.Equal(["漢"], await TypeAllAsync("漢\e[H\r", width: 1));
+        Assert.Equal(["漢", "字"], PromptEditor.Layout("", "漢字", 0, 1).Rows);
     }
 
     [Fact]
